@@ -66,6 +66,11 @@ func buildStoreDir(t *testing.T) string {
 
 func startBuildServer(t *testing.T, store *image.Store) *api.Client {
 	t.Helper()
+	return startBuildServerWith(t, store, fakeBurrow)
+}
+
+func startBuildServerWith(t *testing.T, store *image.Store, burrow func(context.Context, ...string) *exec.Cmd) *api.Client {
+	t.Helper()
 	socketPath := filepath.Join(t.TempDir(), "jerboad.sock")
 	mgr := vmfake.Manager(t, "exit:0")
 	netStore, err := network.NewStore(t.TempDir())
@@ -73,7 +78,7 @@ func startBuildServer(t *testing.T, store *image.Store) *api.Client {
 	srv, err := apiserver.NewServer(mgr, netStore, socketPath, nil, "")
 	require.NoError(t, err)
 	srv.SetImageStore(store)
-	srv.EnableBurrow(fakeBurrow)
+	srv.EnableBurrow(burrow)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
@@ -209,7 +214,17 @@ func fakeBurrow(ctx context.Context, args ...string) *exec.Cmd {
 func TestImage_StoredSizeIsWhatTheStoreHolds(t *testing.T) {
 	store, err := image.NewStore(buildStoreDir(t))
 	require.NoError(t, err)
-	client := startBuildServer(t, store)
+	// Like burrow, the disk is --size bytes long and holds data only where
+	// files are; fakeBurrow does not make its disk that long.
+	sparseBurrow := func(ctx context.Context, args ...string) *exec.Cmd {
+		if len(args) < 2 || args[0] != "mkfs" {
+			return exec.CommandContext(ctx, "true")
+		}
+		script := `img=$1; shift; printf 'BURROWFS\n' > "$img"; ` +
+			`while [ $# -gt 0 ]; do if [ "$1" = --size ]; then truncate -s "$2" "$img"; fi; shift; done`
+		return exec.CommandContext(ctx, "sh", append([]string{"-c", script, "burrow"}, args[1:]...)...)
+	}
+	client := startBuildServerWith(t, store, sparseBurrow)
 
 	ctxTar := buildContextTar(t, map[string][]byte{"app": hostBuildELF()})
 	res, err := client.ImageBuild(context.Background(), runnableBuild(api.BuildParams{Name: "small", Tag: "v1", Program: "app"}), ctxTar)
