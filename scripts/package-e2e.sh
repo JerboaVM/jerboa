@@ -145,8 +145,9 @@ stop
 # A system call the kernel lacks fails the test unless the package is known
 # to do without it. mysqld asks for its NUMA memory policy (get_mempolicy,
 # 239 on x86-64) and, refused with ENOSYS, runs as on a machine without NUMA.
-tolerated='^$'
-[ "$package" != mysql ] || tolerated='unimplemented system call 239 '
+# The "hint:" lines jerboa logs adds repeat what the console already shows.
+tolerated='^hint: '
+[ "$package" != mysql ] || tolerated='^hint: |unimplemented system call 239 '
 if grep -vE "$tolerated" "$console" | grep -nE 'signal (4|6|7|8|11) received|kernel panic|page fault in kernel|unimplemented (syscall|system call)|core dump'; then
 	fail "the console shows a crash or a system call the kernel does not have"
 fi
