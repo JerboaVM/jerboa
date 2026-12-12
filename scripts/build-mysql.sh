@@ -51,7 +51,10 @@ ROOTFS="${OUTDIR}/rootfs"
 mkdir -p "$ROOTFS/usr/local/lib" "$ROOTFS/usr/local/share" "$ROOTFS/etc/mysql/conf.d" \
 	"$ROOTFS/var/run/mysqld" "$ROOTFS/var/lib/mysql-files" "$ROOTFS/tmp"
 cp /usr/local/bin/mysqld "$OUTDIR/mysqld"
-cp -a /usr/local/lib/private /usr/local/lib/plugin "$ROOTFS/usr/local/lib/"
+# The plugins only: the private libraries they and mysqld link come with
+# the shared-library closure, from /usr/local/lib/private (a copy here too
+# would be listed twice).
+cp -a /usr/local/lib/plugin "$ROOTFS/usr/local/lib/"
 cp -a "$TMPDIR/src/share/." "$ROOTFS/usr/local/share/"
 
 cat > "$ROOTFS/etc/my.cnf" <<'EOF'
@@ -72,6 +75,8 @@ plugin-dir=/usr/local/lib/plugin
 # InnoDB's Linux native AIO (io_setup and io_submit) is not in the kernel;
 # its own I/O threads do the same work.
 innodb-use-native-aio=OFF
+# One NUMA node in a VM: no memory policy to set.
+innodb-numa-interleave=OFF
 
 [client]
 socket=/var/run/mysqld/mysqld.sock
