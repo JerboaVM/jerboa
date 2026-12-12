@@ -23,11 +23,11 @@ type nanosHint struct {
 var nanosHintTable = []nanosHint{
 	{
 		pattern: "popen failure",
-		hint: "The program tried to launch a child process (fork/exec). Unikernels are single-process:\n" +
-			"the Jerboa kernel has no exec and fork is off, so anything that shells out (initdb,\n" +
-			"entrypoint scripts, process managers) cannot run. Use a package that ships the\n" +
-			"pre-computed result (e.g. an initialized data directory) or a program that\n" +
-			"does the work in-process.",
+		hint: "The program tried to launch a child process (fork/exec). The Jerboa kernel has no exec,\n" +
+			"so anything that runs another program (initdb, entrypoint scripts, process managers)\n" +
+			"cannot run: use a package that ships the pre-computed result (e.g. an initialized\n" +
+			"data directory) or a program that does the work in-process. A server that only\n" +
+			"forks copies of itself can ask for fork with [program] fork = N in unikernel.toml.",
 	},
 	{
 		pattern: "unimplemented system call",

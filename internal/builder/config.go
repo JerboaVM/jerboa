@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
+
+	"github.com/AitorConS/jerboa/internal/image"
 )
 
 const ConfigFileName = "unikernel.toml"
@@ -23,7 +25,7 @@ type BuildConfig struct {
 	Lang       string   `toml:"lang"`
 	Entrypoint string   `toml:"entrypoint"`
 	Args       []string `toml:"args"`
-	// Pkgs lists packages to include in the image (e.g. "eyberg/postgresql:11.3.0"
+	// Pkgs lists packages to include in the image (e.g. "postgresql:18.7"
 	// for ops packages, "node:20" for jerboa packages). Declaring them here makes
 	// `jerboa build .` self-contained; the --pkg flag appends to this list.
 	Pkgs []string `toml:"pkgs"`
@@ -110,9 +112,18 @@ type EnvConfig map[string]string
 // analogous to Docker's ENTRYPOINT (Path) + CMD (Args). Path is resolved
 // against the package files supplied via --pkg; Args are passed through
 // literally as the program's argv[1..].
+//
+// User, Cwd and Fork apply to every build, raw or not: who the program runs
+// as ("UID:GID", like Docker's USER with numbers), the directory it starts
+// in (WORKDIR), and the most processes it may have at once. Fork turns on
+// the kernel's fork capability (fork without exec) for servers that fork
+// workers, such as PostgreSQL; 0, the default, is a program that cannot.
 type ProgramConfig struct {
 	Path string   `toml:"path"`
 	Args []string `toml:"args"`
+	User string   `toml:"user"`
+	Cwd  string   `toml:"cwd"`
+	Fork int      `toml:"fork"`
 }
 
 func LoadConfig(dir string) (*Config, error) {
@@ -163,6 +174,10 @@ func validateConfig(cfg *Config) error {
 	// build time if no package provides one.
 	if !strings.EqualFold(cfg.Build.Lang, "raw") && cfg.Program.Path != "" {
 		return fmt.Errorf(`program: only valid when build.lang = "raw"`)
+	}
+
+	if err := (image.Process{User: cfg.Program.User, Cwd: cfg.Program.Cwd, Fork: cfg.Program.Fork}).Validate(); err != nil {
+		return err
 	}
 
 	if cfg.Build.PkgSource != "" {

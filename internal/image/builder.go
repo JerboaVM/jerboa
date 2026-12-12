@@ -57,6 +57,9 @@ type BuildConfig struct {
 	// (e.g. ["-jar", "/app.jar"]). Each element is emitted as-is — use
 	// absolute in-image paths for file arguments.
 	Args []string
+	// Process is the user, working directory and fork capability the
+	// program runs with ([program] user, cwd and fork).
+	Process Process
 	// Env holds runtime environment variables to bake into the image manifest.
 	// Sourced from ops package.manifest Env fields and language driver output.
 	Env map[string]string
@@ -134,6 +137,9 @@ func (b *Builder) Build(ctx context.Context, cfg BuildConfig) (Manifest, error) 
 	}
 	if cfg.CPUs == 0 {
 		cfg.CPUs = 1
+	}
+	if err := cfg.Process.Validate(); err != nil {
+		return Manifest{}, fmt.Errorf("build: %w", err)
 	}
 	// What a run would refuse is not stored: jerboa run checks the image's
 	// defaults the same way.

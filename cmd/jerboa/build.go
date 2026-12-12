@@ -268,7 +268,9 @@ project markers (go.mod, package.json, etc.).`,
 
 			var diskSize string
 			var runPorts []string
+			var programCfg builder.ProgramConfig
 			if cfg != nil {
+				programCfg = cfg.Program
 				diskSize = cfg.Build.DiskSize
 				// Bake declared directories (e.g. volume mount points) into the
 				// image as empty dirs. A TFS volume can only be mounted onto a
@@ -395,6 +397,9 @@ project markers (go.mod, package.json, etc.).`,
 				Entrypoint:  entrypoint,
 				Args:        programArgs,
 				Env:         pkgEnv,
+				User:        programCfg.User,
+				Cwd:         programCfg.Cwd,
+				Fork:        programCfg.Fork,
 				Port:        port,
 				Ports:       runPorts,
 				DiskSize:    diskSize,
@@ -442,7 +447,7 @@ project markers (go.mod, package.json, etc.).`,
 	cmd.Flags().StringVar(&tag, "tag", "latest", "image tag")
 	cmd.Flags().StringVar(&memory, "memory", "256M", "default VM memory")
 	cmd.Flags().IntVar(&cpus, "cpus", 1, "default VM CPU count")
-	cmd.Flags().StringArrayVar(&pkgs, "pkg", nil, "include package in image (e.g. eyberg/postgresql:11.3.0, node:20) (repeatable; appended to [build] pkgs from unikernel.toml)")
+	cmd.Flags().StringArrayVar(&pkgs, "pkg", nil, "include package in image (e.g. postgresql:18.7 with --pkg-source jerboa, node:20) (repeatable; appended to [build] pkgs from unikernel.toml)")
 	cmd.Flags().StringVar(&pkgSource, "pkg-source", "ops", "package source: \"ops\" (nanovms/ops ecosystem, default) or \"jerboa\" (first-party index)")
 	cmd.Flags().StringVar(&lang, "lang", "", "build from source directory with language driver (go, node, python, rust, raw)")
 	cmd.Flags().StringVar(&platform, "platform", "", "target platform for cross-compilation (e.g. linux/amd64, linux/arm64)")
