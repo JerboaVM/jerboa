@@ -185,7 +185,11 @@ func TestRecover_EndsTheVMMOfAStartThatWasNotRecorded(t *testing.T) {
 				t.Fatal("the VMM was never launched")
 			}
 			pid := vmPID(v)
-			require.True(t, processOwnsVM(pid, v.ID), "the launched process is not the VM's VMM")
+			// The fake VMM is this test binary, which under -race on Linux can
+			// re-exec itself as it starts; while it does, its command line
+			// reads empty. Wait for it to settle before the next daemon looks.
+			require.Eventually(t, func() bool { return processOwnsVM(pid, v.ID) },
+				10*time.Second, 10*time.Millisecond, "the launched process is not the VM's VMM")
 
 			// The next daemon opens the same registry.
 			got, err := reopen().Get(v.ID)
