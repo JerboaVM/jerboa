@@ -219,6 +219,9 @@ type DaemonInfo struct {
 	// Kernel is the version of the kernel the daemon boots VMs with; empty
 	// when it is unknown or the daemon predates reporting it.
 	Kernel string
+	// BuildProcess is true when Image.Build applies BuildParams' User, Cwd
+	// and Fork. A daemon from before them ignores the fields.
+	BuildProcess bool
 }
 
 // ProtoVersion is the wire protocol version this build speaks. Client and daemon

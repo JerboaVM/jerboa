@@ -368,6 +368,10 @@ project markers (go.mod, package.json, etc.).`,
 				return fmt.Errorf("build: connect to daemon: %w", err)
 			}
 			defer func() { _ = client.Close() }()
+			if err := requireBuildProcess(cmd.Context(), client, programCfg); err != nil {
+				sp.Fail("Image assembly failed")
+				return err
+			}
 
 			program := pkg.File{HostPath: binaryPath}
 			if builtBinary {
@@ -942,4 +946,22 @@ func sourceDateEpoch() string {
 		return ""
 	}
 	return time.Unix(secs, 0).UTC().Format(time.RFC3339)
+}
+
+// requireBuildProcess refuses a build that sets [program] user, cwd or fork
+// when the daemon does not apply them: a daemon from before them drops the
+// fields, and the image it would make (postgres without fork) builds fine and
+// fails at start.
+func requireBuildProcess(ctx context.Context, client *api.Client, program builder.ProgramConfig) error {
+	if program.User == "" && program.Cwd == "" && program.Fork == 0 {
+		return nil
+	}
+	info, err := client.DaemonInfo(ctx)
+	if err != nil {
+		return fmt.Errorf("build: ask the daemon whether it applies [program] user, cwd and fork: %w", err)
+	}
+	if !info.BuildProcess {
+		return fmt.Errorf("build: the daemon (jerboad %s) does not apply [program] user, cwd and fork, which unikernel.toml sets: restart it from this release of Jerboa (jerboa daemon restart)", info.Version)
+	}
+	return nil
 }

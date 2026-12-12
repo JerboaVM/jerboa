@@ -26,7 +26,8 @@ upgraded in place: their history is in the git history of this file.
   which servers that fork copies of themselves need, PostgreSQL first among
   them; `user = "UID:GID"` and `cwd` say who the program runs as and where it
   starts. They apply to every build, not only raw ones. A daemon from before
-  this release ignores them.
+  this release would ignore them, so `jerboa build` refuses to send them to
+  one and says to restart the daemon.
 - **PostgreSQL and MySQL as first-party packages.** `postgresql`
   (19.0, 18.7 and 17.12, built from the upstream source) and `mysql` (8.4.11
   LTS, Oracle's generic Linux build), for linux/amd64 and linux/arm64, with

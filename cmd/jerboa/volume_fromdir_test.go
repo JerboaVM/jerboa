@@ -1,6 +1,8 @@
 package main
 
 import (
+	"archive/tar"
+	"bytes"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -23,6 +25,12 @@ func TestDirSeedFiles(t *testing.T) {
 
 	files, err := dirSeedFiles(dir)
 	require.NoError(t, err)
+	for i := range files {
+		// A file carries what the walk saw, so the stream can check it is
+		// still that file; a directory has nothing to check.
+		require.Equal(t, files[i].IsDir, files[i].Walked == nil, files[i].GuestPath)
+		files[i].Walked = nil
+	}
 	sort.Slice(files, func(i, j int) bool { return files[i].GuestPath < files[j].GuestPath })
 	require.Equal(t, []pkg.File{
 		{GuestPath: "conf.d", IsDir: true},
@@ -52,4 +60,28 @@ func TestDirSeedFilesRefuses(t *testing.T) {
 
 	_, err = dirSeedFiles(t.TempDir())
 	require.ErrorContains(t, err, "is empty")
+}
+
+// A file replaced by a link between the walk and the stream (another process
+// swapping site.conf for a link to a key) is refused, not followed into the
+// volume.
+func TestDirSeedFilesRefusesAFileSwappedForALink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs symbolic links")
+	}
+	dir := t.TempDir()
+	conf := filepath.Join(dir, "site.conf")
+	require.NoError(t, os.WriteFile(conf, []byte("x"), 0o644))
+	secret := filepath.Join(t.TempDir(), "id_ed25519")
+	require.NoError(t, os.WriteFile(secret, []byte("SECRET"), 0o600))
+
+	files, err := dirSeedFiles(dir)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(conf))
+	require.NoError(t, os.Symlink(secret, conf))
+
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	require.Error(t, writePkgFiles(tw, files))
+	require.NotContains(t, buf.String(), "SECRET")
 }

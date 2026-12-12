@@ -124,6 +124,59 @@ class WorkflowContracts(unittest.TestCase):
   self.assertIn('GITHUB_STEP_SUMMARY',record)
   self.assertLess(publish.index('--pattern packages.json.minisig'),verify)
   self.assertLess(verify,publish.index('scripts/package-index.py'))
+ def _select(self,recipes,package='all'):
+  with tempfile.TemporaryDirectory() as d:
+   (Path(d)/'scripts/release').mkdir(parents=True)
+   (Path(d)/'scripts/release/packages.json').write_text(json.dumps(recipes))
+   out=Path(d)/'out'
+   subprocess.run([sys.executable,str(ROOT/'scripts/release/select-packages.py')],cwd=d,check=True,env={**os.environ,'PACKAGE':package,'GITHUB_OUTPUT':str(out)})
+   return dict(l.split('=',1) for l in out.read_text().splitlines())
+ def test_e2e_recipes_are_tested_before_they_are_published(self):
+  db={'package':'db','version':'1.0','build_script':'scripts/build-db.sh','e2e':True}
+  plain={'package':'plain','version':'2.0','build_script':'scripts/build-plain.sh'}
+  arm={'package':'armdb','version':'3.0','build_script':'scripts/build-armdb.sh','arches':['arm64'],'e2e':True}
+  out=self._select([db,plain,arm])
+  # An e2e recipe gets one test, of its amd64 build; a recipe without e2e
+  # and one with no amd64 build get none.
+  self.assertEqual(json.loads(out['tests']),{'include':[{'package':'db','version':'1.0'}]})
+  self.assertEqual(out['any_tests'],'true')
+  matrix=json.loads(out['matrix'])['include']
+  self.assertEqual(sorted((m['package'],m['arch']) for m in matrix),[('armdb','arm64'),('db','amd64'),('db','arm64'),('plain','amd64'),('plain','arm64')])
+  self.assertTrue(all('e2e' not in m for m in matrix))
+  out=self._select([db,plain],'plain')
+  self.assertEqual(json.loads(out['tests']),{'include':[]})
+  self.assertEqual(out['any_tests'],'false')
+  # The index is published only when the tests ran and passed, or when
+  # the selection had none to run.
+  text=(ROOT/'.github/workflows/packages.yml').read_text()
+  publish=text[text.index('  publish-index:'):text.index('  select:')]
+  self.assertIn('- test-package',publish[:publish.index('runs-on:')])
+  self.assertIn("needs.build-package.result == 'success'",publish)
+  self.assertIn("(needs.test-package.result == 'success' || needs.test-package.result == 'skipped')",publish)
+  test=text[text.index('  test-package:'):]
+  self.assertIn("needs.select.outputs.any_tests == 'true'",test)
+  self.assertIn('scripts/package-e2e.sh',test)
+ def test_archive_package_keeps_empty_directories(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=Path(d)/'dist/pkg/postgresql/18.7'
+   (root/'rootfs/var/lib/postgresql/data/pgdata/pg_notify').mkdir(parents=True)
+   (root/'rootfs/var/lib/postgresql/data/pgdata/PG_VERSION').write_text('18\n')
+   (root/'rootfs/var/lib/postgresql/data/pgdata/global').mkdir()
+   (root/'rootfs/var/lib/postgresql/data/pgdata/global/pg_control').write_text('x')
+   (root/'postgres').write_text('ELF')
+   log=Path(d)/'args'
+   fake=Path(d)/'dist/jerboa'
+   fake.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > '+str(log)+'\n')
+   fake.chmod(0o755)
+   subprocess.run([sys.executable,str(ROOT/'scripts/release/archive-package.py')],cwd=d,check=True,env={**os.environ,'PACKAGE_NAME':'postgresql','PACKAGE_VERSION':'18.7'})
+   args=log.read_text().splitlines()
+  maps=[args[i+1].split('=',1)[1] for i,a in enumerate(args) if a=='--map']
+  # The empty directory is mapped; a directory with entries comes with them.
+  self.assertIn('/var/lib/postgresql/data/pgdata/pg_notify',maps)
+  self.assertIn('/var/lib/postgresql/data/pgdata/PG_VERSION',maps)
+  self.assertIn('/var/lib/postgresql/data/pgdata/global/pg_control',maps)
+  self.assertNotIn('/var/lib/postgresql/data/pgdata/global',maps)
+  self.assertEqual(args[args.index('--program-path')+1],'/usr/local/bin/postgres')
  def test_package_index_is_immutable(self):
   script=ROOT/'scripts/package-index.py'
   def stage(root,data,content):

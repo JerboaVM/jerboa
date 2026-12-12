@@ -123,7 +123,11 @@ survives recreating the VM.
 				if len(pkgs) > 0 {
 					return fmt.Errorf("volume seed: --from-dir and --pkg are two sources: give one")
 				}
-				return seedVolumeFromDir(cmd, endpoint, verbose, args[0], fromDir)
+				files, err := dirSeedFiles(fromDir)
+				if err != nil {
+					return fmt.Errorf("volume seed: %w", err)
+				}
+				return seedVolumeFromDir(cmd, endpoint, verbose, args[0], fromDir, files)
 			}
 			if len(pkgs) == 0 {
 				return fmt.Errorf("volume seed: at least one --pkg (or --from-dir) is required")
@@ -165,13 +169,15 @@ func seedVolumeFromPkgs(cmd *cobra.Command, endpoint *string, verbose *bool, nam
 	})
 }
 
-// seedVolumeFromDir writes the tree under dir into the named volume, dir's
-// contents at the volume root: configuration, routes or a site, which a
-// volume mounted where the program reads them then provides without building
-// the image again. Shared by `volume seed` and `volume create --from-dir`.
-func seedVolumeFromDir(cmd *cobra.Command, endpoint *string, verbose *bool, name, dir string) error {
+// seedVolumeFromDir writes files, the tree under dir as dirSeedFiles listed
+// it, into the named volume, dir's contents at the volume root:
+// configuration, routes or a site, which a volume mounted where the program
+// reads them then provides without building the image again. Shared by
+// `volume seed` and `volume create --from-dir`, which list the directory
+// before they reach the daemon, so a bad directory changes nothing.
+func seedVolumeFromDir(cmd *cobra.Command, endpoint *string, verbose *bool, name, dir string, files []pkg.File) error {
 	return seedVolume(cmd, endpoint, verbose, name, dir, func(*Spinner) ([]pkg.File, error) {
-		return dirSeedFiles(dir)
+		return files, nil
 	})
 }
 
@@ -253,7 +259,14 @@ func dirSeedFiles(dir string) ([]pkg.File, error) {
 		case d.IsDir():
 			files = append(files, pkg.File{GuestPath: rel, IsDir: true})
 		case d.Type().IsRegular():
-			files = append(files, pkg.File{HostPath: p, GuestPath: rel})
+			// Walked makes the stream open the file without following a
+			// link and check it is still this one: a file swapped for a
+			// link to a secret after this walk is refused, not copied.
+			info, err := d.Info()
+			if err != nil {
+				return fmt.Errorf("--from-dir %s: %w", p, err)
+			}
+			files = append(files, pkg.File{HostPath: p, GuestPath: rel, Walked: info})
 		default:
 			return fmt.Errorf("%s is not a regular file or a directory (links are not followed)", rel)
 		}
@@ -334,6 +347,14 @@ files a program reads (configuration, routes, a site):
 			if err != nil {
 				return fmt.Errorf("volume create: invalid size: %w", err)
 			}
+			// The directory is checked before the volume is made: a typo
+			// must not leave an empty volume that the retry collides with.
+			var dirFiles []pkg.File
+			if fromDir != "" {
+				if dirFiles, err = dirSeedFiles(fromDir); err != nil {
+					return fmt.Errorf("volume create: %w", err)
+				}
+			}
 			client, err := api.Dial(*endpoint)
 			if err != nil {
 				return fmt.Errorf("volume create: %w", err)
@@ -349,7 +370,7 @@ files a program reads (configuration, routes, a site):
 				}
 			}
 			if fromDir != "" {
-				if err := seedVolumeFromDir(cmd, endpoint, verbose, name, fromDir); err != nil {
+				if err := seedVolumeFromDir(cmd, endpoint, verbose, name, fromDir, dirFiles); err != nil {
 					return err
 				}
 			}
