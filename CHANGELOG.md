@@ -32,16 +32,27 @@ upgraded in place: their history is in the git history of this file.
   (19.0, 18.7 and 17.12, built from the upstream source) and `mysql` (8.4.11
   LTS, Oracle's generic Linux build), for linux/amd64 and linux/arm64, with
   the defaults of the official Docker images: superuser `postgres` with
-  password `postgres`, and `root@'%'` with password `root`. initdb and
-  `mysqld --initialize` run when the package is built; seed a volume from
-  the package to keep the data. Package builds of them are now booted under
-  KVM and logged into before they can be published.
+  password `postgres`, and `root@'%'` with password `root`: change them
+  before publishing the port beyond `127.0.0.1` (the examples publish on
+  localhost only). initdb and `mysqld --initialize` run when the package is
+  built; seed a volume from the package to keep the data. Every installation
+  of one PostgreSQL version shares the cluster's system identifier that
+  initdb chose (see `examples/postgresql`). Their linux/amd64 builds are
+  booted under KVM and logged into before the index can list them; the
+  linux/arm64 builds are published built but not booted. A data directory
+  initialized at build time never rebuilds to the same bytes, so a rebuild
+  of a published version keeps the published archive instead of stopping
+  the whole publication as a conflict (`"reproducible": false` in the
+  recipe).
 - **`jerboa volume create --from-dir` and `jerboa volume seed --from-dir`**
   seed a volume from a directory of this machine, its contents at the
   volume root: configuration, routes or a site that an image reads where
-  the volume is mounted change without building the image again. Links are
-  refused rather than followed.
-- `jerboa pkg create --map DIR=/guest/path` records an empty directory.
+  the volume is mounted change without building the image again. Links
+  inside it are refused rather than followed; the directory itself may be
+  named through one (`/tmp` on macOS).
+- `jerboa pkg create --map DIR=/guest/path` records an empty directory
+  (resolved in `--sysroot` like any mapped file); a directory with
+  contents is refused, since its files would be left out.
   A package's empty directories now reach the image: the package store
   used to list only its regular files.
 

@@ -1,7 +1,7 @@
 ---
 layout: default
 title: PostgreSQL ARM64 (experimental)
-description: "An experimental fixture that runs a threaded PostgreSQL fork on an ARM64 Jerboa guest, how it was qualified on the C kernel, and why an unmodified upstream binary cannot run on a single-application kernel."
+description: "A historical fixture that ran a threaded PostgreSQL fork on an ARM64 Jerboa guest before images could fork, and how it was qualified on the C kernel. Stock PostgreSQL now runs from the first-party package."
 nav_order: 12
 ---
 
@@ -17,9 +17,11 @@ nav_order: 12
 > private-key check bypass, `SIGTERM` as fast shutdown, the leader-only
 > parallel fallback) do not take effect there. Read the results as historical.
 
-Jerboa cannot run an unmodified upstream PostgreSQL binary. Its kernel runs a single application: it does not provide `exec`, `fork` is off in the images `jerboa build` makes, and there is no ordinary System V shared-memory/process model on which stock PostgreSQL relies (see [The One-Process Model]({% link build-concepts.md %}#the-one-process-model)).
+**For PostgreSQL itself, use the first-party package.** Since `[program] fork` (see [The One-Process Model]({% link build-concepts.md %}#the-one-process-model)), stock PostgreSQL built from the upstream source runs on Jerboa: the `postgresql` package (`pkg_source = "jerboa"`, `postgresql:19.0`, `18.7` and `17.12`, for linux/amd64 and linux/arm64) and `examples/postgresql`. This page documents an older approach, from before the kernel had that capability, kept for its history.
 
-This repository therefore pins the experimental threaded PostgreSQL fork at commit `d5933309617388a7eb6b2e195352054edf438cb7` (PostgreSQL `11devel`, October 2018). That commit is still the fork's `master` HEAD: there is no newer maintained code to upgrade to. **Status: experimental compatibility fixture. It is not a supported production database.**
+When this fixture was made, Jerboa could not run an unmodified upstream PostgreSQL binary: its kernel runs a single application, it does not provide `exec`, and the images `jerboa build` made could not fork, while stock PostgreSQL forks a backend per connection.
+
+The fixture therefore pins the experimental threaded PostgreSQL fork at commit `d5933309617388a7eb6b2e195352054edf438cb7` (PostgreSQL `11devel`, October 2018). That commit is still the fork's `master` HEAD: there is no newer maintained code to upgrade to. **Status: experimental compatibility fixture. It is not a supported production database.**
 
 ## What the fixture patch changes
 
