@@ -246,7 +246,7 @@ func dirSeedFiles(dir string) ([]pkg.File, error) {
 		}
 		rel, err := filepath.Rel(root, p)
 		if err != nil {
-			return err
+			return fmt.Errorf("--from-dir %s: %w", p, err)
 		}
 		rel = filepath.ToSlash(rel)
 		switch {

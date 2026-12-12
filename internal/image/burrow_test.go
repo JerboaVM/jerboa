@@ -280,7 +280,7 @@ func TestBuild_ForTheRustKernelProcess(t *testing.T) {
 	}
 }
 
-// A build request whose process the kernel could not honour is refused
+// A build request whose process the kernel could not honor is refused
 // before burrow runs, and stores nothing.
 func TestBuild_ForTheRustKernelRefusesABadProcess(t *testing.T) {
 	for _, p := range []Process{
