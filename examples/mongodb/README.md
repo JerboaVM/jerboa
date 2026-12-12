@@ -19,6 +19,11 @@ mongosh mongodb://127.0.0.1:27017
 **Hardware.** MongoDB's builds need AVX on x86-64 and ARMv8.2-A on ARM64:
 they do not start on a Raspberry Pi 4 or older, nor on a CPU without AVX.
 
+**CPUs.** `mongod`'s allocator reads the CPUs the machine could have from
+`/sys/devices/system/cpu/possible`, and the Jerboa kernel has no sysfs: the
+package carries that file, listing 64 CPUs, so a VM of more than 64 vCPUs is
+not supported.
+
 **License.** MongoDB Community Server is under the Server Side Public License
 (SSPL), which is not an open source license: offering MongoDB to others as a
 service has obligations of its own. Read it before you do.

@@ -1119,7 +1119,7 @@
   {
     "package": "mongodb",
     "version": "8.0.40",
-    "build_script": "scripts/build-prebuilt.sh",
+    "build_script": "scripts/build-mongodb.sh",
     "amd64": {
       "source_url": "https://fastdl.mongodb.org/linux/mongodb-linux-x86_64-ubuntu2404-8.0.40.tgz",
       "sha256": "edaa3ca6b02ee9f48b980fbd435b463701dc24a881bd071739241d4aadafa9fa",

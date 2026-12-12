@@ -15,10 +15,9 @@ lang = "raw"
 pkg_source = "jerboa"
 pkgs = ["mongodb:8.0.40"]
 disk_size = "1G"
-dirs = ["/data/db", "/data/configdb", "/tmp"]
 
 [program]
-path = "mongodb"
+path = "/usr/local/bin/mongod"
 args = ["--bind_ip_all", "--dbpath=/data/db", "--nounixsocket"]
 
 [run]
