@@ -6,7 +6,7 @@ Repositorios:
   Desktop: JerboaVM/JerboaDesktop
   Spark (el hipervisor: KVM, Hypervisor.framework y WHP): JerboaVM/Spark
   Kernel Rust y burrow: JerboaVM/jerboa-kernel
-  Web de descargas: JerboaVM/Jerboa_Docs
+  Web de descargas: AitorConS/Jerboa_Docs
 
 Requisitos:
   GitHub CLI (gh) autenticado con acceso a los repositorios y Actions.
@@ -146,7 +146,7 @@ Consulta el manifiesto estable y confirma las versiones de los componentes
   curl -fsSL https://releases.jerboa.dev/channels/stable.json | python3 -c 'import json,sys; print({k:v.get("version") for k,v in json.load(sys.stdin)["components"].items()})'
 
 La promocion dispara automaticamente:
-  https://github.com/JerboaVM/Jerboa_Docs/actions/workflows/release-sync.yml
+  https://github.com/AitorConS/Jerboa_Docs/actions/workflows/release-sync.yml
 
 Comprueba que ese workflow y el despliegue de Vercel pasan y que la web muestra
 la version y las descargas correctas. Las notas de la version son su entrada
