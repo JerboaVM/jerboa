@@ -29,7 +29,10 @@ host process disk-I/O bytes for the currently live tree. Network byte counters
 come from Jerboa's per-VM native network path for VMs on a named network. A
 Spark VM without `--network` uses the VMM's own slirp, so its counters
 are the guest NIC's `net_rx_bytes_total` and `net_tx_bytes_total` from the HVF
-`GET /metrics` API; an unavailable sample reads as zero.
+`GET /metrics` API; an unavailable sample reads as zero. Spark's VMM sends
+those counters to its supervisor every 100 ms, so a reading can lag the
+traffic by up to that long: `jerboa stats` right after a request may not count
+it yet.
 
 Every process is keyed by PID and kernel creation time. The root identity is
 captured when the collector is installed and a mismatch returns fallback zeros,

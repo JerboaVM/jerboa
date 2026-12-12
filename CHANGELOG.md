@@ -91,6 +91,24 @@ upgraded in place: their history is in the git history of this file.
   `jerboa_port_forwards_active` the published ports of running VMs; they
   stayed at 0. `jerboa_vm_restarts_total` already counted restarts by the
   restart policy, which the docs now say.
+- **Ops packages whose archive lists its top directory without a trailing
+  `/` work.** The directory was not stripped, so the build saw neither the
+  package's `package.manifest` nor its `sysroot/`: radiosilence/nano-web
+  0.1.7 and 0.1.8 and eyberg/bob 0.0.2 needed an explicit `[program]`, and
+  magnan/axonet-router v0.1 and BleedingDev/bun 1.3.5 missed their shared
+  libraries. A package already extracted that way is extracted again on the
+  next build.
+- **`jerboa pkg search --platform` filters by architecture** for ops
+  packages, the default source; it listed both.
+- **Rebuilding unchanged code gives the same image digest.** The disk was
+  stamped with the time of the build, so every build was a new image. Its
+  files are now stamped `SOURCE_DATE_EPOCH`, or 1980-01-01 when it is unset.
+- **`jerboa build` and `jerboa images` show what an image occupies** (6.4MB
+  for a small Go server), not the length of its sparse disk (71.0MB), which
+  counts the free room the program may write into. `--output json` gives both
+  as `stored_size` and `disk_size`.
+- The docs say that `jerboa stats` network counters are sampled every
+  100 ms, so a reading right after a request may not count it yet.
 
 ## [0.1.0] - 2026-12-11
 

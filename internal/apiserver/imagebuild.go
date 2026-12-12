@@ -166,7 +166,7 @@ func (s *Server) handleImageList() (any, *api.RPCError) {
 	}
 	out := make([]api.ImageManifestResult, len(manifests))
 	for i, m := range manifests {
-		out[i] = imageManifestResult(m)
+		out[i] = s.imageManifestResult(m)
 	}
 	return out, nil
 }
@@ -189,7 +189,7 @@ func (s *Server) handleImageGet(params json.RawMessage) (any, *api.RPCError) {
 	if err != nil {
 		return nil, &api.RPCError{Code: -32000, Message: err.Error()}
 	}
-	return imageManifestResult(m), nil
+	return s.imageManifestResult(m), nil
 }
 
 // handleImageRemove deletes a name:tag (or sha) reference from the store.
@@ -232,8 +232,9 @@ func (s *Server) handleImageRemove(params json.RawMessage) (any, *api.RPCError) 
 }
 
 // imageManifestResult converts a stored manifest to its wire representation.
-func imageManifestResult(m image.Manifest) api.ImageManifestResult {
+func (s *Server) imageManifestResult(m image.Manifest) api.ImageManifestResult {
 	return api.ImageManifestResult{
+		StoredSize:   s.imageStoredSize(m.DiskDigest),
 		Name:         m.Name,
 		Architecture: m.Architecture, Platform: m.Platform, Packages: m.Packages,
 		Tag:        m.Tag,
@@ -244,6 +245,18 @@ func imageManifestResult(m image.Manifest) api.ImageManifestResult {
 		Kernel:     m.Kernel,
 		Recipe:     m.Recipe,
 	}
+}
+
+// imageStoredSize is the space the image with disk digest occupies in the
+// store, measured as `jerboa system df` measures it: allocated blocks, since
+// the disk is sparse and its length (DiskSize) includes the room the guest
+// may write into. 0 when it cannot be measured.
+func (s *Server) imageStoredSize(digest string) int64 {
+	sha, ok := cas.ParseDigest(digest)
+	if !ok || s.imgStore == nil {
+		return 0
+	}
+	return fileUsage(filepath.Join(s.imgStore.Root(), sha))
 }
 
 // handleBuild reads a streamed build context, makes a Burrow disk image of it
@@ -371,7 +384,7 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 	drain(stream)
 
 	resp := api.Response{JSONRPC: "2.0", ID: reqID}
-	result := imageManifestResult(m)
+	result := s.imageManifestResult(m)
 	result.Warnings = warnings
 	raw, mErr := json.Marshal(result)
 	if mErr != nil {

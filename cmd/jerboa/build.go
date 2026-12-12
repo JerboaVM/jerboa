@@ -422,7 +422,7 @@ project markers (go.mod, package.json, etc.).`,
 			}
 
 			elapsed := time.Since(buildStart)
-			sizeStr := formatSize(res.DiskSize)
+			sizeStr := imageSize(res)
 			sp.Done(fmt.Sprintf("%s:%s  ·  %s  ·  built in %s", res.Name, res.Tag, sizeStr, formatDuration(elapsed)))
 			for _, w := range res.Warnings {
 				fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", w)

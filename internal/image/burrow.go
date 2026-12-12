@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // BurrowFunc returns the command that runs the burrow tool with args. It is
@@ -38,6 +39,23 @@ func programGuestPath(cfg BuildConfig) string {
 	return "program"
 }
 
+// unstampedFileTime is the time stamp of every file, and of the file system
+// itself, in an image built without a time (no SOURCE_DATE_EPOCH). burrow
+// writes the stamp into the superblock and every inode, so stamping the time
+// of the build made each build of unchanged input a new image digest; with
+// the content-derived UUID, a fixed stamp makes the disk a function of what
+// it holds. 1980-01-01 is the earliest time a ZIP archive can record, so a
+// program that archives its own files does not trip over it.
+var unstampedFileTime = time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// fileTime is the time burrow stamps on an image asked to be stamped t.
+func fileTime(t time.Time) time.Time {
+	if t.IsZero() {
+		return unstampedFileTime
+	}
+	return t.UTC()
+}
+
 // burrowArgs is the `burrow mkfs` command line for cfg, the tree at from and
 // the image at img, size bytes long.
 func burrowArgs(cfg BuildConfig, img, from string, size int64) []string {
@@ -46,7 +64,7 @@ func burrowArgs(cfg BuildConfig, img, from string, size int64) []string {
 		"--from", from,
 		"--size", strconv.FormatInt(size, 10),
 		"--program", "/" + programGuestPath(cfg),
-		"--time", strconv.FormatInt(created(cfg.Created).Unix(), 10),
+		"--time", strconv.FormatInt(fileTime(cfg.Created).Unix(), 10),
 	}
 	if cfg.UUID != "" {
 		args = append(args, "--uuid", cfg.UUID)

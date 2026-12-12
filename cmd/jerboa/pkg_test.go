@@ -760,6 +760,39 @@ func TestPkgSearchOps(t *testing.T) {
 	require.Contains(t, out, "node")
 }
 
+// The ops index lists both architectures; --platform must narrow the search
+// to one, and spell amd64 the way the index does ("x86_64" or nothing).
+func TestPkgSearchOps_Platform(t *testing.T) {
+	_, configure := setupOpsServer(t)
+	configure(pkg.OpsPackageList{
+		Version: 1,
+		Packages: []pkg.OpsPackage{
+			{Name: "node", Version: "v18.17.0", Namespace: "eyberg", Arch: "arm64"},
+			{Name: "node", Version: "v16.5.0", Namespace: "eyberg", Arch: "x86_64"},
+			{Name: "node", Version: "v14.0.0", Namespace: "eyberg"},
+		},
+	}, nil)
+
+	withOpsStoreDir(t)
+	_, socketPath := startDaemon(t)
+	vmStorePath := t.TempDir()
+
+	out := execRoot(t, socketPath, vmStorePath, "pkg", "search", "node", "--platform", "linux/arm64")
+	require.Contains(t, out, "v18.17.0")
+	require.NotContains(t, out, "v16.5.0")
+	require.NotContains(t, out, "v14.0.0")
+
+	out = execRoot(t, socketPath, vmStorePath, "pkg", "search", "node", "--platform", "linux/amd64")
+	require.NotContains(t, out, "v18.17.0")
+	require.Contains(t, out, "v16.5.0")
+	require.Contains(t, out, "v14.0.0")
+
+	out = execRoot(t, socketPath, vmStorePath, "pkg", "search", "node")
+	for _, v := range []string{"v18.17.0", "v16.5.0", "v14.0.0"} {
+		require.Contains(t, out, v, "without --platform every architecture is listed")
+	}
+}
+
 // The ops manifest is downloaded unsigned: its fields reach the terminal
 // without control sequences, and JSON output still carries them as given.
 func TestPkgSearchOps_SanitizesManifest(t *testing.T) {

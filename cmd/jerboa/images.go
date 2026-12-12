@@ -37,7 +37,7 @@ func newImagesCmd(endpoint *string, outputFmt *string) *cobra.Command {
 					termField(m.Name),
 					termField(m.Tag),
 					termField(m.Created),
-					formatSize(m.DiskSize),
+					imageSize(m),
 				)
 			}
 			return w.Flush()
@@ -122,6 +122,17 @@ func shortDigest(d string) string {
 		return d[:19]
 	}
 	return d
+}
+
+// imageSize is the size shown for an image: what it occupies in the store.
+// The disk's own length counts the free room the guest may write into, which
+// a sparse disk does not store (an app of 6 MB on a 71 MB disk). A daemon
+// that does not report the stored size gets the disk's length.
+func imageSize(m api.ImageManifestResult) string {
+	if m.StoredSize > 0 {
+		return formatSize(m.StoredSize)
+	}
+	return formatSize(m.DiskSize)
 }
 
 func formatSize(b int64) string {

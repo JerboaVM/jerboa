@@ -194,6 +194,10 @@ VM's Spark process on the host. With memory reclaim (on by default, see
 `jerboad --memory-reclaim`) it goes down a few seconds after the program frees
 memory. Without it, it stays at the most the VM has used.
 
+`Net RX` and `Net TX` count the bytes the VM's network card received and sent.
+Spark samples them every 100 ms, so a reading taken right after a request can
+predate it; read again a moment later.
+
 Flags:
 
 - `-w, --watch`: refresh continuously
@@ -446,7 +450,11 @@ Flags:
 
 ### `jerboa images`
 
-List images stored by the daemon.
+List images stored by the daemon. `SIZE` is what the image occupies on the
+daemon's disk, as `jerboa system df` counts it. The disk the VM sees is
+longer, with free room for the program to write into (at least 64 MiB), but
+that room is not stored; `--output json` gives both, `stored_size` and
+`disk_size`. `jerboa build` prints the same size.
 
 ### `jerboa rmi <ref>`
 
@@ -531,7 +539,9 @@ Supported package sources (`--source`, default `ops`):
   `pkg from-docker` store their local packages
 
 `pkg list` and `pkg search` print JSON with `--output-json`. Every `pkg`
-subcommand takes `--platform linux/arm64|linux/amd64` to select a variant.
+subcommand takes `--platform linux/arm64|linux/amd64` to select a variant;
+`pkg search` lists every architecture without it and only the one asked for
+with it.
 
 `pkg from-docker` flags:
 
