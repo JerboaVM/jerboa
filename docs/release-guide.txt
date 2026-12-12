@@ -145,7 +145,9 @@ Consulta el manifiesto estable y confirma las versiones de los componentes
 (cli, daemon, desktop, spark, kernel y burrow):
   curl -fsSL https://releases.jerboa.dev/channels/stable.json | python3 -c 'import json,sys; print({k:v.get("version") for k,v in json.load(sys.stdin)["components"].items()})'
 
-La promocion dispara automaticamente:
+La promocion dispara automaticamente (con el secreto WEBSITE_DISPATCH_TOKEN del
+entorno release: token de AitorConS con Actions de escritura solo en Jerboa_Docs,
+caduca el 2027-12-09):
   https://github.com/AitorConS/Jerboa_Docs/actions/workflows/release-sync.yml
 
 Comprueba que ese workflow y el despliegue de Vercel pasan y que la web muestra

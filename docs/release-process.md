@@ -262,7 +262,9 @@ and the candidate's as `releases/<v>/candidate-manifest.json`, records a signed
 receipt, verifies public artifact downloads, then updates `channels/stable.json`,
 its detached signature, and `desktop/latest.yml`. The release notes are published as
 `releases/<v>/notes.md`. The final step (`candidate.py website`) dispatches
-`release-sync.yml` of `AitorConS/Jerboa_Docs` on `main` with the version, which
+`release-sync.yml` of `AitorConS/Jerboa_Docs` on `main` with the version, using the
+`release` environment secret `WEBSITE_DISPATCH_TOKEN` (a fine-grained token owned by
+AitorConS with Actions read and write on that repository only), which
 checks signed published metadata, verifies both download URLs, preserves existing
 editorial notes and commits generated metadata. Verify the website workflow and Vercel
 status separately; successful dispatch means queued, not deployed.
