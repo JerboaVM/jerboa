@@ -11,6 +11,10 @@
 # root@'%', with the password "root" (to change at first use). The server's
 # UUID and its TLS certificates are not shipped: the server makes its own at
 # first start, as each Docker container does.
+#
+# --initialize writes timestamps and random salts: no two builds are the
+# same, so the recipe is marked "reproducible": false and a rebuild never
+# replaces a published archive (scripts/package-index.py).
 set -euo pipefail
 
 NAME="${PACKAGE_NAME:-mysql}"

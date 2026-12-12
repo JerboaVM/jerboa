@@ -20,6 +20,14 @@
 #   skipped too.
 # The server forks a process per connection: the image needs the kernel's
 # fork capability ([program] fork in unikernel.toml).
+#
+# initdb picks the cluster's system identifier from the clock and its pid,
+# and a random SCRAM salt: no two builds are the same, and every server
+# seeded from one published build shares that identifier (only replication
+# and WAL archives read it) and the default password's salt. The recipe is
+# marked "reproducible": false, so a rebuild never replaces a published
+# archive (scripts/package-index.py). pg_resetwal has no option to set the
+# identifier and the guest cannot run initdb, so a volume keeps the package's.
 set -euo pipefail
 
 NAME="${PACKAGE_NAME:-postgresql}"

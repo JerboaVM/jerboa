@@ -227,8 +227,10 @@ jobs:
         fi
         # Published archives are immutable: package-index.py refuses to replace
         # a (version, platform) with different content and lists only new
-        # archives, which are uploaded without --clobber. The index is the
-        # only asset that is ever replaced.
+        # archives, which are uploaded without --clobber. A recipe marked
+        # "reproducible": false (a data directory made at build time) is
+        # never the same twice: its rebuild is dropped and the published
+        # archive kept. The index is the only asset that is ever replaced.
         python3 scripts/package-index.py "$RUNNER_TEMP/artifacts/packages" dist/publish "$GH_REPO" > dist/new-archives.txt
         while IFS= read -r archive; do
           gh release upload pkg-index "dist/publish/$archive"

@@ -16,7 +16,7 @@ RUNNERS={'amd64':'ubuntu-24.04','arm64':'ubuntu-24.04-arm'}
 def expand(recipe):
     for arch in recipe.get('arches',ARCHES):
         if arch not in ARCHES:raise SystemExit(f"Unknown arch {arch} for {recipe['package']}")
-        item={k:v for k,v in recipe.items() if k not in ARCHES and k not in ('arches','e2e')}
+        item={k:v for k,v in recipe.items() if k not in ARCHES and k not in ('arches','e2e','reproducible')}
         item.update(recipe.get(arch,{}))
         item['arch']=arch
         item['runner']=RUNNERS[arch]

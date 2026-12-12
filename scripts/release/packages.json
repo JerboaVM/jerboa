@@ -1084,7 +1084,8 @@
     "source_url": "https://ftp.postgresql.org/pub/source/v19.0/postgresql-19.0.tar.bz2",
     "sha256": "a89fd70efbad6a08c7dbed8d4872e3af30170d9e5ca9dc7906523be95b4e692d",
     "build_script": "scripts/build-postgresql.sh",
-    "e2e": true
+    "e2e": true,
+    "reproducible": false
   },
   {
     "package": "postgresql",
@@ -1092,7 +1093,8 @@
     "source_url": "https://ftp.postgresql.org/pub/source/v18.7/postgresql-18.7.tar.bz2",
     "sha256": "441dfae4280cae3e0425e5f876f80559fb0731c140f1aae22b3e5a54d0411bfd",
     "build_script": "scripts/build-postgresql.sh",
-    "e2e": true
+    "e2e": true,
+    "reproducible": false
   },
   {
     "package": "postgresql",
@@ -1100,7 +1102,8 @@
     "source_url": "https://ftp.postgresql.org/pub/source/v17.12/postgresql-17.12.tar.bz2",
     "sha256": "9cf136a703d8ee2f83465c43be4e9e8e7930c82b0bfba13be7e2537be769ac55",
     "build_script": "scripts/build-postgresql.sh",
-    "e2e": true
+    "e2e": true,
+    "reproducible": false
   },
   {
     "package": "mysql",
@@ -1114,6 +1117,7 @@
       "source_url": "https://cdn.mysql.com/Downloads/MySQL-8.4/mysql-8.4.11-linux-glibc2.28-aarch64.tar.xz",
       "sha256": "04b2f9791d314167a9eb83abcb476f45a7cd9e4aa88fa7a638cba40d1bc2a109"
     },
-    "e2e": true
+    "e2e": true,
+    "reproducible": false
   }
 ]
