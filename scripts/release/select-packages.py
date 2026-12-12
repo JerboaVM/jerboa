@@ -16,7 +16,7 @@ RUNNERS={'amd64':'ubuntu-24.04','arm64':'ubuntu-24.04-arm'}
 def expand(recipe):
     for arch in recipe.get('arches',ARCHES):
         if arch not in ARCHES:raise SystemExit(f"Unknown arch {arch} for {recipe['package']}")
-        item={k:v for k,v in recipe.items() if k not in ARCHES and k!='arches'}
+        item={k:v for k,v in recipe.items() if k not in ARCHES and k not in ('arches','e2e')}
         item.update(recipe.get(arch,{}))
         item['arch']=arch
         item['runner']=RUNNERS[arch]
@@ -41,7 +41,13 @@ def main():
         if changed & {'scripts/release/build-go.py','scripts/release/go-floor.txt'}:changed.add('scripts/build-go.sh')
         selected=[r for r in recipes if all_changed or r['build_script'] in changed]
     matrix=[item for r in selected for item in expand(r)]
+    # Recipes with "e2e": true are booted and exercised by
+    # scripts/package-e2e.sh before they can be published, on amd64 (KVM on
+    # GitHub's runners).
+    tests=[{'package':r['package'],'version':r['version']} for r in selected if r.get('e2e') and 'amd64' in r.get('arches',ARCHES)]
     with open(os.environ['GITHUB_OUTPUT'],'a') as f:
         f.write('matrix='+json.dumps({'include':matrix})+'\n')
         f.write('any='+str(bool(matrix)).lower()+'\n')
+        f.write('tests='+json.dumps({'include':tests})+'\n')
+        f.write('any_tests='+str(bool(tests)).lower()+'\n')
 if __name__=='__main__':main()

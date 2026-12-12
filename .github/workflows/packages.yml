@@ -97,6 +97,70 @@ jobs:
     needs:
     - select
     if: needs.select.outputs.any == 'true'
+  test-package:
+    # A database package booted under this commit's daemon, on the Spark and
+    # Rust kernel it pins, before the index can list it: the server answers,
+    # the default user logs in and a wrong password does not, and data on a
+    # volume outlives the VM (scripts/package-e2e.sh). GitHub's runners have
+    # KVM; the daemon and the guests run as the runner user.
+    name: Test ${{ matrix.package }}:${{ matrix.version }} (amd64, KVM)
+    needs:
+    - select
+    - build-package
+    if: needs.select.outputs.any_tests == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.select.outputs.tests) }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version: 1.27.5
+        cache: true
+    - name: KVM for the runner user
+      run: |
+        test -e /dev/kvm || { echo "/dev/kvm not found"; exit 1; }
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules >/dev/null
+        sudo udevadm control --reload-rules
+        sudo udevadm trigger --name-match=kvm
+    - name: The pinned Spark, Rust kernel and burrow, digests and provenance checked
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REQUIRE_PROVENANCE: '1'
+      run: |
+        scripts/spark.sh "$RUNNER_TEMP/spark"
+        scripts/rust-kernel.sh "$RUNNER_TEMP/rust-kernel"
+    - name: Daemon and CLI
+      run: make build BUILD_DIR="$RUNNER_TEMP/bin"
+    - name: Download the package
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: package-${{ matrix.package }}-${{ matrix.version }}-amd64
+        path: ${{ runner.temp }}/artifacts/package
+    - name: Boot it, log in, write, read, keep it on a volume
+      env:
+        PACKAGE: ${{ matrix.package }}
+        PACKAGE_VERSION: ${{ matrix.version }}
+      run: |
+        # A package store of its own: <name>/<version>/<platform>/, as the
+        # build left it.
+        mkdir -p "$RUNNER_TEMP/store/$PACKAGE/$PACKAGE_VERSION"
+        cp -R "$RUNNER_TEMP/artifacts/package/." "$RUNNER_TEMP/store/$PACKAGE/$PACKAGE_VERSION/"
+        scripts/package-e2e.sh --package "$PACKAGE" --version "$PACKAGE_VERSION" \
+          --store "$RUNNER_TEMP/store" --spark "$RUNNER_TEMP/spark/spark" \
+          --kernel "$RUNNER_TEMP/rust-kernel/jkernel-x86_64.boot" --burrow "$RUNNER_TEMP/rust-kernel/burrow" \
+          --bin "$RUNNER_TEMP/bin" --work "$RUNNER_TEMP/e2e"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: failure()
+      with:
+        name: package-e2e-${{ matrix.package }}-${{ matrix.version }}
+        path: |
+          ${{ runner.temp }}/e2e/*.log
+        retention-days: 14
   publish-index:
     name: Update Package Index
     # The index is signed with the release key, which only this environment
@@ -106,9 +170,15 @@ jobs:
       contents: write
     needs:
     - build-package
+    - test-package
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    if: github.ref == 'refs/heads/main' && inputs.publish
+    # A selection without database packages skips test-package; one with
+    # them publishes only when they passed.
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' && inputs.publish &&
+      needs.build-package.result == 'success' &&
+      (needs.test-package.result == 'success' || needs.test-package.result == 'skipped')
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
@@ -207,6 +277,8 @@ jobs:
     outputs:
       matrix: ${{ steps.select.outputs.matrix }}
       any: ${{ steps.select.outputs.any }}
+      tests: ${{ steps.select.outputs.tests }}
+      any_tests: ${{ steps.select.outputs.any_tests }}
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
