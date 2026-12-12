@@ -102,7 +102,7 @@ func (s *OpsStore) IsExtracted(namespace, name, version string) bool {
 			break
 		}
 	}
-	if !hasContent {
+	if !hasContent || unflattenedRoot(dir, entries) {
 		return false
 	}
 	cfg, err := s.LoadPackageManifest(namespace, name, version)
@@ -113,6 +113,26 @@ func (s *OpsStore) IsExtracted(namespace, name, version string) bool {
 		}
 	}
 	return true
+}
+
+// unflattenedRoot reports whether dir holds a tree extracted before the
+// archive root was stripped: no package.manifest at the top, but one inside a
+// top-level directory. Releases up to 0.1.0 left packages whose root entry has
+// no trailing "/" in that shape; treating it as not extracted makes Extract
+// replace it instead of building from a package with no manifest or sysroot.
+func unflattenedRoot(dir string, entries []os.DirEntry) bool {
+	if _, err := os.Stat(filepath.Join(dir, "package.manifest")); err == nil {
+		return false
+	}
+	for _, e := range entries {
+		if !e.IsDir() || e.Name() == "sysroot" {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(dir, e.Name(), "package.manifest")); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // isSHA256Hex reports whether s is a hex-encoded SHA-256.
@@ -181,6 +201,25 @@ func (s *OpsStore) Download(namespace, name, version string, expectedSHA256 stri
 	return nil
 }
 
+// opsArchiveRoot returns the prefix to strip from every entry of an ops
+// archive whose first entry is name. Ops packages are published as a single
+// top-level directory (node_v16.5.0/...), and tar writers differ in how they
+// list it: "nano-web_0.1.7/", "nano-web_0.1.7" without the slash, or no
+// directory entry at all before "bob_0.0.2/package.manifest". The first
+// entry's top-level directory is the root in all three. A first entry that is
+// a top-level file, or that lives under sysroot/, means the archive has no
+// root directory and nothing is stripped.
+func opsArchiveRoot(name string, typeflag byte) string {
+	root, _, nested := strings.Cut(name, "/")
+	if !nested && typeflag != tar.TypeDir {
+		return ""
+	}
+	if root == "" || root == "." || root == ".." || root == "sysroot" {
+		return ""
+	}
+	return root + "/"
+}
+
 // Extract decompresses the ops package archive into its directory.
 // Ops packages may contain:
 //   - package.manifest (JSON config for ops)
@@ -208,6 +247,11 @@ func (s *OpsStore) Extract(namespace, name, version string) (err error) {
 		}
 	}()
 
+	// Whatever is there is not a complete extraction (IsExtracted said so):
+	// a tree left by an interrupted run or by an older layout. Clear it so
+	// none of it reaches the image next to the fresh files.
+	discardExtracted(dir)
+
 	f, err := os.Open(archivePath)
 	if err != nil {
 		return fmt.Errorf("ops extract open %s: %w", archivePath, err)
@@ -222,6 +266,7 @@ func (s *OpsStore) Extract(namespace, name, version string) (err error) {
 
 	tr := tar.NewReader(gz)
 	var stripPrefix string
+	rootDecided := false
 	var pendingLinks []pendingLink
 	budget := maxExtractedBytes
 	for {
@@ -237,12 +282,15 @@ func (s *OpsStore) Extract(namespace, name, version string) (err error) {
 			continue
 		}
 
-		entryName := hdr.Name
-		if stripPrefix == "" && (hdr.Typeflag == tar.TypeDir) && strings.Contains(hdr.Name, "/") {
-			stripPrefix = hdr.Name
+		entryName := strings.TrimPrefix(hdr.Name, "./")
+		if !rootDecided && strings.Trim(entryName, "/") != "" && entryName != "." {
+			rootDecided = true
+			stripPrefix = opsArchiveRoot(entryName, hdr.Typeflag)
 		}
 		if stripPrefix != "" {
-			entryName = strings.TrimPrefix(hdr.Name, stripPrefix)
+			// The root's own entry, with or without its slash, maps to dir.
+			entryName = strings.TrimPrefix(entryName+"/", stripPrefix)
+			entryName = strings.TrimSuffix(entryName, "/")
 		}
 		// Skip empty names and the "." / "./" archive root entry (which tar -C dir .
 		// prepends): it maps to dir itself and would otherwise trip the guard below.
