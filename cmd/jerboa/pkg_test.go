@@ -570,6 +570,30 @@ func TestPkgCreateCmd_MapsAnEmptyDirectory(t *testing.T) {
 	require.Equal(t, byte(tar.TypeReg), entries["etc/app.conf"])
 }
 
+// A mapped directory with contents is refused: packaging it as an empty
+// directory would leave its files out without a word.
+func TestPkgCreateCmd_RefusesMappingADirectoryWithContents(t *testing.T) {
+	origStoreDir := pkgStoreDir
+	pkgStoreDir = t.TempDir()
+	t.Cleanup(func() { pkgStoreDir = origStoreDir })
+
+	_, socketPath := startDaemon(t)
+	storePath := t.TempDir()
+
+	binaryPath := filepath.Join(t.TempDir(), "myapp")
+	require.NoError(t, os.WriteFile(binaryPath, validPackageELF(), 0o755))
+	data := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(data, "PG_VERSION"), []byte("18"), 0o644))
+
+	msg := execRootExpectError(t, socketPath, storePath, "pkg", "create", "fullpkg:1.0.0", binaryPath,
+		"--map", data+"=/var/lib/app/data")
+	require.Contains(t, msg, "is not empty")
+	require.NoError(t, filepath.WalkDir(pkgStoreDir, func(p string, d fs.DirEntry, err error) error {
+		require.NotContains(t, p, "fullpkg", "nothing is stored for a refused package")
+		return err
+	}))
+}
+
 func TestPkgCreateCmd_Duplicate(t *testing.T) {
 	origStoreDir := pkgStoreDir
 	pkgStoreDir = t.TempDir()

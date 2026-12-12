@@ -376,3 +376,36 @@ func TestResolvePicksHighestVersionAndPrefix(t *testing.T) {
 	_, _, err = s.Resolve("app", "3", "linux/arm64")
 	require.Error(t, err)
 }
+
+// A mapped directory is recorded as an empty directory only when it is
+// empty: one with contents is refused instead of being packaged empty with
+// its files silently left out. Inside --sysroot the source is resolved
+// there, so a link to a directory with contents is refused too.
+func TestLocalFilesMappedDirectoryMustBeEmpty(t *testing.T) {
+	root := t.TempDir()
+	bin := putFixture(t, root, "bin/server", syntheticELF(elf.EM_AARCH64, "", nil, ""))
+	empty := filepath.Join(root, "stage/empty")
+	require.NoError(t, os.MkdirAll(empty, 0o755))
+	files, _, err := LocalFiles(bin, root, "usr/bin/server", []File{{HostPath: empty, GuestPath: "var/lib/app/pg_notify"}})
+	require.NoError(t, err)
+	var dir *File
+	for i := range files {
+		if files[i].GuestPath == "var/lib/app/pg_notify" {
+			dir = &files[i]
+		}
+	}
+	require.NotNil(t, dir)
+	require.True(t, dir.IsDir)
+	require.Empty(t, dir.HostPath)
+
+	putFixture(t, root, "stage/data/PG_VERSION", []byte("18"))
+	_, _, err = LocalFiles(bin, root, "usr/bin/server", []File{{HostPath: filepath.Join(root, "stage/data"), GuestPath: "var/lib/app/data"}})
+	require.ErrorContains(t, err, "is not empty")
+
+	// A link in the sysroot, absolute as in a container's tree: resolved
+	// against the sysroot, not the host.
+	link := filepath.Join(root, "datalink")
+	require.NoError(t, os.Symlink("/stage/data", link))
+	_, _, err = LocalFiles(bin, root, "usr/bin/server", []File{{HostPath: link, GuestPath: "var/lib/app/data"}})
+	require.ErrorContains(t, err, "is not empty")
+}
