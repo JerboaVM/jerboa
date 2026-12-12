@@ -341,6 +341,13 @@ class WorkflowContracts(unittest.TestCase):
   step=text.split('- name: Verify and promote existing bytes',1)[1].split('- name:',1)[0]
   self.assertIn('secrets.AWS_SECRET_ACCESS_KEY',step)
   self.assertIn('secrets.JERBOA_MINISIGN_SEED',step)
+ def test_website_dispatch_uses_its_own_token(self):
+  # The website repo is owned by a different account than the Desktop repo,
+  # so the dispatch needs a token scoped to that repo alone.
+  text=(ROOT/'.github/workflows/promote.yml').read_text()
+  step=text.split('- name: Trigger website synchronization',1)[1].split('- name:',1)[0]
+  self.assertIn('GH_TOKEN: ${{ secrets.WEBSITE_DISPATCH_TOKEN }}',step)
+  self.assertNotIn('DESKTOP_REPO_TOKEN',text)
  def test_release_runtime_is_pinned_and_attested(self):
   # A release signs Spark, the Rust kernel and burrow into its manifest.
   # Each is fetched from the lock files of the release's commit, by digest,
