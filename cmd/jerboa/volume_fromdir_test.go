@@ -17,7 +17,10 @@ import (
 // A directory becomes the volume's tree as it is: its files at their paths
 // relative to it, and its directories, empty ones included.
 func TestDirSeedFiles(t *testing.T) {
-	dir := t.TempDir()
+	// Host paths are those of the directory itself, past any link above it
+	// (/var on macOS).
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "conf.d"), 0o755))
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "empty"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "nginx.conf"), []byte("x"), 0o644))
@@ -84,4 +87,31 @@ func TestDirSeedFilesRefusesAFileSwappedForALink(t *testing.T) {
 	tw := tar.NewWriter(&buf)
 	require.Error(t, writePkgFiles(tw, files))
 	require.NotContains(t, buf.String(), "SECRET")
+}
+
+// A directory named through a link (/tmp on macOS is one) is seeded with
+// what the directory holds, not refused as empty: the walk would otherwise
+// stop at the link. A link inside it is still refused.
+func TestDirSeedFilesThroughALinkedRoot(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, "real")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "my.cnf"), []byte("x"), 0o644))
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Skipf("symlinks not available: %v", err)
+	}
+
+	files, err := dirSeedFiles(link)
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	require.Equal(t, "my.cnf", files[0].GuestPath)
+	// The temporary directory may itself be under a link (/var on macOS).
+	want, err := filepath.EvalSymlinks(filepath.Join(dir, "my.cnf"))
+	require.NoError(t, err)
+	require.Equal(t, want, files[0].HostPath)
+
+	require.NoError(t, os.Symlink(filepath.Join(dir, "my.cnf"), filepath.Join(dir, "inner")))
+	_, err = dirSeedFiles(link)
+	require.ErrorContains(t, err, "links are not followed")
 }

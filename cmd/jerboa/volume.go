@@ -235,6 +235,14 @@ func dirSeedFiles(dir string) ([]pkg.File, error) {
 	if err != nil {
 		return nil, fmt.Errorf("--from-dir: %w", err)
 	}
+	// The directory named may itself be reached through a link (/tmp on
+	// macOS, a link to a project's data): the walk does not enter a link at
+	// its root, so it walks the directory the link names. Links inside it
+	// are still refused.
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, fmt.Errorf("--from-dir: %w", err)
+	}
 	info, err := os.Stat(root)
 	if err != nil {
 		return nil, fmt.Errorf("--from-dir: %w", err)
