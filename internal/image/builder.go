@@ -82,8 +82,8 @@ type BuildConfig struct {
 	// have.
 	Warn func(string)
 	// UUID is the root filesystem UUID (32 hex digits) given to burrow.
-	// Build fills it from the image contents (see ContentUUID), so identical
-	// inputs produce a byte-identical disk.
+	// Build fills it from the image contents and process settings (see
+	// ContentUUID), so identical inputs get the same UUID.
 	UUID string
 	// Created is the image creation time; zero means now. Builds pass the
 	// time from SOURCE_DATE_EPOCH to make the manifest reproducible too.
@@ -333,10 +333,12 @@ func checkELF(path string) error {
 
 // ContentUUID derives the image's filesystem UUID from what the image holds:
 // its content description (buildManifest) with every host path replaced by
-// the SHA-256 of that file's contents. Host paths are temporary build-context
-// locations and never enter it, so the same program, files, arguments and
-// environment give the same UUID on any machine, and burrow then writes a
-// byte-identical disk.
+// the SHA-256 of that file's contents, and its [program] process settings.
+// Host paths are temporary build-context locations and never enter it, so the
+// same program, files, arguments, environment and process settings give the
+// same UUID on any machine. The UUID is one of burrow's inputs, so a fixed one
+// is what lets identical inputs give an identical disk; it does not by itself
+// make the disk byte-identical.
 func ContentUUID(cfg BuildConfig) (string, error) {
 	cfg.UUID = ""
 	digests := make(map[string]string)
@@ -356,6 +358,13 @@ func ContentUUID(cfg BuildConfig) (string, error) {
 	})
 	if firstErr != nil {
 		return "", firstErr
+	}
+	// The user, working directory and fork capability are written into the
+	// disk by burrow too: two images that differ only there are different
+	// disks. Without them the text is what it was before they existed, so
+	// an image that sets none keeps its UUID.
+	if args := cfg.Process.burrowArgs(); len(args) > 0 {
+		text += "\nprocess " + strings.Join(args, " ")
 	}
 	sum := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(sum[:16]), nil

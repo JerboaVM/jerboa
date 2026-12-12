@@ -538,6 +538,20 @@ func TestContentUUIDDependsOnContentNotHostPaths(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEqual(t, a, d, "different environment")
 
+	// [program] fork, user and cwd go into the disk: images that differ
+	// only there get different UUIDs, and each setting counts.
+	seen := map[string]string{a: "none"}
+	for name, p := range map[string]Process{
+		"fork": {Fork: 128}, "fork 256": {Fork: 256}, "user": {User: "999:999"}, "cwd": {Cwd: "/srv"},
+	} {
+		cfg := layout("v1")
+		cfg.Process = p
+		u, err := ContentUUID(cfg)
+		require.NoError(t, err)
+		require.NotContains(t, seen, u, "%s has the UUID of %s", name, seen[u])
+		seen[u] = name
+	}
+
 }
 
 func TestValidateBuildConfig(t *testing.T) {
