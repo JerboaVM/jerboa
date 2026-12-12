@@ -202,6 +202,31 @@ func fakeBurrow(ctx context.Context, args ...string) *exec.Cmd {
 	return exec.CommandContext(ctx, "true")
 }
 
+// A built disk is sparse: its length leaves the guest room to write (64 MiB
+// at least), which the store does not hold. The size shown for an image is
+// what it occupies, as `jerboa system df` counts it; 0.1.0 showed the length,
+// 71.0MB for a 6.4 MB image.
+func TestImage_StoredSizeIsWhatTheStoreHolds(t *testing.T) {
+	store, err := image.NewStore(buildStoreDir(t))
+	require.NoError(t, err)
+	client := startBuildServer(t, store)
+
+	ctxTar := buildContextTar(t, map[string][]byte{"app": hostBuildELF()})
+	res, err := client.ImageBuild(context.Background(), runnableBuild(api.BuildParams{Name: "small", Tag: "v1", Program: "app"}), ctxTar)
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, res.DiskSize, int64(64<<20))
+	require.Positive(t, res.StoredSize)
+	require.Less(t, res.StoredSize, int64(1<<20), "a disk of a few KiB of files stores a few KiB, not its length")
+
+	list, err := client.ImageList(context.Background())
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	require.Equal(t, res.StoredSize, list[0].StoredSize)
+	got, err := client.ImageGet(context.Background(), "small:v1")
+	require.NoError(t, err)
+	require.Equal(t, res.StoredSize, got.StoredSize)
+}
+
 func TestImage_ListAndRemove(t *testing.T) {
 	store, err := image.NewStore(buildStoreDir(t))
 	require.NoError(t, err)

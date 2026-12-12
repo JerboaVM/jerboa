@@ -60,7 +60,7 @@ func (s *Server) handleImageTag(params json.RawMessage) (any, *api.RPCError) {
 	if err != nil {
 		return nil, rpcErr(err)
 	}
-	return imageManifestResult(m), nil
+	return s.imageManifestResult(m), nil
 }
 
 func (s *Server) handleImagePush(ctx context.Context, params json.RawMessage) (_ any, rerr *api.RPCError) {
@@ -170,7 +170,7 @@ func (s *Server) handleImagePull(ctx context.Context, params json.RawMessage) (_
 		return nil, rpcErr(fmt.Errorf("stored disk %s differs from the recipe's %s", m.DiskDigest, r.DiskDigest))
 	}
 	return api.ImagePullResult{
-		Image: imageManifestResult(m), Recipe: res.Recipe, Index: res.Index, Blobs: res.Blobs,
+		Image: s.imageManifestResult(m), Recipe: res.Recipe, Index: res.Index, Blobs: res.Blobs,
 		BlobsFetched: res.BlobsFetched, Requests: res.Requests, BytesFetched: res.BytesFetched,
 	}, nil
 }
