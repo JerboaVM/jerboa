@@ -6,9 +6,15 @@ defaults of the official Docker image.
 
 ```sh
 jerboa build . --name mysql
-jerboa run mysql --name mysql -p 3306:3306
+jerboa run mysql --name mysql -p 127.0.0.1:3306:3306
 mysql -h 127.0.0.1 -u root -p     # password: root
 ```
+
+`-p 127.0.0.1:3306:3306` publishes the server on this machine only. Without
+the address (`-p 3306:3306`) it listens on every interface of the host, and
+anyone who can reach it can log in as `root` with the password everybody
+knows: change the password first (below), then publish it wider if you need
+to.
 
 | | |
 |---|---|
@@ -55,7 +61,7 @@ directory (an empty volume would hide it):
 ```sh
 jerboa volume create mysqldata --size 2G \
   --seed-pkg mysql:8.4.11 --pkg-source jerboa --src /var/lib/mysql
-jerboa run mysql --name mysql -v mysqldata:/var/lib/mysql -p 3306:3306
+jerboa run mysql --name mysql -v mysqldata:/var/lib/mysql -p 127.0.0.1:3306:3306
 ```
 
 ## Configuration

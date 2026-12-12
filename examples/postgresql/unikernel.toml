@@ -10,7 +10,7 @@
 #   data       /var/lib/postgresql/data/pgdata
 #
 #   jerboa build . --name postgresql
-#   jerboa run postgresql -p 5432:5432
+#   jerboa run postgresql -p 127.0.0.1:5432:5432   # this machine only
 #   psql -h 127.0.0.1 -U postgres        # password: postgres
 
 [build]
@@ -32,4 +32,6 @@ fork = 128
 [run]
 memory = "1G"
 cpus = 2
+# Default ports publish on 127.0.0.1 only; -p with another address
+# publishes wider, after the default password is changed.
 ports = ["5432:5432"]

@@ -6,9 +6,15 @@ linux/arm64), with the defaults of the official Docker image.
 
 ```sh
 jerboa build . --name postgresql
-jerboa run postgresql --name pg -p 5432:5432
+jerboa run postgresql --name pg -p 127.0.0.1:5432:5432
 psql -h 127.0.0.1 -U postgres     # password: postgres
 ```
+
+`-p 127.0.0.1:5432:5432` publishes the server on this machine only. Without
+the address (`-p 5432:5432`) it listens on every interface of the host, and
+anyone who can reach it can log in as the superuser with the password
+everybody knows: change the password first (below), then publish it wider if
+you need to.
 
 | | |
 |---|---|
@@ -58,12 +64,23 @@ data directory (an empty volume would hide it):
 ```sh
 jerboa volume create pgdata --size 2G \
   --seed-pkg postgresql:18.7 --pkg-source jerboa --src /var/lib/postgresql/data
-jerboa run postgresql --name pg -v pgdata:/var/lib/postgresql/data -p 5432:5432
+jerboa run postgresql --name pg -v pgdata:/var/lib/postgresql/data -p 127.0.0.1:5432:5432
 ```
 
 The volume now holds the cluster: the passwords and databases you change, and
 everything written. `jerboa volume rm pgdata` and a new seeded volume start
 from scratch.
+
+Every copy of a package version's data directory is the same cluster to
+PostgreSQL: it carries the database system identifier that `initdb` chose
+when the package was built, so every installation of `postgresql:18.7`
+reports the same one (`SELECT system_identifier FROM pg_control_system()`).
+Nothing in a single server depends on it; it only tells streaming
+replication and WAL archives which cluster they belong to. Do not point two
+of these servers' WAL archives at the same place, and do not take a physical
+replica of one server as proof it came from that server rather than another
+installation. The SCRAM salt of the default password is shared the same way,
+another reason to change it: the new password gets a salt of its own.
 
 > **Stop with `jerboa stop`.** The kernel signals postgres, which checkpoints
 > before the VM powers off. After `jerboa stop --force` or a crash postgres

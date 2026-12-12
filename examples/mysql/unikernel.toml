@@ -10,7 +10,7 @@
 #   config    /etc/my.cnf, then every file in /etc/mysql/conf.d/
 #
 #   jerboa build . --name mysql
-#   jerboa run mysql -p 3306:3306
+#   jerboa run mysql -p 127.0.0.1:3306:3306   # this machine only
 #   mysql -h 127.0.0.1 -u root -p        # password: root
 
 [build]
@@ -28,4 +28,6 @@ path = "/usr/local/bin/mysqld"
 [run]
 memory = "1G"
 cpus = 2
+# Default ports publish on 127.0.0.1 only; -p with another address
+# publishes wider, after the default password is changed.
 ports = ["3306:3306"]

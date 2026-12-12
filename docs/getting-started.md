@@ -566,7 +566,7 @@ pre-initialized database) shadows that data. Create and seed in one step:
 jerboa volume create pgdata --size 1G \
   --seed-pkg postgresql:18.7 --pkg-source jerboa --src /var/lib/postgresql/data
 jerboa network create pgnet
-jerboa run postgresql -v pgdata:/var/lib/postgresql/data --network pgnet -p 5432:5432
+jerboa run postgresql -v pgdata:/var/lib/postgresql/data --network pgnet -p 127.0.0.1:5432:5432
 ```
 
 See [Build Concepts → Volumes And Seeding]({% link build-concepts.md %}#volumes-and-seeding) for

@@ -13,8 +13,9 @@ services:
     health_check: "tcp:5432"
     memory: 1G
     networks: [app]
-    ports:
-      - "5432:5432"
+    # No ports: the web service reaches the database over the app network.
+    # Publishing 5432 on the host would offer the superuser, with its
+    # well-known default password, to every machine that can reach this one.
     # Ephemeral data: postgres uses the data directory the postgresql package
     # ships (the app's `people` table is recreated on first request). For
     # data that outlives the VM, mount a seeded volume — see
