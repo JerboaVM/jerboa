@@ -86,7 +86,7 @@ ALTER USER 'root'@'localhost' IDENTIFIED BY '${PASSWORD}';
 CREATE USER 'root'@'%' IDENTIFIED BY '${PASSWORD}';
 GRANT ALL ON *.* TO 'root'@'%' WITH GRANT OPTION;
 EOF
-mkdir -p /var/run/mysqld /var/lib/mysql-files
+mkdir -p /var/run/mysqld /var/lib/mysql-files /etc/mysql/conf.d
 rm -rf "$TMPDIR/data"
 /usr/local/bin/mysqld --defaults-file=/etc/my.cnf --initialize-insecure \
 	--datadir="$TMPDIR/data" --init-file="$TMPDIR/init.sql"
