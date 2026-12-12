@@ -291,7 +291,7 @@ func (c *containerFS) resolveEntry(p string, allowDir bool) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("%q not found in image", final)
 	}
-	if entry.typeflag != tar.TypeReg && !(allowDir && entry.typeflag == tar.TypeDir) {
+	if entry.typeflag != tar.TypeReg && (!allowDir || entry.typeflag != tar.TypeDir) {
 		return "", fmt.Errorf("%q is not a regular file", final)
 	}
 	return final, nil
