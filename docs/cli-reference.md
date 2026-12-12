@@ -268,7 +268,7 @@ Key flags:
 | `lang` | Build driver: `go`, `node`, `python`, `rust`, `raw` |
 | `entrypoint` | Override the default entrypoint |
 | `run` | Shell commands to run before packaging (like a Dockerfile `RUN`) |
-| `pkgs` | Packages to include (e.g. `["eyberg/postgresql:11.3.0"]`); `--pkg` flags append to this list |
+| `pkgs` | Packages to include (e.g. `["postgresql:18.7"]` with `pkg_source = "jerboa"`); `--pkg` flags append to this list |
 | `pkg_source` | Package source: `ops` (default) or `jerboa`; an explicit `--pkg-source` flag wins |
 | `disk_size` | Boot disk size each VM gets (e.g. `512M`, `1G`) for runtime scratch space. It is stored in the image manifest and applied when the VM starts; the image itself holds only its contents |
 | `layout` | Ignored: it chose the layout of the C kernel's images, which Jerboa no longer builds |
@@ -285,6 +285,14 @@ that locate their installation prefix relative to their own executable (e.g.
 correctly. When `[program]` is omitted entirely, the program and its arguments
 are inherited from the ops package's own `package.manifest` (`Program`/`Args`),
 so well-formed ops packages build with just `pkgs = [...]`.
+
+Three more `[program]` keys apply to every build, raw or not:
+
+| Key | Description |
+|---|---|
+| `fork` | The kernel's fork capability: the most processes the program may have at once, itself included (2 to 65536). Omitted or `0`, `fork` fails with `ENOSYS`. For servers that fork copies of themselves, such as PostgreSQL; there is still no `exec` |
+| `user` | `UID:GID`, numbers, the user and group the program starts as. Default `0:0` |
+| `cwd` | Absolute directory the program starts in, made in the image when nothing else puts it there. Default `/` |
 
 Before assembling the image the build runs **preflight checks**: the program
 must be a 64-bit Linux ELF for a supported architecture; if dynamically
@@ -695,7 +703,7 @@ Create and seed in one step:
 
 ```sh
 jerboa volume create pgdata --size 1G \
-  --seed-pkg eyberg/postgresql:11.3.0 --src /db
+  --seed-pkg postgresql:18.7 --pkg-source jerboa --src /var/lib/postgresql/data
 ```
 
 ### `jerboa volume seed <name>`
@@ -708,14 +716,15 @@ the volume's filesystem (with `burrow mkfs` on the daemon) so the data persists
 across VM lifecycles.
 
 The canonical use is making a database persistent: a package such as
-`eyberg/postgresql` ships a pre-initialized data directory (`initdb` cannot run
-inside a unikernel — it fork/execs helper processes, which the kernel does
-not support), which is seeded onto a volume and then mounted.
+the first-party `postgresql` package ships a data directory made by `initdb`
+when the package was built (`initdb` cannot run inside a unikernel — it runs
+`postgres` as another program, and the kernel has no `exec`), which is seeded
+onto a volume and then mounted.
 
 ```sh
 jerboa volume create pgdata --size 1G
-jerboa volume seed pgdata --pkg eyberg/postgresql:11.3.0 --src /db
-jerboa run postgresql -v pgdata:/db --network pgnet -p 5432:5432
+jerboa volume seed pgdata --pkg postgresql:18.7 --pkg-source jerboa --src /var/lib/postgresql/data
+jerboa run postgresql -v pgdata:/var/lib/postgresql/data --network pgnet -p 5432:5432
 ```
 
 Flags:
@@ -724,12 +733,13 @@ Flags:
 |---|---|
 | `--pkg` | Package providing the seed files (repeatable) |
 | `--pkg-source` | `ops` (default) or `jerboa` |
-| `--src` | In-package subtree whose contents become the volume root (default `/`); e.g. `/db` |
+| `--src` | In-package subtree whose contents become the volume root (default `/`); e.g. `/var/lib/postgresql/data` |
 
 Notes:
 
-- `--src /db` rebases the package's `/db` contents to the volume root, so
-  mounting the volume at `/db` (`-v <name>:/db`) restores them in place.
+- `--src /var/lib/postgresql/data` rebases the package's
+  `/var/lib/postgresql/data` contents to the volume root, so mounting the
+  volume there (`-v <name>:/var/lib/postgresql/data`) restores them in place.
 - Re-running `volume seed` reformats and re-populates the volume, discarding any
   data written since the last seed — use it to reset a volume to a clean state.
 

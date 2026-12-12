@@ -1,31 +1,27 @@
+# unikernel.toml — MongoDB Community Server from Jerboa's first-party package.
+#
+# The mongodb package is MongoDB's own build of mongod for Ubuntu 24.04
+# (linux/amd64 and linux/arm64), with the defaults of the official Docker
+# image: port 27017, data in /data/db, and no authentication. mongod
+# initializes an empty data directory on its own: nothing is made at build
+# time, and an empty volume on /data/db is all it needs to keep data.
+#
+#   jerboa build . --name mongodb
+#   jerboa run mongodb -p 27017:27017
+#   mongosh mongodb://127.0.0.1:27017
+
 [build]
-# raw build: mongod is a prebuilt binary from a package (below), not compiled.
 lang = "raw"
-
-# Provides the `mongod` binary named in [program]. Declared here so
-# `jerboa build examples/mongodb` needs no --pkg flag; pinned to a specific ops
-# build for reproducibility.
-pkgs = ["eyberg/mongodb:4.4.6"]
-
-# Resolve packages from the ops ecosystem (repo.ops.city), the default source.
-pkg_source = "ops"
-
-disk_size = "800M"
-
-# Create the empty data directory in the image. mongod requires --dbpath to
-# exist; this both provides an ephemeral location (root image, lost on stop) and
-# serves as the mount point when a persistent volume is attached at /data/db (a
-# volume can only mount onto a directory that already exists in the image).
-dirs = ["/data/db"]
+pkg_source = "jerboa"
+pkgs = ["mongodb:8.0.40"]
+disk_size = "1G"
+dirs = ["/data/db", "/data/configdb", "/tmp"]
 
 [program]
-path = "mongod"
-args = [
-  "--bind_ip_all",
-  "--nounixsocket",
-  "--dbpath=/data/db",
-]
+path = "mongodb"
+args = ["--bind_ip_all", "--dbpath=/data/db", "--nounixsocket"]
 
 [run]
-memory = "512M"
+memory = "1G"
+cpus = 2
 ports = ["27017:27017"]

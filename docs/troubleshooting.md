@@ -164,7 +164,7 @@ Matching tries the exact path, then a path suffix, then the basename.
 **Fix**: list the package contents to find the real path:
 
 ```sh
-jerboa pkg get eyberg/postgresql:11.3.0
+jerboa pkg get postgresql:18.7 --source jerboa
 # the package tree is extracted under the local package store; check the
 # build's verbose output (-V) for the resolved file list
 ```
@@ -350,11 +350,15 @@ program: it has no `execve` and no shell, and `fork` gets `ENOSYS`. Anything tha
 shells out — `initdb`, Docker-style entrypoint scripts, process managers,
 "worker pool via fork" designs — cannot run in a unikernel.
 
-**Fix**: do the work at build time instead. For PostgreSQL, use the
-`eyberg/postgresql` package, which ships a **pre-initialized data directory**
-baked into the image, so `initdb` never needs to run. In general: use a
-package that ships the pre-computed result, or configure the program to work
-in-process (threads are fine; processes are not).
+**Fix**: a server that forks copies of itself without running another
+program (PostgreSQL's backends, a pre-fork worker pool) runs with the
+kernel's fork capability: `[program] fork = N` in `unikernel.toml`, N the
+most processes at once. What runs *another* program (`initdb`, entry-point
+scripts, process managers) needs `exec`, which the kernel does not have: do
+that work at build time. The first-party `postgresql` package ships a data
+directory `initdb` made when the package was built. In general: use a package
+that ships the pre-computed result, or configure the program to work
+in-process.
 
 ### `unimplemented system call N`
 
@@ -593,14 +597,15 @@ reach for it only when you want to discard the database.
 ### The database is empty after mounting a volume
 
 A fresh volume is empty, and mounting an empty volume over a path that has
-baked data (e.g. the pre-initialized database at `/db`) **shadows** that data.
+baked data (e.g. the data directory of the `postgresql` package) **shadows**
+that data.
 
 **Fix**: seed the volume before first use — or create and seed in one step:
 
 ```sh
 jerboa volume create pgdata --size 1G \
-  --seed-pkg eyberg/postgresql:11.3.0 --src /db
-jerboa run postgresql -v pgdata:/db --network pgnet -p 5432:5432
+  --seed-pkg postgresql:18.7 --pkg-source jerboa --src /var/lib/postgresql/data
+jerboa run postgresql -v pgdata:/var/lib/postgresql/data --network pgnet -p 5432:5432
 ```
 
 ### `volume at "..." did not mount (...)`

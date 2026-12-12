@@ -108,8 +108,11 @@ VM.
 The practical implication is the **one-process model**: setup tooling that
 spawns child processes (an `initdb`, a Docker-style entrypoint script) cannot
 run inside the guest. Jerboa handles this by doing that work *at build time*
-instead — for example, the `eyberg/postgresql` package ships a pre-initialized
-data directory baked directly into the image. Read
+instead — for example, the first-party `postgresql` package ships a data
+directory that `initdb` made when the package was built. A server that forks
+copies of itself (PostgreSQL's backends) asks for the kernel's `fork`
+capability with `[program] fork`; nothing in the guest can `exec` another
+program. Read
 [Build Concepts](docs/build-concepts.md) for the full explanation, including
 volume seeding for stateful services.
 

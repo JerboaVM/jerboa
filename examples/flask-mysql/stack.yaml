@@ -13,12 +13,12 @@ version: "1"
 services:
   db:
     image: mysql:latest
-    memory: 512M
+    memory: 1G
     networks: [app]
     ports:
       - "3306:3306"
-    # Data is ephemeral: mysqld uses the pre-initialized /var/lib/mysql baked
-    # into the image, and the `demo` database is (re)created by the web app on
+    # Data is ephemeral: mysqld uses the data directory the mysql package
+    # ships, and the `demo` database is (re)created by the web app on
     # first request. For persistence across VM recreation, seed a volume and
     # mount it here — see the "Persistence" section in README.md.
 
@@ -33,7 +33,7 @@ services:
       - MYSQL_HOST=db          # resolved to the db VM by the guest DNS server
       - MYSQL_PORT=3306
       - MYSQL_USER=root
-      - MYSQL_PASSWORD=root     # eyberg/mysql ships a wide-open root/root account
+      - MYSQL_PASSWORD=root    # the mysql package's default: change it (examples/mysql)
       - MYSQL_DATABASE=demo
     health_check: "tcp:8080"
     restart: "on-failure:5"

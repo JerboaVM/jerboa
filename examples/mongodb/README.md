@@ -1,29 +1,55 @@
-# MongoDB on Jerboa — persistent data with volumes
+# MongoDB on Jerboa
 
-`mongod` initialises an empty `--dbpath` on first start, so MongoDB needs no
-separate seed step: just attach a volume at `/data/db`.
-
-## 1. Create a volume
-
-```sh
-jerboa volume create mongodata --size 800M
-```
-
-## 2. Run with the volume mounted at the data path
+MongoDB Community Server from Jerboa's first-party package index
+(`mongodb:8.0.40`): MongoDB's own build of `mongod` for Ubuntu 24.04, with the
+defaults of the official Docker image.
 
 ```sh
-jerboa network create mynet
 jerboa build . --name mongodb
-jerboa run mongodb -v mongodata:/data/db --network mynet --port 27017:27017
+jerboa run mongodb --name mongo -p 27017:27017
+mongosh mongodb://127.0.0.1:27017
 ```
 
-Data written by `mongod` lands in the `mongodata` volume and survives VM
-restarts. The empty `/data/db` directory baked into the image (see the
-`disk_size`/empty-dir handling in `unikernel.toml`) is only the mount point —
-the volume's contents are what persist.
+| | |
+|---|---|
+| port | 27017, on every address |
+| data directory | `/data/db` |
+| authentication | none, as the official image without `MONGO_INITDB_ROOT_USERNAME` |
 
-To start fresh, `jerboa volume rm mongodata`.
+**Hardware.** MongoDB's builds need AVX on x86-64 and ARMv8.2-A on ARM64:
+they do not start on a Raspberry Pi 4 or older, nor on a CPU without AVX.
 
-The volume is a Burrow file system, formatted the first time an image mounts
-it. See `../postgresql/README.md` for volumes that must be seeded with data
-before they are mounted.
+**License.** MongoDB Community Server is under the Server Side Public License
+(SSPL), which is not an open source license: offering MongoDB to others as a
+service has obligations of its own. Read it before you do.
+
+## Keeping the data
+
+`mongod` initializes an empty data directory itself, so an empty volume is
+enough:
+
+```sh
+jerboa volume create mongodata --size 2G
+jerboa run mongodb --name mongo -v mongodata:/data/db -p 27017:27017
+```
+
+## Users and authentication
+
+The official image creates a root user from `MONGO_INITDB_ROOT_USERNAME` and
+`MONGO_INITDB_ROOT_PASSWORD` in its entry-point script; a unikernel runs
+`mongod` only. With a volume, create the user once, then turn authentication
+on:
+
+```sh
+mongosh mongodb://127.0.0.1:27017/admin --eval \
+  'db.createUser({user: "root", pwd: "a-long-secret", roles: ["root"]})'
+```
+
+and add `"--auth"` to `[program] args` in `unikernel.toml`, then build again.
+Until then, keep the port on 127.0.0.1 or a private Jerboa network.
+
+## Configuration
+
+Options are arguments of the program (`[program] args`), or a configuration
+file copied in at build time: put `mongod.conf` next to `unikernel.toml` and
+use `args = ["--config", "/mongod.conf"]`.

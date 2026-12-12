@@ -11,13 +11,13 @@ services:
   db:
     image: postgresql:latest
     health_check: "tcp:5432"
-    memory: 512M
+    memory: 1G
     networks: [app]
     ports:
       - "5432:5432"
-    # Ephemeral data: postgres uses the pre-initialized /db baked into the image
-    # (the app's `people` table is recreated on first request). The image also
-    # bakes an open /pg_hba.conf so clients on the network can connect — see
+    # Ephemeral data: postgres uses the data directory the postgresql package
+    # ships (the app's `people` table is recreated on first request). For
+    # data that outlives the VM, mount a seeded volume — see
     # examples/postgresql.
 
   web:
@@ -30,7 +30,8 @@ services:
     environment:
       - PGHOST=db              # resolved to the db VM by the guest DNS server
       - PGPORT=5432
-      - PGUSER=eyberg          # superuser baked into the eyberg/postgresql data dir
+      - PGUSER=postgres        # the package's superuser, as in the official image
+      - PGPASSWORD=postgres    # its default password: change it (examples/postgresql)
       - PGDATABASE=postgres
     # The index queries PostgreSQL, so readiness includes the database connection.
     health_check: "http:8080:/"

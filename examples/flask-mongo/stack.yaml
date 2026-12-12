@@ -10,7 +10,7 @@ version: "1"
 services:
   db:
     image: mongodb:latest
-    memory: 512M
+    memory: 1G
     networks: [app]
     ports:
       - "27017:27017"

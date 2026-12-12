@@ -1,87 +1,80 @@
 # MySQL on Jerboa
 
-This builds a unikernel that boots MySQL and accepts connections on port 3306,
-using the `eyberg/mysql:5.7.29` package pulled from the `ops` ecosystem.
-
-## Why there is no init step
-
-The `eyberg/mysql` package ships a **pre-initialized data directory** baked
-into the image (`sysroot/var/lib/mysql`, containing the `mysql` system
-database, `ibdata1`, certs, …), so the server can start against it directly —
-no `mysqld --initialize`/`--initialize-insecure` step is needed. Unlike
-PostgreSQL's `initdb`, MySQL's own initialize step doesn't fork/exec helper
-processes, so it could in principle run inside a unikernel too — but since the
-package already ships the result, there's no reason to.
-
-## Build and run
+MySQL 8.4 LTS from Jerboa's first-party package index (`mysql:8.4.11`, for
+linux/amd64 and linux/arm64): Oracle's own generic Linux build, with the
+defaults of the official Docker image.
 
 ```sh
-jerboa network create mynet
 jerboa build . --name mysql
-jerboa run mysql --network mynet -p 3306:3306
-jerboa logs <id>     # → "mysqld: ready for connections"
+jerboa run mysql --name mysql -p 3306:3306
+mysql -h 127.0.0.1 -u root -p     # password: root
 ```
 
-The package (`eyberg/mysql:5.7.29`) and its source (`ops`) are declared in
-`unikernel.toml` under `[build] pkgs` / `pkg_source`, so the build needs no
-`--pkg` flags. Add `--smoke` to boot-test the image right after building.
+| | |
+|---|---|
+| account | `root@'%'`, password `root` |
+| ports | 3306, and 33060 for the X protocol |
+| data directory | `/var/lib/mysql` |
+| configuration | `/etc/my.cnf`, then every file in `/etc/mysql/conf.d/` |
 
-`memory` (`512M`) and the published port (`3306:3306`) come from `[run]` in
-`unikernel.toml` and are inherited automatically; the port publishes because
-the VM joined `mynet`. Any explicit flag (`--memory`, `-p`) still overrides
-the baked default.
+## How it runs in a unikernel
 
-## How the `unikernel.toml` works
+- **Initialized at build time.** `mysqld --initialize` is a server run of
+  its own, separate from the one that serves; the guest runs one program.
+  The package ships the data directory it made, without the server's UUID
+  and TLS certificates: each server makes its own at first start, as each
+  Docker container does.
+- **Root.** The guest has one program and no other user: `user=root` in
+  `my.cnf`.
+- **InnoDB I/O.** Linux native AIO is not in the kernel:
+  `innodb-use-native-aio=OFF`, and InnoDB's own I/O threads do the work.
 
-- `lang = "raw"` — no compilation; the binaries come from the declared package.
-- `pkgs = ["eyberg/mysql:5.7.29"]` / `pkg_source = "ops"` — the package and
-  where it comes from, baked into the config so builds are reproducible without
-  flags.
-- `[program] path = "mysqld"` — the package ships a single `mysqld` binary at
-  the image root, so the bare basename resolves unambiguously (no same-named
-  stub to disambiguate from, unlike `postgres`).
-- `[program] args = ["--datadir=/var/lib/mysql", ...]` — run against the
-  pre-seeded data directory.
-- `disk_size = "512M"` — reserves scratch space inside the root image for
-  logs, sockets, and the database files.
+## Changing the password and adding users
 
-## Persistence (seeded volume)
+The official Docker image reads `MYSQL_ROOT_PASSWORD`, `MYSQL_DATABASE`,
+`MYSQL_USER` and `MYSQL_PASSWORD` in its entry-point script, before the
+server starts. A unikernel runs the server only, so `-e` changes nothing.
+Change them in SQL, on a persistent volume (below) so it stays:
 
-`/var/lib/mysql` baked into the image is **ephemeral** — removing the VM
-(`jerboa rm`) discards the data. To make the database durable, put the data
-directory on a volume (a Burrow file system). A freshly created volume is empty, and mounting an
-empty volume over `/var/lib/mysql` would just shadow the seeded data — so the
-volume has to be **seeded once** with the initialized data directory before
-it is mounted. `jerboa volume seed` does this: it writes a package subtree
-into the volume's file system with `burrow mkfs`.
+```sql
+ALTER USER 'root'@'%' IDENTIFIED BY 'a-long-secret';
+ALTER USER 'root'@'localhost' IDENTIFIED BY 'a-long-secret';
+CREATE DATABASE app;
+CREATE USER 'app'@'%' IDENTIFIED BY 'another-secret';
+GRANT ALL ON app.* TO 'app'@'%';
+```
+
+Or at build time, for every VM of the image: a file in `/etc/mysql/conf.d/`
+can name an `init-file` of SQL that the server runs at each start.
+
+## Keeping the data
+
+Mount a volume on `/var/lib/mysql`, seeded once with the package's data
+directory (an empty volume would hide it):
 
 ```sh
-# 1. Create the volume and seed it with the package's pre-initialized data
-#    directory in one step (/var/lib/mysql → volume root)
-jerboa volume create mysqldata --size 512M \
-  --seed-pkg eyberg/mysql:5.7.29 --src /var/lib/mysql
-
-# 2. Run with the volume mounted at /var/lib/mysql (it shadows the baked copy)
-jerboa network create mynet
-jerboa run mysql -v mysqldata:/var/lib/mysql --network mynet -p 3306:3306
+jerboa volume create mysqldata --size 2G \
+  --seed-pkg mysql:8.4.11 --pkg-source jerboa --src /var/lib/mysql
+jerboa run mysql --name mysql -v mysqldata:/var/lib/mysql -p 3306:3306
 ```
 
-(`jerboa volume seed` still exists for re-seeding an existing volume — it
-reformats and resets it to the seed state.)
+## Configuration
 
-Now the data survives recreating the VM:
+Copy files into `/etc/mysql/conf.d/` at build time: put them under
+`etc/mysql/conf.d/` next to `unikernel.toml`, for example
+`etc/mysql/conf.d/tuning.cnf`:
 
-```sh
-jerboa stop <id>          # graceful shutdown
-jerboa rm <id>             # remove the VM entirely
-jerboa run mysql -v mysqldata:/var/lib/mysql --network mynet -p 3306:3306
+```ini
+[mysqld]
+max_connections = 500
+innodb_buffer_pool_size = 512M
 ```
 
-Wipe the data with `jerboa volume rm mysqldata` (and re-seed to start fresh).
+Arguments in `[program] args` override the files (`--port=3307`,
+`--max-connections=500`).
 
-## Notes
+## The ops package
 
-- `mysqld` is configured with `--bind-address=0.0.0.0` so it accepts
-  connections on the managed-network interface, not just localhost.
-- See `../postgresql/README.md` for the same seeding model with PostgreSQL and
-  `../mongodb/README.md` for a database that needs no seeding at all.
+`eyberg/mysql:5.7.29` from the ops ecosystem (`pkg_source = "ops"`) is MySQL
+5.7, out of support since October 2023. It still builds, but use the
+first-party package.

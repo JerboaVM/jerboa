@@ -1,111 +1,100 @@
 # PostgreSQL on Jerboa
 
-This builds a unikernel that boots PostgreSQL and accepts connections on port
-5432, using the `eyberg/postgresql:11.3.0` package pulled from the `ops`
-ecosystem.
-
-## Why there is no `initdb` step
-
-A PostgreSQL data directory normally has to be initialized with `initdb` before
-the server can start. `initdb` **cannot run inside a unikernel**: it fork/execs
-the `postgres` bootstrap process (and other helper binaries), and Jerboa's
-kernel runs one program, with no `exec` (and no `fork` in the images `jerboa
-build` makes). See
-[The One-Process Model](../../docs/build-concepts.md#the-one-process-model).
-
-The `eyberg/postgresql` package sidesteps this by **shipping a pre-initialized
-cluster** inside the package (`sysroot/db`, containing `PG_VERSION`, `base/`,
-`global/`, …). It is baked into the image at `/db`, so the server can start
-against it directly — exactly what the upstream ops package manifest does
-(`Args: ["/usr/local/pgsql/bin/postgres", "-D", "db"]`).
-
-## Build and run
+Stock PostgreSQL, built from the upstream source into Jerboa's first-party
+package index (`postgresql:19.0`, `18.7` and `17.12`, for linux/amd64 and
+linux/arm64), with the defaults of the official Docker image.
 
 ```sh
-jerboa network create pgnet
 jerboa build . --name postgresql
-jerboa run postgresql --network pgnet -p 5432:5432
-jerboa logs <id>     # → "database system is ready to accept connections"
+jerboa run postgresql --name pg -p 5432:5432
+psql -h 127.0.0.1 -U postgres     # password: postgres
 ```
 
-The package (`eyberg/postgresql:11.3.0`) and its source (`ops`) are declared in
-`unikernel.toml` under `[build] pkgs` / `pkg_source`, so the build needs no
-`--pkg` flags. Add `--smoke` to boot-test the image right after building.
+| | |
+|---|---|
+| superuser | `postgres`, password `postgres` |
+| database | `postgres` |
+| port | 5432, listening on every address, `scram-sha-256` for every host |
+| data directory | `/var/lib/postgresql/data/pgdata` |
+| configuration | `postgresql.conf` and `pg_hba.conf` in the data directory |
 
-`memory` (`512M`), `cpus`, and the published port (`5432:5432`) come from
-`[run]` in `unikernel.toml` and are inherited automatically; the port publishes
-because the VM joined `pgnet`. Any explicit flag (`--memory`, `--cpus`, `-p`)
-still overrides the baked default.
+## How it runs in a unikernel
 
-## How the `unikernel.toml` works
+- **Processes.** PostgreSQL forks a backend per connection. Jerboa's kernel
+  has `fork` (without `exec`) as a capability an image asks for:
+  `[program] fork = 128` is the most processes at once, the postmaster and its
+  workers included. Raise it with `max_connections`.
+- **No `initdb` in the guest.** `initdb` runs `postgres` as a child program,
+  and the kernel has no `exec`. The package ships a data directory that
+  `initdb` made when the package was built, on each architecture.
+- **Root.** The guest has one program and no other user; the package's
+  server is built without its refusal to run as root and without its check
+  that the data directory is private to it (Jerboa images and volumes keep
+  directories at 0755). Nothing else in PostgreSQL is changed.
+- **No Unix socket.** Nothing else in the guest would use it:
+  `unix_socket_directories = ''`. Connect over TCP.
 
-- `lang = "raw"` — no compilation; the binaries come from the declared package.
-- `pkgs = ["eyberg/postgresql:11.3.0"]` / `pkg_source = "ops"` — the package and
-  where it comes from, baked into the config so builds are reproducible without
-  flags.
-- `[program] path = "/usr/local/pgsql/bin/postgres"` — the full in-image path,
-  so the binary runs from its real install location and can locate its prefix
-  (`../share`, `../lib`) via `/proc/self/exe` and resolve `$ORIGIN`-relative
-  shared libraries such as `libpq.so.5`. Pointing at a bare `postgres` would
-  instead match a same-named launcher stub at the image root (`/postgres`) and
-  fail with *"could not locate my own executable path"*.
-- `[program] args = ["-D", "/db", ...]` — run against the pre-seeded cluster.
-- `disk_size = "1G"` — reserves scratch space inside the root image for the
-  database files and runtime writes (WAL, temp, sockets).
+## Changing the password, the user and the database
 
-## Persistence (seeded volume)
-
-`/db` baked into the image is **ephemeral** — removing the VM (`jerboa rm`)
-discards the data. To make the database durable, put the cluster on a volume
-(a Burrow file system). A freshly created volume is empty, and mounting an empty volume over
-`/db` would just shadow the seeded data — so the volume has to be **seeded once**
-with the initialized cluster before it is mounted. `jerboa volume seed` does
-this: it writes a package subtree into the volume's file system with
-`burrow mkfs`.
+The official Docker image reads `POSTGRES_PASSWORD`, `POSTGRES_USER` and
+`POSTGRES_DB` in its entry-point script, before the server starts. A
+unikernel runs the server only, so `-e POSTGRES_PASSWORD=...` changes nothing.
+Change them in SQL instead, on a persistent volume (below) so it stays:
 
 ```sh
-# 1. Create the volume and seed it with the package's pre-initialized
-#    cluster in one step (/db → volume root)
-jerboa volume create pgdata --size 1G \
-  --seed-pkg eyberg/postgresql:11.3.0 --src /db
-
-# 2. Run with the volume mounted at /db (it shadows the baked copy)
-jerboa network create pgnet
-jerboa run postgresql -v pgdata:/db --network pgnet -p 5432:5432
+psql -h 127.0.0.1 -U postgres -c "ALTER USER postgres PASSWORD 'a-long-secret'"
+psql -h 127.0.0.1 -U postgres -c "CREATE USER app PASSWORD 'another-secret'"
+psql -h 127.0.0.1 -U postgres -c "CREATE DATABASE app OWNER app"
 ```
 
-(`jerboa volume seed` still exists for re-seeding an existing volume — it
-reformats and resets it to the seed state.)
+Without a volume the root image's copy of the database is reset at each new
+VM: the default password comes back with it.
 
-Now the data survives recreating the VM:
+## Keeping the data
+
+Mount a volume on `/var/lib/postgresql/data`, seeded once with the package's
+data directory (an empty volume would hide it):
 
 ```sh
-jerboa stop <id>          # graceful: postgres checkpoints and clears its lock
-jerboa rm <id>            # remove the VM entirely
-jerboa run postgresql -v pgdata:/db --network pgnet -p 5432:5432
-jerboa logs <id>          # → "database system was shut down at <your last stop>"
+jerboa volume create pgdata --size 2G \
+  --seed-pkg postgresql:18.7 --pkg-source jerboa --src /var/lib/postgresql/data
+jerboa run postgresql --name pg -v pgdata:/var/lib/postgresql/data -p 5432:5432
 ```
 
-The shutdown timestamp in the new VM's log matches when you stopped the previous
-one (not the package's original `2023-…` build time), confirming the writes
-persisted on the volume across `jerboa rm`. Wipe the data with
-`jerboa volume rm pgdata` (and re-seed to start fresh).
+The volume now holds the cluster: the passwords and databases you change, and
+everything written. `jerboa volume rm pgdata` and a new seeded volume start
+from scratch.
 
-> **Stop with `jerboa stop`.** Spark asks the kernel to shut down, on every
-> platform: the kernel signals postgres, gives it a grace period, syncs the
-> disks and powers off, so postgres checkpoints and removes `postmaster.pid`.
-> After `jerboa stop --force`, a crash, or a postgres that does not finish in
-> the grace period, the lock stays on the volume and the next boot may refuse
-> to start (*"pre-existing shared memory block … is still in use"*). The data
-> survives either way — postgres replays its write-ahead log — so delete
-> `postmaster.pid` from the volume to boot again, rather than re-seeding, which
-> resets the database. See [troubleshooting](../../docs/troubleshooting.md).
+> **Stop with `jerboa stop`.** The kernel signals postgres, which checkpoints
+> before the VM powers off. After `jerboa stop --force` or a crash postgres
+> replays its write-ahead log at the next start: nothing committed is lost.
 
-## Notes
+## Configuration
 
-- `postgres` is configured with `-c listen_addresses=*` so it accepts
-  connections on the managed-network interface, not just the Unix socket.
-- The kernel serves `/etc/hosts` with `localhost` at 127.0.0.1, so the
-  statistics collector's `localhost` UDP socket resolves. On the C kernel of
-  earlier releases it did not, which gave a benign `could not resolve
-  "localhost"` warning and a disabled statistics collector.
+Server settings are arguments of the program, in `unikernel.toml`:
+
+```toml
+[program]
+path = "/usr/local/bin/postgres"
+args = ["-D", "/var/lib/postgresql/data/pgdata",
+        "-c", "port=6543", "-c", "max_connections=200", "-c", "shared_buffers=256MB"]
+fork = 256
+```
+
+Settings changed with `ALTER SYSTEM` are kept in the data directory
+(`postgresql.auto.conf`), so on a volume they survive a new VM, and
+`pg_hba.conf` is in the data directory too. A whole `postgresql.conf` of your
+own can be copied in at build time: put it next to `unikernel.toml` and add
+`"-c", "config_file=/postgresql.conf"` to the arguments.
+
+The version is the package's: `pkgs = ["postgresql:17.12"]` builds
+PostgreSQL 17. A data directory only opens with the major version that made
+it; seed a new volume for another one.
+
+## The ops package
+
+`eyberg/postgresql:11.3.0` from the ops ecosystem (`pkg_source = "ops"`) is
+an old threaded fork of PostgreSQL 11 whose data directory belongs to a
+superuser named `eyberg`, with no password, and trusts only localhost. It
+still builds, but it is not maintained and gets no security fixes: use the
+first-party package.

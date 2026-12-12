@@ -19,6 +19,36 @@ upgraded in place: their history is in the git history of this file.
 
 ## [Unreleased]
 
+### Added
+
+- **`[program] fork`, `user` and `cwd` in `unikernel.toml`.** `fork = N` asks
+  for the kernel's fork capability (fork without exec, up to N processes),
+  which servers that fork copies of themselves need, PostgreSQL first among
+  them; `user = "UID:GID"` and `cwd` say who the program runs as and where it
+  starts. They apply to every build, not only raw ones. A daemon from before
+  this release ignores them.
+- **PostgreSQL, MySQL and MongoDB as first-party packages.** `postgresql`
+  (19.0, 18.7 and 17.12, built from the upstream source), `mysql` (8.4.11
+  LTS, Oracle's generic Linux build) and `mongodb` (8.0.40, MongoDB's build
+  for Ubuntu 24.04), for linux/amd64 and linux/arm64, with the defaults of
+  the official Docker images: superuser `postgres` with password `postgres`,
+  `root@'%'` with password `root`, no authentication for MongoDB. initdb and
+  `mysqld --initialize` run when the package is built; seed a volume from
+  the package to keep the data. Package builds of them are now booted under
+  KVM and logged into before they can be published.
+- `jerboa pkg create --map DIR=/guest/path` records an empty directory.
+
+### Changed
+
+- **The database examples use the first-party packages.**
+  `examples/postgresql`, `mysql`, `mongodb` and the `flask-*` stacks build
+  from `postgresql:18.7`, `mysql:8.4.11` and `mongodb:8.0.40` instead of
+  `eyberg/postgresql:11.3.0` (an unmaintained threaded fork of PostgreSQL 11
+  whose superuser is `eyberg`), `eyberg/mysql:5.7.29` (out of support) and
+  `eyberg/mongodb:4.4.6`. The docs, `jerboa init --lang raw` and the help of
+  `jerboa volume` recommend `pkg_source = "jerboa"`; `ops` stays available
+  and is still the default source.
+
 ### Fixed
 
 - On Windows, stopping or removing a VM whose guest had already exited after

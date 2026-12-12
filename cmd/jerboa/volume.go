@@ -106,14 +106,15 @@ func newVolumeSeedCmd(endpoint *string, verbose *bool) *cobra.Command {
 		Short: "Populate a volume with initialized data from a package",
 		Long: `Seed an existing volume with files from one or more packages.
 
-Use this to make a database persistent: a package such as eyberg/postgresql
-ships a pre-initialized data directory (initdb cannot run inside a unikernel),
+Use this to make a database persistent: a package such as postgresql (from
+the jerboa source) ships an initialized data directory (initdb cannot run
+inside a unikernel),
 which can be written onto a volume once and then mounted, so the cluster
 survives recreating the VM.
 
   jerboa volume create pgdata --size 1G
-  jerboa volume seed pgdata --pkg eyberg/postgresql:11.3.0 --pkg-source ops --src /db
-  jerboa run postgresql -v pgdata:/db --network pgnet -p 5432:5432`,
+  jerboa volume seed pgdata --pkg postgresql:18.7 --pkg-source jerboa --src /var/lib/postgresql/data
+  jerboa run postgresql -v pgdata:/var/lib/postgresql/data --network pgnet -p 5432:5432`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(pkgs) == 0 {
@@ -239,7 +240,7 @@ With --seed-pkg, the volume is immediately seeded with initialized data from
 the package (create + seed in one step). Use --src to pick the in-package
 subtree whose contents become the volume root:
 
-  jerboa volume create pgdata --size 1G --seed-pkg eyberg/postgresql:11.3.0 --src /db`,
+  jerboa volume create pgdata --size 1G --seed-pkg postgresql:18.7 --pkg-source jerboa --src /var/lib/postgresql/data`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
