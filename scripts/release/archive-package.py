@@ -3,7 +3,7 @@
 import os,subprocess
 from pathlib import Path
 name=os.environ['PACKAGE_NAME'];version=os.environ['PACKAGE_VERSION']
-binaries={'python':'python3','redis':'redis-server','sqlite':'sqlite3','valkey':'valkey-server'}
+binaries={'python':'python3','redis':'redis-server','sqlite':'sqlite3','valkey':'valkey-server','postgresql':'postgres','mysql':'mysqld'}
 root=Path('dist/pkg')/name/version
 binary=root/binaries.get(name,name)
 if not binary.is_file():raise SystemExit('Missing built executable: '+str(binary))
@@ -13,5 +13,7 @@ resources=root/'rootfs'
 if resources.exists():
     args+=['--program-path','/usr/local/bin/'+binary.name]
     for p in sorted(resources.rglob('*')):
-        if p.is_file():args+=['--map',str(p)+'=/'+str(p.relative_to(resources))]
+        # An empty directory is kept as one: a database's data directory
+        # has empty directories the server expects to find.
+        if p.is_file() or (p.is_dir() and not any(p.iterdir())):args+=['--map',str(p)+'=/'+str(p.relative_to(resources))]
 subprocess.run(args,check=True)

@@ -454,6 +454,14 @@ func newPkgCreateCmd() *cobra.Command {
 				if !ok || src == "" || dest == "" {
 					return fmt.Errorf("invalid --map %q: want source=destination", mapping)
 				}
+				// A directory is recorded as itself, empty: a tree some
+				// program needs to find (a database's data directory)
+				// keeps its empty directories. Its contents are mapped
+				// one by one.
+				if info, err := os.Stat(src); err == nil && info.IsDir() {
+					extras = append(extras, pkg.File{GuestPath: dest, IsDir: true})
+					continue
+				}
 				extras = append(extras, pkg.File{HostPath: src, GuestPath: dest})
 			}
 			files, actual, err := pkg.LocalFiles(binaryPath, sysroot, programPath, extras)
@@ -486,7 +494,7 @@ func newPkgCreateCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&platform, "platform", "", "Target linux/arm64 or linux/amd64 (inferred from ELF)")
 	cmd.Flags().StringVar(&programPath, "program-path", "", "Program destination in guest")
-	cmd.Flags().StringArrayVar(&maps, "map", nil, "Additional source=guest-path mapping (repeatable)")
+	cmd.Flags().StringArrayVar(&maps, "map", nil, "Additional source=guest-path mapping (repeatable); a directory source adds an empty directory")
 	cmd.Flags().StringArrayVar(&libs, "libs", nil, "Additional files to include (repeatable)")
 	cmd.Flags().StringVar(&description, "description", "", "Package description")
 	cmd.Flags().StringVar(&runtimeName, "runtime", "", "Runtime family (e.g. node, python)")

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -520,6 +521,53 @@ func TestPkgCreateCmd_WithLibs(t *testing.T) {
 
 	out = execRoot(t, socketPath, storePath, "pkg", "list", "--source", "jerboa")
 	require.Contains(t, out, "libpkg")
+}
+
+// A mapped directory is in the archive as an empty directory, so a data
+// directory whose empty subdirectories a program needs survives packaging.
+func TestPkgCreateCmd_MapsAnEmptyDirectory(t *testing.T) {
+	origStoreDir := pkgStoreDir
+	pkgStoreDir = t.TempDir()
+	t.Cleanup(func() { pkgStoreDir = origStoreDir })
+
+	_, socketPath := startDaemon(t)
+	storePath := t.TempDir()
+
+	binaryPath := filepath.Join(t.TempDir(), "myapp")
+	require.NoError(t, os.WriteFile(binaryPath, validPackageELF(), 0o755))
+	empty := t.TempDir()
+	conf := filepath.Join(t.TempDir(), "app.conf")
+	require.NoError(t, os.WriteFile(conf, []byte("x"), 0o644))
+
+	out := execRoot(t, socketPath, storePath, "pkg", "create", "dirpkg:1.0.0", binaryPath,
+		"--map", empty+"=/var/lib/app/data/pg_notify", "--map", conf+"=/etc/app.conf")
+	require.Contains(t, out, "created")
+
+	var archive string
+	require.NoError(t, filepath.WalkDir(pkgStoreDir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.Name() == "files.tar.gz" && strings.Contains(p, "dirpkg") {
+			archive = p
+		}
+		return err
+	}))
+	require.NotEmpty(t, archive)
+	f, err := os.Open(archive)
+	require.NoError(t, err)
+	defer func() { _ = f.Close() }()
+	gz, err := gzip.NewReader(f)
+	require.NoError(t, err)
+	tr := tar.NewReader(gz)
+	entries := map[string]byte{}
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		require.NoError(t, err)
+		entries[hdr.Name] = hdr.Typeflag
+	}
+	require.Equal(t, byte(tar.TypeDir), entries["var/lib/app/data/pg_notify/"])
+	require.Equal(t, byte(tar.TypeReg), entries["etc/app.conf"])
 }
 
 func TestPkgCreateCmd_Duplicate(t *testing.T) {
