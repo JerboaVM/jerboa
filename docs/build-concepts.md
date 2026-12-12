@@ -87,6 +87,13 @@ The result is stored in the daemon's image store under `name:tag`, and
 `jerboa run name:tag` boots it as a VM. Metadata like default memory, CPUs,
 and port publishes ride along in the image manifest.
 
+The image is named by the SHA-256 of its disk, and the same program, files,
+arguments and environment give the same disk: rebuilding unchanged code
+gives the same digest. Every file in the image, and the file system itself,
+is stamped `SOURCE_DATE_EPOCH` when it is set and 1980-01-01 otherwise, not
+the time of the build; the manifest's `created` is still the time of the
+build.
+
 ### Software bill of materials
 
 Every build also writes a **software bill of materials** (SBOM): a
@@ -254,7 +261,9 @@ disk_size = "1G"    # boot disk size; the rest is free space
 `burrow mkfs` then makes the file system at least that size, and `disk_size`
 is recorded in the image as the smallest boot disk a VM of it gets. `jerboa push`
 uploads only the 1 MiB chunks of the disk that hold data, so the free space
-costs nothing to push or pull (see [Registry]({% link registry.md %})).
+costs nothing to push or pull (see [Registry]({% link registry.md %})), and
+the image sizes `jerboa build` and `jerboa images` print do not count it
+either.
 
 And every directory the program writes to must **exist in the image**:
 

@@ -257,7 +257,14 @@ func pkgSearchOps(cmd *cobra.Command, query string, outputJSON bool) error {
 	if err != nil {
 		return fmt.Errorf("pkg search ops: %w", err)
 	}
-	results := manifest.Search(query)
+	// The index lists every architecture; narrow it only when asked, so a
+	// plain search still shows what exists for the other one.
+	var results []pkg.OpsPackage
+	if p, _ := cmd.Flags().GetString("platform"); p != "" {
+		results = manifest.SearchArch(query, cmdPackageArch(cmd))
+	} else {
+		results = manifest.Search(query)
+	}
 	if len(results) == 0 {
 		fmt.Fprintf(cmd.OutOrStdout(), "No ops packages found matching %q.\n", query)
 		return nil

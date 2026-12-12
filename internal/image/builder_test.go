@@ -570,6 +570,31 @@ func TestBuildPassesContentUUIDAndCreated(t *testing.T) {
 	require.Equal(t, uuids[0], uuids[1], "two builds of the same input get the same UUID")
 }
 
+// Without SOURCE_DATE_EPOCH the build asks for no time. burrow writes the
+// time it is given into the superblock and every inode, so stamping the time
+// of the build gave each build of unchanged code a new disk digest (the
+// macOS review of 0.1.0: five builds, five digests). burrow's command line,
+// with the tree it reads, is everything its output depends on; it must not
+// carry the clock.
+func TestBuildWithoutATimeIsReproducible(t *testing.T) {
+	s := makeStore(t)
+	bin := writeELF(t, t.TempDir())
+	var lines []string
+	for range 2 {
+		f := &fakeBurrow{}
+		m, err := NewBuilder(s).Build(context.Background(), BuildConfig{
+			Name: "hello", BinaryPath: bin, BurrowRun: f.run(t),
+		})
+		require.NoError(t, err)
+		require.False(t, m.Created.IsZero(), "the manifest still says when the image was built")
+		// Skip the image and the staging directory: temporary paths whose
+		// names burrow does not record.
+		lines = append(lines, strings.Join(f.args[4:], " "))
+	}
+	require.Contains(t, lines[0], "--time 315532800", "files are stamped 1980-01-01, not the time of the build")
+	require.Equal(t, lines[0], lines[1], "two builds of the same input ask burrow for the same image")
+}
+
 func TestResolvConfIsTheSameOnEveryHost(t *testing.T) {
 	// Baked into every image: it must not depend on the build host, or the
 	// same app would produce different (and non-portable) images.

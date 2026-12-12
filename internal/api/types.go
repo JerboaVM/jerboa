@@ -391,9 +391,15 @@ type ImageManifestResult struct {
 	Name         string          `json:"name"`
 	Tag          string          `json:"tag"`
 	DiskDigest   string          `json:"disk_digest"`
-	DiskSize     int64           `json:"disk_size"`
-	Created      string          `json:"created"`
-	Layout       string          `json:"layout,omitempty"`
+	// DiskSize is the length of the disk the VM sees, which includes free
+	// room for the guest to write into.
+	DiskSize int64 `json:"disk_size"`
+	// StoredSize is what the image occupies on the daemon's disk: the disk
+	// is sparse, so this is usually far less than DiskSize. 0 from a daemon
+	// that predates it, or when it cannot be measured.
+	StoredSize int64  `json:"stored_size,omitempty"`
+	Created    string `json:"created"`
+	Layout     string `json:"layout,omitempty"`
 	// Kernel is the kernel the image is for: "jerboa"; "" from a daemon
 	// that built it for the C kernel.
 	Kernel string `json:"kernel,omitempty"`

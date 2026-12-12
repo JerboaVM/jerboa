@@ -132,6 +132,27 @@ func (l *OpsPackageList) Search(query string) []OpsPackage {
 	return result
 }
 
+// SearchArch is Search restricted to packages built for arch ("amd64" or
+// "arm64"), as `jerboa pkg search --platform` asks for.
+func (l *OpsPackageList) SearchArch(query, arch string) []OpsPackage {
+	var result []OpsPackage
+	for _, p := range l.Search(query) {
+		if opsPackageArch(&p) == arch {
+			result = append(result, p)
+		}
+	}
+	return result
+}
+
+// opsPackageArch names the architecture of p the way the rest of Jerboa does:
+// the ops index spells amd64 as "x86_64" and leaves it empty on old entries.
+func opsPackageArch(p *OpsPackage) string {
+	if p.Arch == "" || p.Arch == "x86_64" {
+		return "amd64"
+	}
+	return p.Arch
+}
+
 // SearchOpsPackages performs a server-side search against the ops package hub.
 func SearchOpsPackages(query string) (*OpsPackageList, error) {
 	pkghub, err := url.Parse(OpsPkghubBaseURL + "/api/v1/search")
@@ -230,11 +251,7 @@ func (l *OpsPackageList) LookupArch(namespace, name, version, arch string) *OpsP
 	var cands []*OpsPackage
 	for i := range l.Packages {
 		p := &l.Packages[i]
-		pa := p.Arch
-		if pa == "" || pa == "x86_64" {
-			pa = "amd64"
-		}
-		if pa == arch && p.Namespace == namespace && p.Name == name && opsVersionMatch(p.Version, version) {
+		if opsPackageArch(p) == arch && p.Namespace == namespace && p.Name == name && opsVersionMatch(p.Version, version) {
 			cands = append(cands, p)
 		}
 	}
