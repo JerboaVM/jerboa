@@ -219,3 +219,41 @@ func TestCreate_FlatLayoutBackwardCompatible(t *testing.T) {
 	require.True(t, guest["myapp"])
 	require.True(t, guest["libextra.so"])
 }
+
+// TestExtractedFileList_KeepsEmptyDirectories: a package that maps an empty
+// directory (PostgreSQL's pg_notify in a data directory made at build time)
+// must bring it into the image. The store used to list only regular files,
+// so the directory was in the archive but not in the image, and postgres
+// stopped at start with "could not open directory "pg_notify"".
+func TestExtractedFileList_KeepsEmptyDirectories(t *testing.T) {
+	src := t.TempDir()
+	conf := filepath.Join(src, "postgresql.conf")
+	require.NoError(t, os.WriteFile(conf, []byte("CONF"), 0o644))
+	files := []File{
+		{HostPath: conf, GuestPath: "var/lib/postgresql/data/pgdata/postgresql.conf"},
+		{GuestPath: "var/lib/postgresql/data/pgdata/pg_notify", IsDir: true},
+	}
+
+	store, err := NewStore(t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, store.CreateFromFiles("postgresql", "18.7", files, "postgresql", "postgresql"))
+	require.NoError(t, store.Extract(Package{Name: "postgresql", Version: "18.7"}))
+
+	got, err := store.ExtractedFileList("postgresql", "18.7")
+	require.NoError(t, err)
+	dirs := map[string]bool{}
+	regular := map[string]bool{}
+	for _, f := range got {
+		if f.IsDir {
+			require.Empty(t, f.HostPath, "an empty directory has no host file")
+			dirs[f.GuestPath] = true
+		} else {
+			regular[f.GuestPath] = true
+		}
+	}
+	require.True(t, dirs["var/lib/postgresql/data/pgdata/pg_notify"], "the empty directory is listed: %v", got)
+	require.True(t, regular["var/lib/postgresql/data/pgdata/postgresql.conf"])
+	// A directory with entries comes with them, not as an entry of its own.
+	require.False(t, dirs["var/lib/postgresql/data/pgdata"])
+	require.Len(t, got, 2)
+}

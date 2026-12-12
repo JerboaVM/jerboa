@@ -42,6 +42,8 @@ upgraded in place: their history is in the git history of this file.
   the volume is mounted change without building the image again. Links are
   refused rather than followed.
 - `jerboa pkg create --map DIR=/guest/path` records an empty directory.
+  A package's empty directories now reach the image: the package store
+  used to list only its regular files.
 
 ### Changed
 
