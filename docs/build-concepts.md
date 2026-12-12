@@ -187,7 +187,7 @@ sources exist:
 - **`jerboa`**: the first-party index, the recommended source: packages
   built in Jerboa's CI from upstream releases (source or the project's own
   binaries), for linux/amd64 and linux/arm64, with the defaults of the
-  official Docker images — `postgresql`, `mysql`, `mongodb`, `redis`,
+  official Docker images — `postgresql`, `mysql`, `redis`,
   `valkey`, `nginx`, `haproxy` and more. It will become the default in the
   future; today `ops` is the default source, so name it.
 

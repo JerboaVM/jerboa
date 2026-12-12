@@ -2,7 +2,7 @@
 
 A two-service Jerboa compose stack:
 
-- **db** — MongoDB 8.0 running as a unikernel (from the first-party `mongodb` package, see `../mongodb`)
+- **db** — MongoDB 4.4 running as a unikernel (from the `eyberg/mongodb` ops package)
 - **web** — a Flask app that reads documents from MongoDB and renders them as an
   HTML table
 
@@ -39,9 +39,8 @@ jerboa compose down stack.yaml
 
 ## Connection details
 
-- **No authentication**: as the official Docker image without
-  `MONGO_INITDB_ROOT_USERNAME`, `mongod` runs without it, so the app connects
-  with no credentials. `../mongodb/README.md` says how to turn it on.
+- **No authentication**: the `eyberg/mongodb` package runs `mongod` wide open, so
+  the app connects with no credentials.
 - **Ephemeral data**: `mongod` initializes the empty `/data/db` baked into the
   image on first start. For data that survives VM recreation, mount a volume at
   `/data/db` — see `../mongodb/README.md`.

@@ -63,19 +63,6 @@ mysql)
 	read_back() { sql "select group_concat(v order by v) from jerboa.t"; }
 	wrong_password() { ! sql 'select 1' wrong >/dev/null 2>&1; }
 	;;
-mongodb)
-	example=mongodb data=/data/db guest_port=27017
-	client_image=mongo:$(echo "$version" | cut -d. -f1-2)
-	sql() { docker run --rm --network host "$client_image" \
-		mongosh --quiet "mongodb://127.0.0.1:$port/jerboa" --eval "$1"; }
-	ready() { sql 'db.runCommand({ping: 1}).ok' 2>/dev/null | grep -qx 1; }
-	check_version() { sql 'db.version()' | grep -qx "$version"; }
-	write() { sql "db.t.insertOne({v: '$1'})" >/dev/null; }
-	read_back() { sql "db.t.find().sort({v: 1}).toArray().map(d => d.v).join(',')"; }
-	# The official image has no authentication by default, and neither
-	# does this one.
-	wrong_password() { true; }
-	;;
 *) echo "package-e2e.sh: no test for package $package" >&2; exit 2 ;;
 esac
 
@@ -145,13 +132,8 @@ ok "a write is read back"
 stop
 ok "stopped and removed"
 
-if [ "$package" = mongodb ]; then
-	# mongod initializes an empty data directory itself.
-	j volume create "$package-data" --size 2G >/dev/null || fail "a volume"
-else
-	j volume create "$package-data" --size 2G --seed-pkg "$package:$version" --pkg-source jerboa --src "$data" >/dev/null ||
-		fail "a volume seeded from $package:$version at $data"
-fi
+j volume create "$package-data" --size 2G --seed-pkg "$package:$version" --pkg-source jerboa --src "$data" >/dev/null ||
+	fail "a volume seeded from $package:$version at $data"
 boot "$package-2" -v "$package-data:$data"
 write two
 stop
@@ -160,7 +142,12 @@ boot "$package-3" -v "$package-data:$data"
 ok "on a volume, the data outlives the VM"
 stop
 
-if grep -nE 'signal (4|6|7|8|11) received|kernel panic|page fault in kernel|unimplemented (syscall|system call)|core dump' "$console"; then
+# A system call the kernel lacks fails the test unless the package is known
+# to do without it. mysqld asks for its NUMA memory policy (get_mempolicy,
+# 239 on x86-64) and, refused with ENOSYS, runs as on a machine without NUMA.
+tolerated='^$'
+[ "$package" != mysql ] || tolerated='unimplemented system call 239 '
+if grep -vE "$tolerated" "$console" | grep -nE 'signal (4|6|7|8|11) received|kernel panic|page fault in kernel|unimplemented (syscall|system call)|core dump'; then
 	fail "the console shows a crash or a system call the kernel does not have"
 fi
 ok "the console shows no crash and no missing system call"

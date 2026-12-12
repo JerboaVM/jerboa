@@ -1115,21 +1115,5 @@
       "sha256": "04b2f9791d314167a9eb83abcb476f45a7cd9e4aa88fa7a638cba40d1bc2a109"
     },
     "e2e": true
-  },
-  {
-    "package": "mongodb",
-    "version": "8.0.40",
-    "build_script": "scripts/build-mongodb.sh",
-    "amd64": {
-      "source_url": "https://fastdl.mongodb.org/linux/mongodb-linux-x86_64-ubuntu2404-8.0.40.tgz",
-      "sha256": "edaa3ca6b02ee9f48b980fbd435b463701dc24a881bd071739241d4aadafa9fa",
-      "member": "mongodb-linux-x86_64-ubuntu2404-8.0.40/bin/mongod"
-    },
-    "arm64": {
-      "source_url": "https://fastdl.mongodb.org/linux/mongodb-linux-aarch64-ubuntu2404-8.0.40.tgz",
-      "sha256": "70718d353769c6525c6569069ffffa9512ad21cdb1f48fd8dfdee338f06b54da",
-      "member": "mongodb-linux-aarch64-ubuntu2404-8.0.40/bin/mongod"
-    },
-    "e2e": true
   }
 ]

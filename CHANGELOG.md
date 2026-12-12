@@ -27,12 +27,11 @@ upgraded in place: their history is in the git history of this file.
   them; `user = "UID:GID"` and `cwd` say who the program runs as and where it
   starts. They apply to every build, not only raw ones. A daemon from before
   this release ignores them.
-- **PostgreSQL, MySQL and MongoDB as first-party packages.** `postgresql`
-  (19.0, 18.7 and 17.12, built from the upstream source), `mysql` (8.4.11
-  LTS, Oracle's generic Linux build) and `mongodb` (8.0.40, MongoDB's build
-  for Ubuntu 24.04), for linux/amd64 and linux/arm64, with the defaults of
-  the official Docker images: superuser `postgres` with password `postgres`,
-  `root@'%'` with password `root`, no authentication for MongoDB. initdb and
+- **PostgreSQL and MySQL as first-party packages.** `postgresql`
+  (19.0, 18.7 and 17.12, built from the upstream source) and `mysql` (8.4.11
+  LTS, Oracle's generic Linux build), for linux/amd64 and linux/arm64, with
+  the defaults of the official Docker images: superuser `postgres` with
+  password `postgres`, and `root@'%'` with password `root`. initdb and
   `mysqld --initialize` run when the package is built; seed a volume from
   the package to keep the data. Package builds of them are now booted under
   KVM and logged into before they can be published.
@@ -48,11 +47,11 @@ upgraded in place: their history is in the git history of this file.
 ### Changed
 
 - **The database examples use the first-party packages.**
-  `examples/postgresql`, `mysql`, `mongodb` and the `flask-*` stacks build
-  from `postgresql:18.7`, `mysql:8.4.11` and `mongodb:8.0.40` instead of
+  `examples/postgresql`, `mysql`, `flask-postgres` and `flask-mysql` build
+  from `postgresql:18.7` and `mysql:8.4.11` instead of
   `eyberg/postgresql:11.3.0` (an unmaintained threaded fork of PostgreSQL 11
-  whose superuser is `eyberg`), `eyberg/mysql:5.7.29` (out of support) and
-  `eyberg/mongodb:4.4.6`. The docs, `jerboa init --lang raw` and the help of
+  whose superuser is `eyberg`) and `eyberg/mysql:5.7.29` (out of support).
+  The docs, `jerboa init --lang raw` and the help of
   `jerboa volume` recommend `pkg_source = "jerboa"`; `ops` stays available
   and is still the default source.
 
