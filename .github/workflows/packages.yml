@@ -107,7 +107,9 @@ jobs:
     needs:
     - select
     - build-package
-    if: needs.select.outputs.any_tests == 'true'
+    # Each package is tested on its own: one that failed to build fails its
+    # own test (its artifact is missing), not the others'.
+    if: ${{ !cancelled() && needs.select.outputs.any_tests == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
