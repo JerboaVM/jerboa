@@ -871,6 +871,19 @@ func TestDaemonFault_VolumeSeedVolumeMissing(t *testing.T) {
 	assert.NotContains(t, res.stdout, "seeded")
 }
 
+// --from-dir and a package are two sources: nothing is sent. A directory
+// that cannot be read fails the seed before anything is streamed.
+func TestDaemonFault_VolumeSeedFromDir(t *testing.T) {
+	d := fdNew(t).all(fdOK(map[string]any{"id": "data"}))
+	res := fdRun(t, d.endpoint, "volume", "seed", "data", "--pkg", "x/y:1", "--from-dir", t.TempDir())
+	fdRequireCleanFailure(t, res, "two sources")
+	assert.Zero(t, d.count("Volume.Get"))
+
+	res = fdRun(t, d.endpoint, "volume", "seed", "data", "--from-dir", t.TempDir()+"/missing")
+	fdRequireCleanFailure(t, res, "--from-dir")
+	assert.Zero(t, d.count("Volume.Seed"))
+}
+
 // volume create --seed-pkg creates and then seeds. With an unknown package
 // source nothing must be sent after the create, and the error must say that
 // the source is the problem.

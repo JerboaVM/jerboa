@@ -698,6 +698,7 @@ Flags:
 | `--seed-pkg` | Package to seed the volume from right after creation (repeatable) |
 | `--pkg-source` | Source for `--seed-pkg`: `ops` (default) or `jerboa` |
 | `--src` | In-package subtree whose contents become the volume root (default `/`) |
+| `--from-dir` | Seed the new volume from a directory of this machine instead: its contents become the volume root. Links are refused, not followed |
 
 Create and seed in one step:
 
@@ -734,6 +735,16 @@ Flags:
 | `--pkg` | Package providing the seed files (repeatable) |
 | `--pkg-source` | `ops` (default) or `jerboa` |
 | `--src` | In-package subtree whose contents become the volume root (default `/`); e.g. `/var/lib/postgresql/data` |
+| `--from-dir` | Seed from a directory of this machine instead of packages: its contents become the volume root. Links are refused, not followed |
+
+Configuration, routes or a site that an image reads from a directory can be
+put on a volume the same way, from a directory of yours, and mounted there,
+without building the image again:
+
+```sh
+jerboa volume create routes --size 64M --from-dir ./dynamic
+jerboa run jerboa/traefik -v routes:/etc/traefik/dynamic -p 80:80
+```
 
 Notes:
 

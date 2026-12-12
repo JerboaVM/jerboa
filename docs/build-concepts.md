@@ -344,6 +344,15 @@ jerboa run postgresql -v pgdata:/var/lib/postgresql/data --network pgnet -p 5432
 *contents* become the volume root; mounting the volume there restores them at
 the same place.
 
+A volume can also be seeded from a directory of the build machine, for files
+a program reads where the volume is mounted — configuration, routes, a site —
+so they change without building the image again:
+
+```sh
+jerboa volume create site --size 256M --from-dir ./public
+jerboa run jerboa/nginx -v site:/etc/nginx/html:ro -p 8080:80
+```
+
 ## Importing From Docker Images
 
 `jerboa pkg from-docker` turns a binary inside a Docker image into a local

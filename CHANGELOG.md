@@ -36,6 +36,11 @@ upgraded in place: their history is in the git history of this file.
   `mysqld --initialize` run when the package is built; seed a volume from
   the package to keep the data. Package builds of them are now booted under
   KVM and logged into before they can be published.
+- **`jerboa volume create --from-dir` and `jerboa volume seed --from-dir`**
+  seed a volume from a directory of this machine, its contents at the
+  volume root: configuration, routes or a site that an image reads where
+  the volume is mounted change without building the image again. Links are
+  refused rather than followed.
 - `jerboa pkg create --map DIR=/guest/path` records an empty directory.
 
 ### Changed
