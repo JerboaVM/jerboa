@@ -20,8 +20,8 @@ app = Flask(__name__)
 
 DB_HOST = os.environ.get("PGHOST", "127.0.0.1")
 DB_PORT = int(os.environ.get("PGPORT", 5432))
-DB_USER = os.environ.get("PGUSER", "eyberg")
-DB_PASSWORD = os.environ.get("PGPASSWORD", "")
+DB_USER = os.environ.get("PGUSER", "postgres")
+DB_PASSWORD = os.environ.get("PGPASSWORD", "postgres")
 DB_NAME = os.environ.get("PGDATABASE", "postgres")
 
 SEED_ROWS = [

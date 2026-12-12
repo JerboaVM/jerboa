@@ -355,6 +355,7 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 		Entrypoint:  p.Entrypoint,
 		Args:        p.Args,
 		Env:         p.Env,
+		Process:     image.Process{User: p.User, Cwd: p.Cwd, Fork: p.Fork},
 		Port:        p.Port,
 		Ports:       p.Ports,
 		DiskSize:    p.DiskSize,

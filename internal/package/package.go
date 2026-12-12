@@ -451,12 +451,25 @@ func (s *Store) ExtractedFileList(name, version string) ([]File, error) {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() {
-			return nil
-		}
 		rel, relErr := filepath.Rel(filesDir, p)
 		if relErr != nil {
 			return fmt.Errorf("package rel path: %w", relErr)
+		}
+		if d.IsDir() {
+			// An empty directory is part of the package (a database's data
+			// directory has empty directories its server expects); one with
+			// entries comes into the image with them.
+			if p == filesDir {
+				return nil
+			}
+			entries, readErr := os.ReadDir(p)
+			if readErr != nil {
+				return fmt.Errorf("package list files %s: %w", rel, readErr)
+			}
+			if len(entries) == 0 {
+				files = append(files, File{GuestPath: filepath.ToSlash(rel), IsDir: true})
+			}
+			return nil
 		}
 		files = append(files, File{HostPath: p, GuestPath: filepath.ToSlash(rel)})
 		return nil

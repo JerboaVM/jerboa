@@ -220,6 +220,12 @@ func indexTar(tarPath string) (map[string]cfsEntry, error) {
 // /lib/x86_64-linux-gnu/libc.so.6 physically lives under /usr/lib. It errors when
 // a component is missing or when the target is not a regular file.
 func (c *containerFS) resolve(p string) (string, error) {
+	return c.resolveEntry(p, false)
+}
+
+// resolveEntry is resolve, also accepting a directory as the final entry
+// when allowDir is set.
+func (c *containerFS) resolveEntry(p string, allowDir bool) (string, error) {
 	// Explicit local mappings overlay the source filesystem, including usrmerge
 	// directory aliases. They describe the final guest path of this input file.
 	if _, ok := c.hosts[absClean(p)]; ok && c.index[absClean(p)].typeflag == tar.TypeReg {
@@ -285,7 +291,7 @@ func (c *containerFS) resolve(p string) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("%q not found in image", final)
 	}
-	if entry.typeflag != tar.TypeReg {
+	if entry.typeflag != tar.TypeReg && (!allowDir || entry.typeflag != tar.TypeDir) {
 		return "", fmt.Errorf("%q is not a regular file", final)
 	}
 	return final, nil

@@ -227,6 +227,7 @@ func TestBuild_ForTheRustKernelWithBurrow(t *testing.T) {
 		t.Skip("burrow is not on the PATH")
 	}
 	cfg := burrowConfig(t, &fakeBurrow{})
+	cfg.Process = Process{User: "999:998", Cwd: "/srv", Fork: 16}
 	cfg.BurrowRun = func(ctx context.Context, args ...string) *exec.Cmd {
 		return exec.CommandContext(ctx, tool, args...)
 	}
@@ -241,11 +242,69 @@ func TestBuild_ForTheRustKernelWithBurrow(t *testing.T) {
 		Program string   `json:"program"`
 		Args    []string `json:"args"`
 		Env     []string `json:"env"`
+		Cwd     string   `json:"cwd"`
+		User    struct {
+			UID int `json:"uid"`
+			GID int `json:"gid"`
+		} `json:"user"`
+		Fork int `json:"fork"`
 	}
 	require.NoError(t, json.Unmarshal(out, &got))
+	require.Equal(t, "/srv", got.Cwd)
+	require.Equal(t, 999, got.User.UID)
+	require.Equal(t, 998, got.User.GID)
+	require.Equal(t, 16, got.Fork)
 	require.Equal(t, "/program", got.Program)
 	require.Equal(t, []string{"/app.js", "--port", "8080"}, got.Args)
 	require.Equal(t, []string{"ALPHA=a=b", "ZED=z"}, got.Env)
+}
+
+// [program] user, cwd and fork reach the manifest: the fork capability is
+// what lets a server such as PostgreSQL fork its backends.
+func TestBuild_ForTheRustKernelProcess(t *testing.T) {
+	f := &fakeBurrow{}
+	cfg := burrowConfig(t, f)
+	cfg.Process = Process{User: "999:999", Cwd: "/srv", Fork: 128}
+	_, err := NewBuilder(makeStore(t)).Build(context.Background(), cfg)
+	require.NoError(t, err)
+	require.Contains(t, strings.Join(f.args, " "), "--env ZED=z --user 999:999 --cwd /srv --fork 128")
+	require.True(t, f.tree["srv"].IsDir(), "the working directory is in the image")
+
+	// Without them the command line is what it was before they existed.
+	f = &fakeBurrow{}
+	_, err = NewBuilder(makeStore(t)).Build(context.Background(), burrowConfig(t, f))
+	require.NoError(t, err)
+	line := strings.Join(f.args, " ")
+	for _, flag := range []string{"--user", "--cwd", "--fork"} {
+		require.NotContains(t, line, flag)
+	}
+}
+
+// A build request whose process the kernel could not honor is refused
+// before burrow runs, and stores nothing.
+func TestBuild_ForTheRustKernelRefusesABadProcess(t *testing.T) {
+	for _, p := range []Process{
+		{User: "postgres"},
+		{User: "999"},
+		{User: "999:-1"},
+		{User: "4294967296:0"},
+		{Cwd: "srv"},
+		{Cwd: "/srv/../etc"},
+		{Fork: 1},
+		{Fork: -2},
+		{Fork: MaxForkProcesses + 1},
+	} {
+		f := &fakeBurrow{}
+		cfg := burrowConfig(t, f)
+		cfg.Process = p
+		s := makeStore(t)
+		_, err := NewBuilder(s).Build(context.Background(), cfg)
+		require.Error(t, err, "%+v", p)
+		require.Contains(t, err.Error(), "program.", "%+v", p)
+		require.Nil(t, f.args, "burrow did not run for %+v", p)
+		_, _, err = s.Get("app:latest")
+		require.Error(t, err)
+	}
 }
 
 // recordedBuild is a Recorder that keeps what it was told.

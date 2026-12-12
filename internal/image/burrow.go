@@ -83,7 +83,7 @@ func burrowArgs(cfg BuildConfig, img, from string, size int64) []string {
 	for _, k := range keys {
 		args = append(args, "--env", k+"="+cfg.Env[k])
 	}
-	return args
+	return append(args, cfg.Process.burrowArgs()...)
 }
 
 // stageTree lays out under dir what the image holds: every package file at
@@ -121,6 +121,14 @@ func stageTree(cfg BuildConfig, dir string) (int64, error) {
 	}
 	if err := place(cfg.BinaryPath, programGuestPath(cfg), false, 0o755); err != nil {
 		return 0, err
+	}
+	// The kernel starts the program in its working directory, which burrow
+	// requires to be in the image: it is made, empty, when nothing put it
+	// there (as Docker's WORKDIR does).
+	if cfg.Process.Cwd != "" && cfg.Process.Cwd != "/" {
+		if err := place("", cfg.Process.Cwd, true, 0); err != nil {
+			return 0, err
+		}
 	}
 	return total, nil
 }

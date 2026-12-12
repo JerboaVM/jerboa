@@ -5,7 +5,7 @@ the database lives on `localhost` or on another VM reached by its compose
 service name (see stack.yaml, where MYSQL_HOST=db).
 
 On first request the app lazily creates the database, table, and a few seed
-rows if they are missing. That keeps the demo self-contained: the eyberg/mysql
+rows if they are missing. That keeps the demo self-contained: the mysql
 package ships an initialized data directory but no application schema, and
 `mysqld --initialize`-style bootstrapping cannot run inside a single-process
 unikernel.

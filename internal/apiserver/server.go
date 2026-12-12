@@ -1259,7 +1259,10 @@ func (s *Server) handleDaemonShutdown() (any, *api.RPCError) {
 
 func (s *Server) handleDaemonVersion() (any, *api.RPCError) {
 	// Strings only: clients before DaemonInfo decode this into a string map.
-	return map[string]string{"version": s.version}, nil
+	// build_process says Image.Build honors BuildParams' User, Cwd and Fork:
+	// a daemon without it drops them, and the client refuses to build an
+	// image that needs them there rather than make one that fails at start.
+	return map[string]string{"version": s.version, "build_process": "1"}, nil
 }
 
 func (s *Server) handleInspect(params json.RawMessage) (any, *api.RPCError) {

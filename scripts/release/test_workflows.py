@@ -124,6 +124,59 @@ class WorkflowContracts(unittest.TestCase):
   self.assertIn('GITHUB_STEP_SUMMARY',record)
   self.assertLess(publish.index('--pattern packages.json.minisig'),verify)
   self.assertLess(verify,publish.index('scripts/package-index.py'))
+ def _select(self,recipes,package='all'):
+  with tempfile.TemporaryDirectory() as d:
+   (Path(d)/'scripts/release').mkdir(parents=True)
+   (Path(d)/'scripts/release/packages.json').write_text(json.dumps(recipes))
+   out=Path(d)/'out'
+   subprocess.run([sys.executable,str(ROOT/'scripts/release/select-packages.py')],cwd=d,check=True,env={**os.environ,'PACKAGE':package,'GITHUB_OUTPUT':str(out)})
+   return dict(l.split('=',1) for l in out.read_text().splitlines())
+ def test_e2e_recipes_are_tested_before_they_are_published(self):
+  db={'package':'db','version':'1.0','build_script':'scripts/build-db.sh','e2e':True}
+  plain={'package':'plain','version':'2.0','build_script':'scripts/build-plain.sh'}
+  arm={'package':'armdb','version':'3.0','build_script':'scripts/build-armdb.sh','arches':['arm64'],'e2e':True}
+  out=self._select([db,plain,arm])
+  # An e2e recipe gets one test, of its amd64 build; a recipe without e2e
+  # and one with no amd64 build get none.
+  self.assertEqual(json.loads(out['tests']),{'include':[{'package':'db','version':'1.0'}]})
+  self.assertEqual(out['any_tests'],'true')
+  matrix=json.loads(out['matrix'])['include']
+  self.assertEqual(sorted((m['package'],m['arch']) for m in matrix),[('armdb','arm64'),('db','amd64'),('db','arm64'),('plain','amd64'),('plain','arm64')])
+  self.assertTrue(all('e2e' not in m for m in matrix))
+  out=self._select([db,plain],'plain')
+  self.assertEqual(json.loads(out['tests']),{'include':[]})
+  self.assertEqual(out['any_tests'],'false')
+  # The index is published only when the tests ran and passed, or when
+  # the selection had none to run.
+  text=(ROOT/'.github/workflows/packages.yml').read_text()
+  publish=text[text.index('  publish-index:'):text.index('  select:')]
+  self.assertIn('- test-package',publish[:publish.index('runs-on:')])
+  self.assertIn("needs.build-package.result == 'success'",publish)
+  self.assertIn("(needs.test-package.result == 'success' || needs.test-package.result == 'skipped')",publish)
+  test=text[text.index('  test-package:'):]
+  self.assertIn("needs.select.outputs.any_tests == 'true'",test)
+  self.assertIn('scripts/package-e2e.sh',test)
+ def test_archive_package_keeps_empty_directories(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=Path(d)/'dist/pkg/postgresql/18.7'
+   (root/'rootfs/var/lib/postgresql/data/pgdata/pg_notify').mkdir(parents=True)
+   (root/'rootfs/var/lib/postgresql/data/pgdata/PG_VERSION').write_text('18\n')
+   (root/'rootfs/var/lib/postgresql/data/pgdata/global').mkdir()
+   (root/'rootfs/var/lib/postgresql/data/pgdata/global/pg_control').write_text('x')
+   (root/'postgres').write_text('ELF')
+   log=Path(d)/'args'
+   fake=Path(d)/'dist/jerboa'
+   fake.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > '+str(log)+'\n')
+   fake.chmod(0o755)
+   subprocess.run([sys.executable,str(ROOT/'scripts/release/archive-package.py')],cwd=d,check=True,env={**os.environ,'PACKAGE_NAME':'postgresql','PACKAGE_VERSION':'18.7'})
+   args=log.read_text().splitlines()
+  maps=[args[i+1].split('=',1)[1] for i,a in enumerate(args) if a=='--map']
+  # The empty directory is mapped; a directory with entries comes with them.
+  self.assertIn('/var/lib/postgresql/data/pgdata/pg_notify',maps)
+  self.assertIn('/var/lib/postgresql/data/pgdata/PG_VERSION',maps)
+  self.assertIn('/var/lib/postgresql/data/pgdata/global/pg_control',maps)
+  self.assertNotIn('/var/lib/postgresql/data/pgdata/global',maps)
+  self.assertEqual(args[args.index('--program-path')+1],'/usr/local/bin/postgres')
  def test_package_index_is_immutable(self):
   script=ROOT/'scripts/package-index.py'
   def stage(root,data,content):
@@ -145,6 +198,63 @@ class WorkflowContracts(unittest.TestCase):
    stage(c,b'changed','sha256:'+'2'*64)
    r=publish(c,dst);self.assertNotEqual(r.returncode,0);self.assertIn('Refusing to republish',r.stderr)
    self.assertEqual((Path(dst)/'packages.json').read_text(),before)
+ def test_package_index_keeps_published_unreproducible_builds(self):
+  # A database recipe initializes its data directory at build time (initdb,
+  # mysqld --initialize): every build has other content. A rebuild of a
+  # published version is dropped, not a conflict that stops the whole
+  # publication; a reproducible recipe still conflicts, and a new version
+  # of either is published.
+  script=ROOT/'scripts/package-index.py'
+  def stage(root,name,version,data,content):
+   d=Path(root)/name/version/'linux-amd64';d.mkdir(parents=True)
+   (d/'files.tar.gz').write_bytes(data)
+   (d/'meta.json').write_text(json.dumps({'name':name,'version':version,'platform':'linux/amd64','sha256':hashlib.sha256(data).hexdigest(),'size':len(data),'content_digest':content}))
+  with tempfile.TemporaryDirectory() as t:
+   t=Path(t);recipes=t/'recipes.json';dst=t/'dst';dst.mkdir()
+   recipes.write_text(json.dumps([{'package':'db','version':'1.0','reproducible':False},{'package':'app','version':'1.0'}]))
+   def publish(src):
+    return subprocess.run([sys.executable,str(script),str(src),str(dst),'o/r',str(recipes)],capture_output=True,text=True)
+   stage(t/'a','db','1.0',b'db-first','sha256:'+'1'*64)
+   stage(t/'a','app','1.0',b'app-first','sha256:'+'3'*64)
+   r=publish(t/'a');self.assertEqual(r.returncode,0,r.stderr)
+   before=(dst/'packages.json').read_text()
+   # The database rebuilt with other content, the app unchanged: nothing
+   # to upload, the published entry stays.
+   stage(t/'b','db','1.0',b'db-second','sha256:'+'2'*64)
+   stage(t/'b','app','1.0',b'app-first','sha256:'+'3'*64)
+   r=publish(t/'b');self.assertEqual(r.returncode,0,r.stderr);self.assertEqual(r.stdout,'')
+   self.assertIn('db:1.0 (linux/amd64) is already published; its build is not reproducible',r.stderr)
+   self.assertEqual((dst/'packages.json').read_text(),before)
+   self.assertEqual((dst/'db-1.0-linux-amd64.tar.gz').read_bytes(),b'db-first')
+   # The reproducible app with other content is still refused.
+   stage(t/'c','db','1.0',b'db-third','sha256:'+'4'*64)
+   stage(t/'c','app','1.0',b'app-changed','sha256:'+'5'*64)
+   r=publish(t/'c');self.assertNotEqual(r.returncode,0)
+   self.assertIn('Refusing to republish with different content (bump the version instead): app:1.0',r.stderr)
+   self.assertNotIn('db:1.0 (',r.stderr.split('Refusing',1)[1])
+   self.assertEqual((dst/'packages.json').read_text(),before)
+   # A new version of the database is published as any other.
+   stage(t/'d','db','1.1',b'db-new','sha256:'+'6'*64)
+   r=publish(t/'d');self.assertEqual(r.returncode,0,r.stderr)
+   self.assertEqual(r.stdout.split(),['db-1.1-linux-amd64.tar.gz'])
+   # Only a boolean marks a recipe.
+   recipes.write_text(json.dumps([{'package':'db','version':'1.0','reproducible':'no'}]))
+   r=publish(t/'b');self.assertNotEqual(r.returncode,0);self.assertIn('reproducible must be true or false',r.stderr)
+ def test_database_recipes_are_marked_unreproducible(self):
+  # The recipes that initialize a data directory at build time, and only
+  # those, are marked; the mark stays out of the build matrix.
+  recipes=json.loads((ROOT/'scripts/release/packages.json').read_text())
+  initializing={'scripts/build-postgresql.sh','scripts/build-mysql.sh'}
+  for r in recipes:
+   with self.subTest(recipe=r['package']+':'+r['version']):
+    self.assertEqual(r.get('reproducible',True),r['build_script'] not in initializing)
+  self.assertTrue(any(r['build_script'] in initializing for r in recipes))
+  db={'package':'db','version':'1.0','build_script':'scripts/build-db.sh','reproducible':False}
+  matrix=json.loads(self._select([db])['matrix'])['include']
+  self.assertTrue(matrix and all('reproducible' not in m for m in matrix))
+  # The publish job reads the recipes of the commit it runs on.
+  text=(ROOT/'.github/workflows/packages.yml').read_text()
+  self.assertIn('python3 scripts/package-index.py "$RUNNER_TEMP/artifacts/packages" dist/publish "$GH_REPO" >',text)
  def test_package_index_refuses_foreign_urls(self):
   script=ROOT/'scripts/package-index.py'
   with tempfile.TemporaryDirectory() as src,tempfile.TemporaryDirectory() as dst:

@@ -17,6 +17,16 @@ the last publication: the run stops and says how to raise it, so the record
 cannot silently fall behind. A base without a serial (the format before
 serials) counts as serial 0.
 
+A recipe marked "reproducible": false in scripts/release/packages.json (a
+database whose data directory is initialized at build time: initdb and
+mysqld --initialize write the time, a process id and random salts) never
+rebuilds to the same content. Its versions are immutable all the same: once
+published, a rebuild is not a conflict but is dropped, and the published
+archive stays. Every other recipe keeps the conflict check.
+
+Usage: package-index.py SOURCE DESTINATION REPOSITORY [RECIPES]
+RECIPES defaults to scripts/release/packages.json next to this script.
+
 Prints the file names of new archives, one per line, for the caller to upload.
 """
 import datetime
@@ -58,6 +68,21 @@ def check_base(index, min_serial):
     return serial
 
 
+RECIPES = pathlib.Path(__file__).resolve().parent / "release" / "packages.json"
+
+
+def unreproducible(recipes_path):
+    """The (name, version) pairs whose recipe says its builds differ every time."""
+    pairs = set()
+    for recipe in json.loads(pathlib.Path(recipes_path).read_text()):
+        flag = recipe.get("reproducible", True)
+        if not isinstance(flag, bool):
+            raise SystemExit(f"Recipe {recipe.get('package')}:{recipe.get('version')}: reproducible must be true or false")
+        if not flag:
+            pairs.add((recipe["package"], recipe["version"]))
+    return pairs
+
+
 def same_content(old, new):
     if old.get("sha256") == new["sha256"]:
         return True
@@ -81,6 +106,7 @@ def check_urls(index, repository):
 def main():
     source, destination = map(pathlib.Path, sys.argv[1:3])
     repository = sys.argv[3]
+    rebuilt_differently = unreproducible(sys.argv[4] if len(sys.argv) > 4 else RECIPES)
     index_path = destination / "packages.json"
     index = json.loads(index_path.read_text()) if index_path.exists() else {"packages": {}}
     floor = (os.environ.get("PKG_INDEX_MIN_SERIAL") or "").strip()
@@ -109,7 +135,11 @@ def main():
         existing = [p for p in versions if (p["version"], p.get("platform", "")) == (version, platform)]
         if existing:
             if not same_content(existing[0], package):
-                conflicts.append(f"{name}:{version} ({platform or 'no platform'})")
+                if (name, version) in rebuilt_differently:
+                    print(f"{name}:{version} ({platform or 'no platform'}) is already published; its build is not "
+                          "reproducible, so the published archive is kept and this one dropped", file=sys.stderr)
+                else:
+                    conflicts.append(f"{name}:{version} ({platform or 'no platform'})")
             else:
                 print(f"{name}:{version} ({platform or 'no platform'}) is already published", file=sys.stderr)
             continue

@@ -19,6 +19,54 @@ upgraded in place: their history is in the git history of this file.
 
 ## [Unreleased]
 
+### Added
+
+- **`[program] fork`, `user` and `cwd` in `unikernel.toml`.** `fork = N` asks
+  for the kernel's fork capability (fork without exec, up to N processes),
+  which servers that fork copies of themselves need, PostgreSQL first among
+  them; `user = "UID:GID"` and `cwd` say who the program runs as and where it
+  starts. They apply to every build, not only raw ones. A daemon from before
+  this release would ignore them, so `jerboa build` refuses to send them to
+  one and says to restart the daemon.
+- **PostgreSQL and MySQL as first-party packages.** `postgresql`
+  (19.0, 18.7 and 17.12, built from the upstream source) and `mysql` (8.4.11
+  LTS, Oracle's generic Linux build), for linux/amd64 and linux/arm64, with
+  the defaults of the official Docker images: superuser `postgres` with
+  password `postgres`, and `root@'%'` with password `root`: change them
+  before publishing the port beyond `127.0.0.1` (the examples publish on
+  localhost only). initdb and `mysqld --initialize` run when the package is
+  built; seed a volume from the package to keep the data. Every installation
+  of one PostgreSQL version shares the cluster's system identifier that
+  initdb chose (see `examples/postgresql`). Their linux/amd64 builds are
+  booted under KVM and logged into before the index can list them; the
+  linux/arm64 builds are published built but not booted. A data directory
+  initialized at build time never rebuilds to the same bytes, so a rebuild
+  of a published version keeps the published archive instead of stopping
+  the whole publication as a conflict (`"reproducible": false` in the
+  recipe).
+- **`jerboa volume create --from-dir` and `jerboa volume seed --from-dir`**
+  seed a volume from a directory of this machine, its contents at the
+  volume root: configuration, routes or a site that an image reads where
+  the volume is mounted change without building the image again. Links
+  inside it are refused rather than followed; the directory itself may be
+  named through one (`/tmp` on macOS).
+- `jerboa pkg create --map DIR=/guest/path` records an empty directory
+  (resolved in `--sysroot` like any mapped file); a directory with
+  contents is refused, since its files would be left out.
+  A package's empty directories now reach the image: the package store
+  used to list only its regular files.
+
+### Changed
+
+- **The database examples use the first-party packages.**
+  `examples/postgresql`, `mysql`, `flask-postgres` and `flask-mysql` build
+  from `postgresql:18.7` and `mysql:8.4.11` instead of
+  `eyberg/postgresql:11.3.0` (an unmaintained threaded fork of PostgreSQL 11
+  whose superuser is `eyberg`) and `eyberg/mysql:5.7.29` (out of support).
+  The docs, `jerboa init --lang raw` and the help of
+  `jerboa volume` recommend `pkg_source = "jerboa"`; `ops` stays available
+  and is still the default source.
+
 ### Fixed
 
 - On Windows, stopping or removing a VM whose guest had already exited after

@@ -2,7 +2,7 @@
 
 A two-service Jerboa compose stack:
 
-- **db** — PostgreSQL 11 running as a unikernel (from the `eyberg/postgresql` ops package)
+- **db** — PostgreSQL 18 running as a unikernel (from the first-party `postgresql` package, see `../postgresql`)
 - **web** — a Flask app that reads rows from PostgreSQL and renders them as an
   HTML table
 
@@ -13,7 +13,7 @@ over the daemon's guest DNS: the web app connects to PostgreSQL at host `db`
 ## Build the images
 
 ```bash
-# PostgreSQL (raw build; bakes an open pg_hba.conf — see examples/postgresql)
+# PostgreSQL (raw build from the first-party package — see examples/postgresql)
 jerboa build ../postgresql --name postgresql
 
 # Flask front-end (python build; requirements.txt is pip-installed into the image)
@@ -40,24 +40,19 @@ jerboa compose down stack.yaml
 
 ## Connection details
 
-- **User `eyberg`**: the `eyberg/postgresql` package's pre-initialized cluster
-  was created by the `eyberg` OS user, so that is the bootstrap superuser
-  (`PGUSER=eyberg`). Trust authentication means no password.
-- **Open `pg_hba.conf`**: the package's baked `pg_hba` only trusts localhost and
-  the old SLIRP host, so `examples/postgresql` copies an open `pg_hba.conf` into
-  the image and points postgres at it with `-c hba_file=/pg_hba.conf`. Without
-  this, a client on the network is rejected.
+- **User `postgres`, password `postgres`**: the `postgresql` package's data
+  directory was made by `initdb` with the official Docker image's defaults
+  (`PGUSER=postgres`, `PGPASSWORD=postgres` in `stack.yaml`). Every host
+  authenticates with `scram-sha-256`. Change the password in SQL (see
+  `../postgresql/README.md`) and in `stack.yaml`.
 
 ## Restarting postgres
 
 The unikernel's root filesystem is ephemeral: guest writes are discarded when
-the VM stops, so each boot starts from the pristine baked `/db`. That means
-`compose up` / `down` cycles work repeatedly with no stale `postmaster.pid` or
-lock files to clean up.
-
-Because `/db` is ephemeral, rows created at runtime do not survive a restart
-(the app re-seeds them on first request). For durable data across recreation,
-mount a seeded volume at `/db` — see `../postgresql/README.md`.
+the VM is removed, so each new VM starts from the data directory the package
+ships. Rows created at runtime do not survive it (the app re-seeds them on
+first request). For durable data, mount a volume seeded from the package at
+`/var/lib/postgresql/data` — see `../postgresql/README.md`.
 
 ## How it fits together
 

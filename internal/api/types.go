@@ -219,6 +219,9 @@ type DaemonInfo struct {
 	// Kernel is the version of the kernel the daemon boots VMs with; empty
 	// when it is unknown or the daemon predates reporting it.
 	Kernel string
+	// BuildProcess is true when Image.Build applies BuildParams' User, Cwd
+	// and Fork. A daemon from before them ignores the fields.
+	BuildProcess bool
 }
 
 // ProtoVersion is the wire protocol version this build speaks. Client and daemon
@@ -334,7 +337,14 @@ type BuildParams struct {
 	Entrypoint  string            `json:"entrypoint,omitempty"`
 	Args        []string          `json:"args,omitempty"`
 	Env         map[string]string `json:"env,omitempty"`
-	Port        int               `json:"port,omitempty"`
+	// User ("UID:GID"), Cwd and Fork are [program] user, cwd and fork: who
+	// the program runs as, where it starts and the most processes it may
+	// have at once (the kernel's fork capability; 0 is none). A daemon
+	// that predates them ignores them and builds the image without.
+	User string `json:"user,omitempty"`
+	Cwd  string `json:"cwd,omitempty"`
+	Fork int    `json:"fork,omitempty"`
+	Port int    `json:"port,omitempty"`
 	// Ports holds default host:guest port-publish specs (from [run] ports in
 	// unikernel.toml), baked into the image manifest for run-time inheritance.
 	Ports []string `json:"ports,omitempty"`

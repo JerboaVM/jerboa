@@ -268,7 +268,9 @@ project markers (go.mod, package.json, etc.).`,
 
 			var diskSize string
 			var runPorts []string
+			var programCfg builder.ProgramConfig
 			if cfg != nil {
+				programCfg = cfg.Program
 				diskSize = cfg.Build.DiskSize
 				// Bake declared directories (e.g. volume mount points) into the
 				// image as empty dirs. A TFS volume can only be mounted onto a
@@ -366,6 +368,10 @@ project markers (go.mod, package.json, etc.).`,
 				return fmt.Errorf("build: connect to daemon: %w", err)
 			}
 			defer func() { _ = client.Close() }()
+			if err := requireBuildProcess(cmd.Context(), client, programCfg); err != nil {
+				sp.Fail("Image assembly failed")
+				return err
+			}
 
 			program := pkg.File{HostPath: binaryPath}
 			if builtBinary {
@@ -395,6 +401,9 @@ project markers (go.mod, package.json, etc.).`,
 				Entrypoint:  entrypoint,
 				Args:        programArgs,
 				Env:         pkgEnv,
+				User:        programCfg.User,
+				Cwd:         programCfg.Cwd,
+				Fork:        programCfg.Fork,
 				Port:        port,
 				Ports:       runPorts,
 				DiskSize:    diskSize,
@@ -442,7 +451,7 @@ project markers (go.mod, package.json, etc.).`,
 	cmd.Flags().StringVar(&tag, "tag", "latest", "image tag")
 	cmd.Flags().StringVar(&memory, "memory", "256M", "default VM memory")
 	cmd.Flags().IntVar(&cpus, "cpus", 1, "default VM CPU count")
-	cmd.Flags().StringArrayVar(&pkgs, "pkg", nil, "include package in image (e.g. eyberg/postgresql:11.3.0, node:20) (repeatable; appended to [build] pkgs from unikernel.toml)")
+	cmd.Flags().StringArrayVar(&pkgs, "pkg", nil, "include package in image (e.g. postgresql:18.7 with --pkg-source jerboa, node:20) (repeatable; appended to [build] pkgs from unikernel.toml)")
 	cmd.Flags().StringVar(&pkgSource, "pkg-source", "ops", "package source: \"ops\" (nanovms/ops ecosystem, default) or \"jerboa\" (first-party index)")
 	cmd.Flags().StringVar(&lang, "lang", "", "build from source directory with language driver (go, node, python, rust, raw)")
 	cmd.Flags().StringVar(&platform, "platform", "", "target platform for cross-compilation (e.g. linux/amd64, linux/arm64)")
@@ -937,4 +946,22 @@ func sourceDateEpoch() string {
 		return ""
 	}
 	return time.Unix(secs, 0).UTC().Format(time.RFC3339)
+}
+
+// requireBuildProcess refuses a build that sets [program] user, cwd or fork
+// when the daemon does not apply them: a daemon from before them drops the
+// fields, and the image it would make (postgres without fork) builds fine and
+// fails at start.
+func requireBuildProcess(ctx context.Context, client *api.Client, program builder.ProgramConfig) error {
+	if program.User == "" && program.Cwd == "" && program.Fork == 0 {
+		return nil
+	}
+	info, err := client.DaemonInfo(ctx)
+	if err != nil {
+		return fmt.Errorf("build: ask the daemon whether it applies [program] user, cwd and fork: %w", err)
+	}
+	if !info.BuildProcess {
+		return fmt.Errorf("build: the daemon (jerboad %s) does not apply [program] user, cwd and fork, which unikernel.toml sets: restart it from this release of Jerboa (jerboa daemon restart)", info.Version)
+	}
+	return nil
 }

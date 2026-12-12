@@ -4,6 +4,8 @@ import (
 	"archive/tar"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -34,7 +36,8 @@ func LocalFiles(binary, sysroot, program string, extras []File) ([]File, string,
 			return "", fmt.Errorf("local operation: %w", err)
 		}
 		source := &containerFS{root: sysroot, index: map[string]cfsEntry{}}
-		real, err := source.resolve(relative)
+		// A mapped directory resolves too: emptyDirSource decides about it.
+		real, err := source.resolveEntry(relative, true)
 		if err != nil {
 			return "", err
 		}
@@ -46,11 +49,19 @@ func LocalFiles(binary, sysroot, program string, extras []File) ([]File, string,
 	}
 	extras = append([]File{}, extras...)
 	for i := range extras {
-		if !extras[i].IsDir {
-			extras[i].HostPath, err = resolveInput(extras[i].HostPath)
-			if err != nil {
-				return nil, "", err
-			}
+		if extras[i].IsDir {
+			continue
+		}
+		extras[i].HostPath, err = resolveInput(extras[i].HostPath)
+		if err != nil {
+			return nil, "", err
+		}
+		isDir, err := emptyDirSource(extras[i].HostPath)
+		if err != nil {
+			return nil, "", err
+		}
+		if isDir {
+			extras[i] = File{GuestPath: extras[i].GuestPath, IsDir: true}
 		}
 	}
 	platform, err := ELFPlatform(binary)
@@ -177,4 +188,29 @@ func (s *Store) Resolve(name, version, platform string) ([]File, Reference, erro
 		return nil, Reference{}, legacyErr
 	}
 	return nil, Reference{}, fmt.Errorf("package %s:%s for %s not found", name, version, platform)
+}
+
+// emptyDirSource reports whether a mapped source is a directory, which is
+// recorded as an empty directory in the guest: a tree a program needs to
+// find (a database's data directory) keeps its empty directories. A
+// directory with contents is refused rather than packaged empty, since its
+// files would be silently left out. The source is not followed if it is a
+// link: a link to a directory is not a directory to record. A source that
+// cannot be read is left to the packaging step, which reports it.
+func emptyDirSource(path string) (bool, error) {
+	info, err := os.Lstat(path)
+	if err != nil || !info.IsDir() {
+		return false, nil
+	}
+	dir, err := os.Open(path)
+	if err != nil {
+		return false, fmt.Errorf("mapped directory %s: %w", path, err)
+	}
+	defer func() { _ = dir.Close() }()
+	if _, err := dir.Readdirnames(1); err == nil {
+		return false, fmt.Errorf("mapped directory %s is not empty: only an empty directory can be mapped; map each file in it with its own --map", path)
+	} else if !errors.Is(err, io.EOF) {
+		return false, fmt.Errorf("mapped directory %s: %w", path, err)
+	}
+	return true, nil
 }

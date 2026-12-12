@@ -2,7 +2,7 @@
 
 A two-service Jerboa compose stack:
 
-- **db** — MySQL 5.7 running as a unikernel (from the `eyberg/mysql` ops package)
+- **db** — MySQL 8.4 LTS running as a unikernel (from the first-party `mysql` package, see `../mysql`)
 - **web** — a Flask app that reads rows from MySQL and renders them as a simple
   HTML table
 
@@ -39,10 +39,10 @@ Then open <http://localhost:8080>. On the first request the app creates the
 then renders them. If MySQL is still booting you'll get a "Database not ready"
 page — just refresh.
 
-The app authenticates as `root`/`root`: the `eyberg/mysql` package ships a
-wide-open `root` account with password `root` (see its README). Override with
-the `MYSQL_USER` / `MYSQL_PASSWORD` env vars in `stack.yaml` for a different
-image.
+The app authenticates as `root`/`root`, the `mysql` package's default
+account (`root@'%'`, as in the official Docker image). Change the password
+in SQL (see `../mysql/README.md`) and set `MYSQL_USER` / `MYSQL_PASSWORD` in
+`stack.yaml` to match.
 
 Logs and teardown:
 
@@ -56,23 +56,24 @@ jerboa compose down stack.yaml
 
 - `main.py` — Flask app; connection settings are read from `MYSQL_*` env vars
   and rendered via `render_template_string`.
-- `requirements.txt` — `flask` + `pymysql` (a pure-Python MySQL driver, so no
-  native extensions need to compile for the guest).
+- `requirements.txt` — `flask` + `pymysql` (a pure-Python MySQL driver) and
+  `cryptography`, which PyMySQL needs to send a `caching_sha2_password`
+  (MySQL 8's default) without TLS.
 - `unikernel.toml` — `lang = "python"`, default memory/port for the web VM.
 - `stack.yaml` — the compose definition (services, network, env, ports).
 
 ## Persistence (optional)
 
-By default MySQL data is ephemeral: `mysqld` uses the pre-initialized
-`/var/lib/mysql` baked into the image, and the `demo` database is recreated by
+By default MySQL data is ephemeral: `mysqld` uses the data directory the
+`mysql` package ships in `/var/lib/mysql`, and the `demo` database is recreated by
 the web app whenever it's missing.
 
 To keep data across VM recreation, seed a volume with the initialized data
 directory once, then mount it on the `db` service:
 
 ```bash
-jerboa volume create mysqldata --size 512M
-jerboa volume seed   mysqldata --pkg eyberg/mysql:5.7.29 --pkg-source ops --src /var/lib/mysql
+jerboa volume create mysqldata --size 2G \
+  --seed-pkg mysql:8.4.11 --pkg-source jerboa --src /var/lib/mysql
 ```
 
 Then add to the `db` service in `stack.yaml`:

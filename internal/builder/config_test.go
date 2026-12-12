@@ -161,6 +161,43 @@ args = ["-jar", "/app.jar"]
 	require.Equal(t, []string{"-jar", "/app.jar"}, cfg.Program.Args)
 }
 
+func TestLoadConfigProgramProcess(t *testing.T) {
+	dir := t.TempDir()
+	content := `[build]
+lang = "raw"
+
+[program]
+path = "postgres"
+user = "999:999"
+cwd = "/var/lib/postgresql"
+fork = 128
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ConfigFileName), []byte(content), 0o644))
+	cfg, err := LoadConfig(dir)
+	require.NoError(t, err)
+	require.Equal(t, "999:999", cfg.Program.User)
+	require.Equal(t, "/var/lib/postgresql", cfg.Program.Cwd)
+	require.Equal(t, 128, cfg.Program.Fork)
+
+	// They are not raw-only: a Python server may fork its workers too.
+	content = "[build]\nlang = \"python\"\n\n[program]\nfork = 9\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ConfigFileName), []byte(content), 0o644))
+	cfg, err = LoadConfig(dir)
+	require.NoError(t, err)
+	require.Equal(t, 9, cfg.Program.Fork)
+}
+
+func TestLoadConfigProgramProcessInvalid(t *testing.T) {
+	for _, line := range []string{`user = "postgres"`, `cwd = "relative"`, `fork = 1`, `fork = -1`} {
+		dir := t.TempDir()
+		content := "[build]\nlang = \"raw\"\n\n[program]\npath = \"x\"\n" + line + "\n"
+		require.NoError(t, os.WriteFile(filepath.Join(dir, ConfigFileName), []byte(content), 0o644))
+		_, err := LoadConfig(dir)
+		require.Error(t, err, line)
+		require.Contains(t, err.Error(), "program.", line)
+	}
+}
+
 func TestLoadConfigRawWithoutProgram(t *testing.T) {
 	// raw with no [program] is valid: the build falls back to the Program/Args
 	// declared by the ops package's own package.manifest.

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -100,24 +101,36 @@ func newVolumeSeedCmd(endpoint *string, verbose *bool) *cobra.Command {
 		pkgs      []string
 		pkgSource string
 		src       string
+		fromDir   string
 	)
 	cmd := &cobra.Command{
 		Use:   "seed <name>",
 		Short: "Populate a volume with initialized data from a package",
 		Long: `Seed an existing volume with files from one or more packages.
 
-Use this to make a database persistent: a package such as eyberg/postgresql
-ships a pre-initialized data directory (initdb cannot run inside a unikernel),
+Use this to make a database persistent: a package such as postgresql (from
+the jerboa source) ships an initialized data directory (initdb cannot run
+inside a unikernel),
 which can be written onto a volume once and then mounted, so the cluster
 survives recreating the VM.
 
   jerboa volume create pgdata --size 1G
-  jerboa volume seed pgdata --pkg eyberg/postgresql:11.3.0 --pkg-source ops --src /db
-  jerboa run postgresql -v pgdata:/db --network pgnet -p 5432:5432`,
+  jerboa volume seed pgdata --pkg postgresql:18.7 --pkg-source jerboa --src /var/lib/postgresql/data
+  jerboa run postgresql -v pgdata:/var/lib/postgresql/data --network pgnet -p 5432:5432`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if fromDir != "" {
+				if len(pkgs) > 0 {
+					return fmt.Errorf("volume seed: --from-dir and --pkg are two sources: give one")
+				}
+				files, err := dirSeedFiles(fromDir)
+				if err != nil {
+					return fmt.Errorf("volume seed: %w", err)
+				}
+				return seedVolumeFromDir(cmd, endpoint, verbose, args[0], fromDir, files)
+			}
 			if len(pkgs) == 0 {
-				return fmt.Errorf("volume seed: at least one --pkg is required")
+				return fmt.Errorf("volume seed: at least one --pkg (or --from-dir) is required")
 			}
 			return seedVolumeFromPkgs(cmd, endpoint, verbose, args[0], pkgs, pkgSource, src)
 		},
@@ -125,6 +138,7 @@ survives recreating the VM.
 	cmd.Flags().StringArrayVar(&pkgs, "pkg", nil, "package providing the seed files (repeatable)")
 	cmd.Flags().StringVar(&pkgSource, "pkg-source", "ops", "package source: \"ops\" (default) or \"jerboa\"")
 	cmd.Flags().StringVar(&src, "src", "/", "in-package subtree whose contents become the volume root (e.g. /db)")
+	cmd.Flags().StringVar(&fromDir, "from-dir", "", "seed from this directory on this machine instead of a package: its contents become the volume root")
 	return cmd
 }
 
@@ -136,6 +150,40 @@ func seedVolumeFromPkgs(cmd *cobra.Command, endpoint *string, verbose *bool, nam
 		return fmt.Errorf("volume seed: %w", err)
 	}
 	warnMangledImagePath(cmd.ErrOrStderr(), "--src", src)
+	what := strings.Join(pkgs, ", ")
+	return seedVolume(cmd, endpoint, verbose, name, what, func(sp *Spinner) ([]pkg.File, error) {
+		sp.Start("Resolving packages")
+		var files []pkg.File
+		var err error
+		if pkgSource == "ops" {
+			files, err = resolveOpsPackages(cmd.Context(), pkgs)
+		} else {
+			files, err = resolvePackages(cmd.Context(), pkgs)
+		}
+		if err != nil {
+			sp.Fail("Package resolution failed")
+			return nil, err
+		}
+		sp.Done(fmt.Sprintf("Resolved %s", what))
+		return remapSeedFiles(files, src)
+	})
+}
+
+// seedVolumeFromDir writes files, the tree under dir as dirSeedFiles listed
+// it, into the named volume, dir's contents at the volume root:
+// configuration, routes or a site, which a volume mounted where the program
+// reads them then provides without building the image again. Shared by
+// `volume seed` and `volume create --from-dir`, which list the directory
+// before they reach the daemon, so a bad directory changes nothing.
+func seedVolumeFromDir(cmd *cobra.Command, endpoint *string, verbose *bool, name, dir string, files []pkg.File) error {
+	return seedVolume(cmd, endpoint, verbose, name, dir, func(*Spinner) ([]pkg.File, error) {
+		return files, nil
+	})
+}
+
+// seedVolume checks that the volume exists, gets the files with resolve and
+// streams them to the daemon, which makes the volume's file system of them.
+func seedVolume(cmd *cobra.Command, endpoint *string, verbose *bool, name, what string, resolve func(*Spinner) ([]pkg.File, error)) error {
 	sp := newSpinner(cmd.ErrOrStderr(), *verbose)
 
 	client, err := api.Dial(*endpoint)
@@ -148,20 +196,7 @@ func seedVolumeFromPkgs(cmd *cobra.Command, endpoint *string, verbose *bool, nam
 		return fmt.Errorf("volume seed: volume %q not found (create it with 'jerboa volume create %s'): %w", name, name, err)
 	}
 
-	sp.Start("Resolving packages")
-	var files []pkg.File
-	if pkgSource == "ops" {
-		files, err = resolveOpsPackages(cmd.Context(), pkgs)
-	} else {
-		files, err = resolvePackages(cmd.Context(), pkgs)
-	}
-	if err != nil {
-		sp.Fail("Package resolution failed")
-		return fmt.Errorf("volume seed: %w", err)
-	}
-	sp.Done(fmt.Sprintf("Resolved %s", strings.Join(pkgs, ", ")))
-
-	seedFiles, err := remapSeedFiles(files, src)
+	seedFiles, err := resolve(sp)
 	if err != nil {
 		return fmt.Errorf("volume seed: %w", err)
 	}
@@ -187,8 +222,71 @@ func seedVolumeFromPkgs(cmd *cobra.Command, endpoint *string, verbose *bool, nam
 	}
 	sp.Done(fmt.Sprintf("Seeded %s  ·  %s", name, formatSize(res.SizeBytes)))
 
-	fmt.Fprintf(cmd.OutOrStdout(), "%s seeded from %s (%s)\n", name, strings.Join(pkgs, ", "), formatSize(res.SizeBytes))
+	fmt.Fprintf(cmd.OutOrStdout(), "%s seeded from %s (%s)\n", name, what, formatSize(res.SizeBytes))
 	return nil
+}
+
+// dirSeedFiles lists the tree under dir as files for a volume, with paths
+// relative to dir: regular files and directories, empty ones included. A
+// symbolic link or a special file is refused rather than followed: what is
+// written to the volume is what the directory holds, nothing outside it.
+func dirSeedFiles(dir string) ([]pkg.File, error) {
+	root, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, fmt.Errorf("--from-dir: %w", err)
+	}
+	// The directory named may itself be reached through a link (/tmp on
+	// macOS, a link to a project's data): the walk does not enter a link at
+	// its root, so it walks the directory the link names. Links inside it
+	// are still refused.
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, fmt.Errorf("--from-dir: %w", err)
+	}
+	info, err := os.Stat(root)
+	if err != nil {
+		return nil, fmt.Errorf("--from-dir: %w", err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("--from-dir: %s is not a directory", dir)
+	}
+	var files []pkg.File
+	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if p == root {
+			return nil
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return fmt.Errorf("--from-dir %s: %w", p, err)
+		}
+		rel = filepath.ToSlash(rel)
+		switch {
+		case d.IsDir():
+			files = append(files, pkg.File{GuestPath: rel, IsDir: true})
+		case d.Type().IsRegular():
+			// Walked makes the stream open the file without following a
+			// link and check it is still this one: a file swapped for a
+			// link to a secret after this walk is refused, not copied.
+			info, err := d.Info()
+			if err != nil {
+				return fmt.Errorf("--from-dir %s: %w", p, err)
+			}
+			files = append(files, pkg.File{HostPath: p, GuestPath: rel, Walked: info})
+		default:
+			return fmt.Errorf("%s is not a regular file or a directory (links are not followed)", rel)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("--from-dir: %w", err)
+	}
+	if len(files) == 0 {
+		return nil, fmt.Errorf("--from-dir: %s is empty", dir)
+	}
+	return files, nil
 }
 
 // remapSeedFiles narrows resolved package files to those under src and rebases
@@ -229,6 +327,7 @@ func newVolumeCreateCmd(endpoint *string, verbose *bool) *cobra.Command {
 		seedPkgs  []string
 		pkgSource string
 		src       string
+		fromDir   string
 	)
 	cmd := &cobra.Command{
 		Use:   "create <name>",
@@ -239,13 +338,30 @@ With --seed-pkg, the volume is immediately seeded with initialized data from
 the package (create + seed in one step). Use --src to pick the in-package
 subtree whose contents become the volume root:
 
-  jerboa volume create pgdata --size 1G --seed-pkg eyberg/postgresql:11.3.0 --src /db`,
+  jerboa volume create pgdata --size 1G --seed-pkg postgresql:18.7 --pkg-source jerboa --src /var/lib/postgresql/data
+
+With --from-dir, it is seeded with a directory of this machine instead, for
+files a program reads (configuration, routes, a site):
+
+  jerboa volume create site --size 256M --from-dir ./public
+  jerboa run jerboa/nginx -v site:/etc/nginx/html:ro -p 8080:80`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
+			if fromDir != "" && len(seedPkgs) > 0 {
+				return fmt.Errorf("volume create: --from-dir and --seed-pkg are two sources: give one")
+			}
 			sizeBytes, err := volume.ParseSize(size)
 			if err != nil {
 				return fmt.Errorf("volume create: invalid size: %w", err)
+			}
+			// The directory is checked before the volume is made: a typo
+			// must not leave an empty volume that the retry collides with.
+			var dirFiles []pkg.File
+			if fromDir != "" {
+				if dirFiles, err = dirSeedFiles(fromDir); err != nil {
+					return fmt.Errorf("volume create: %w", err)
+				}
 			}
 			client, err := api.Dial(*endpoint)
 			if err != nil {
@@ -261,6 +377,11 @@ subtree whose contents become the volume root:
 					return err
 				}
 			}
+			if fromDir != "" {
+				if err := seedVolumeFromDir(cmd, endpoint, verbose, name, fromDir, dirFiles); err != nil {
+					return err
+				}
+			}
 			fmt.Fprintln(cmd.OutOrStdout(), v.ID)
 			return nil
 		},
@@ -269,6 +390,7 @@ subtree whose contents become the volume root:
 	cmd.Flags().StringArrayVar(&seedPkgs, "seed-pkg", nil, "seed the new volume with data from this package (repeatable)")
 	cmd.Flags().StringVar(&pkgSource, "pkg-source", "ops", "package source for --seed-pkg: \"ops\" (default) or \"jerboa\"")
 	cmd.Flags().StringVar(&src, "src", "/", "in-package subtree whose contents become the volume root (e.g. /db)")
+	cmd.Flags().StringVar(&fromDir, "from-dir", "", "seed the new volume from this directory on this machine: its contents become the volume root")
 	return cmd
 }
 

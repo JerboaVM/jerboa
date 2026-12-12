@@ -95,8 +95,9 @@ func initTemplate(l builder.Lang) string {
 #   jerboa build . --name <image-name>
 #
 # A unikernel runs exactly ONE program in its own VM: there is no shell, no
-# init system, and no fork/exec — anything that spawns child processes will
-# not work inside the guest. See docs/build-concepts.md for the full model.
+# init system and no exec — anything that runs another program will not work
+# inside the guest; fork is off unless [program] fork asks for it. See
+# docs/build-concepts.md for the full model.
 
 `
 	runSection := `
@@ -179,11 +180,13 @@ lang = "rust"
 # Use it for databases, JVM apps, and any runtime without a dedicated driver.
 lang = "raw"
 
-# Packages to include. With pkg_source = "ops" these come from the nanovms/ops
-# ecosystem (search with 'jerboa pkg search <term>'). Declaring them here makes
-# 'jerboa build .' self-contained — no --pkg flags needed.
-# pkgs = ["eyberg/postgresql:11.3.0"]
-pkg_source = "ops"
+# Packages to include. With pkg_source = "jerboa" they come from Jerboa's
+# first-party index, built from upstream releases (postgresql, mysql, nginx,
+# redis...); with "ops", from the nanovms/ops ecosystem (search with
+# 'jerboa pkg search <term>'). Declaring them here makes 'jerboa build .'
+# self-contained — no --pkg flags needed.
+# pkgs = ["postgresql:18.7"]
+pkg_source = "jerboa"
 
 # Reserve free space in the image for runtime writes (database files, logs).
 # disk_size = "1G"
@@ -194,7 +197,7 @@ pkg_source = "ops"
 
 [program]
 # The program to run, resolved against the package files. Give the FULL
-# in-image path (e.g. "/usr/local/pgsql/bin/postgres"), not a bare name: some
+# in-image path (e.g. "/usr/local/bin/postgres"), not a bare name: some
 # packages ship a same-named launcher stub at the image root, and programs that
 # locate their install prefix via /proc/self/exe only work from their real path.
 #
@@ -204,6 +207,16 @@ pkg_source = "ops"
 
 # argv[1..] passed to the program (argv[0] is the program path itself).
 # args = ["--flag", "value"]
+
+# The most processes the program may have at once, itself included: the
+# kernel's fork capability, for servers that fork copies of themselves
+# (PostgreSQL's backends, pre-fork workers). There is still no exec: nothing
+# can run another program. Omit it for a program that does not fork.
+# fork = 128
+
+# Who the program runs as (numbers, UID:GID) and where it starts.
+# user = "999:999"
+# cwd = "/srv"
 
 [env]
 # Environment variables baked into the image (highest priority, overriding
