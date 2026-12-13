@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -58,19 +57,16 @@ func alive(pid int) bool {
 // burrow ran on for minutes with the staged tree and the image on disk, for
 // a reply nobody would read. Hanging up now ends burrow.
 func TestImageBuild_ClientHangupEndsBurrow(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the stand-in burrow is a shell script")
-	}
 	store, err := image.NewStore(buildStoreDir(t))
 	require.NoError(t, err)
 	pidFile := filepath.Join(t.TempDir(), "burrow.pid")
 	client := startBuildServerWith(t, store, stuckBurrow(pidFile))
 
+	buildCtx := buildContextTar(t, map[string][]byte{"app": validBuildELF()})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		_, err := client.ImageBuild(ctx, api.BuildParams{Name: "slow", Program: "app"},
-			buildContextTar(t, map[string][]byte{"app": validBuildELF()}))
+		_, err := client.ImageBuild(ctx, api.BuildParams{Name: "slow", Program: "app"}, buildCtx)
 		done <- err
 	}()
 	pid := startedPid(t, pidFile)
@@ -87,9 +83,6 @@ func TestImageBuild_ClientHangupEndsBurrow(t *testing.T) {
 // Seeding holds the daemon's resource lock while burrow writes the volume:
 // a client that goes away ends it too.
 func TestVolumeSeed_ClientHangupEndsBurrow(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the stand-in burrow is a shell script")
-	}
 	volStore, err := volume.NewStore(t.TempDir())
 	require.NoError(t, err)
 	vol, err := volStore.Create("pgdata", 128)
@@ -97,12 +90,13 @@ func TestVolumeSeed_ClientHangupEndsBurrow(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "burrow.pid")
 	client := startSeedServerWith(t, volStore, stuckBurrow(pidFile))
 
+	seedCtx := buildContextTar(t, map[string][]byte{"db/PG_VERSION": []byte("16")})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
 		_, err := client.VolumeSeed(ctx, api.VolumeSeedParams{
 			VolumeName: "pgdata", DiskPath: vol.DiskPath, Label: vol.Label, SizeBytes: vol.SizeBytes,
-		}, buildContextTar(t, map[string][]byte{"db/PG_VERSION": []byte("16")}))
+		}, seedCtx)
 		done <- err
 	}()
 	pid := startedPid(t, pidFile)
