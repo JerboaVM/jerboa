@@ -103,6 +103,11 @@ func startBuildServerWith(t *testing.T, store *image.Store, burrow func(context.
 
 func startSeedServer(t *testing.T, volStore *volume.Store) *api.Client {
 	t.Helper()
+	return startSeedServerWith(t, volStore, fakeBurrow)
+}
+
+func startSeedServerWith(t *testing.T, volStore *volume.Store, burrow func(context.Context, ...string) *exec.Cmd) *api.Client {
+	t.Helper()
 	socketPath := filepath.Join(t.TempDir(), "jerboad.sock")
 	mgr := vmfake.Manager(t, "exit:0")
 	netStore, err := network.NewStore(t.TempDir())
@@ -110,7 +115,7 @@ func startSeedServer(t *testing.T, volStore *volume.Store) *api.Client {
 	srv, err := apiserver.NewServer(mgr, netStore, socketPath, nil, "")
 	require.NoError(t, err)
 	srv.SetVolumeStore(volStore)
-	srv.EnableBurrow(fakeBurrow)
+	srv.EnableBurrow(burrow)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
