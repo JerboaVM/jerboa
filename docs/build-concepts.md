@@ -305,9 +305,19 @@ Environment baked into the image comes from three layers; later layers win:
 2. the language driver (e.g. `PYTHONPATH=/packages` for pip installs)
 3. `[env]` in `unikernel.toml` — your values, highest priority
 
-A program that runs as root (no `[program] user`, or user ID 0) also gets
-`HOME=/root` when none of these layers sets `HOME`, and the image has an empty
-`/root`.
+When none of these layers sets `HOME`, the build sets it:
+
+- when a package ships its own `/etc/passwd`, to the home directory of the
+  user the program runs as (user ID 0 unless `[program] user` says
+  otherwise);
+- otherwise, for a program that runs as root (no `[program] user`, or user ID
+  0), to the one directory the packages put under `/home`, if there is
+  exactly one (`eyberg/opencloud` keeps its configuration in
+  `/home/eyberg`), and to `/root` if there is none or several.
+
+A home directory the image does not have is created empty, for root only. A
+program run as another user that has no entry in a package's `/etc/passwd`
+gets no `HOME`.
 
 `jerboa run -e KEY=VALUE` adds/overrides at run time, for programs that read
 their configuration from the environment. It does not change the program's
@@ -320,7 +330,8 @@ already at that path:
 
 - `/etc/resolv.conf`, pointing at the daemon's DNS server;
 - `/etc/passwd` with root alone, `root:x:0:0:root:/root:/bin/nobash`, the
-  same one ops puts in its images;
+  same one ops puts in its images (root's home is the single `/home`
+  directory the packages ship, when they ship one, as for `HOME` above);
 - `/etc/group` with `root:x:0:`.
 
 The kernel reads none of them. Programs do: Go's `os/user`, `getpwuid` to
