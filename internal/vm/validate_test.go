@@ -89,8 +89,8 @@ func TestValidateVMConfig(t *testing.T) {
 			c.Volumes = []VolumeMount{{DiskPath: "d.img", Label: "a:b", GuestPath: "/db"}}
 		}, true},
 		{"volume label with dot", func(c *Config) {
-			c.Volumes = []VolumeMount{{DiskPath: "d.img", Label: "a.b", GuestPath: "/db"}}
-		}, true},
+			c.Volumes = []VolumeMount{{DiskPath: "d.img", Label: "pg-17.12", GuestPath: "/db"}}
+		}, false},
 		{"volume label with space", func(c *Config) {
 			c.Volumes = []VolumeMount{{DiskPath: "d.img", Label: "a b", GuestPath: "/db"}}
 		}, true},

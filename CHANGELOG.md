@@ -80,6 +80,23 @@ upgraded in place: their history is in the git history of this file.
   generated `/etc/passwd` names the same directory. A `HOME` in the
   package's manifest, `[env]` or `jerboa run -e` still wins. Images of such
   packages have a new digest.
+
+- **A build or a volume seed stops when its client goes away.** After a
+  `jerboa build` or `jerboa volume create --seed-pkg` was interrupted
+  (Ctrl-C, a CLI killed by a timeout, a lost connection), the daemon kept
+  running burrow to the end, with the staged tree and the image or volume on
+  disk, for a reply nobody would read; a seed also kept the daemon's resource
+  lock until then. Found when a 900 s build timeout left burrow assembling a
+  2.4 GB image, beside a 2 GB staged tree, for minutes. The daemon now ends
+  burrow and removes its temporary files as soon as the client hangs up.
+
+- **A library that a program loads by path also answers its siblings that ask
+  for it by name.** When a program names a library by path (`DT_NEEDED
+  ./libdnssec.so.9`) and another of its libraries asks for `libdnssec.so.9`,
+  glibc uses the copy already loaded, whose `DT_SONAME` matches. Jerboa's
+  build looked only in the library directories and failed with `missing
+  dependency libdnssec.so.9`; eyberg/knotd now builds and starts.
+
 - **`jerboa pkg search --source jerboa` lists every version.** It showed
   one version per package, the first the index lists, which is the oldest
   published: `caddy 2.7.6` while `2.11.7` exists, `traefik 2.11.60` beside
@@ -171,6 +188,11 @@ upgraded in place: their history is in the git history of this file.
   as `stored_size` and `disk_size`.
 - The docs say that `jerboa stats` network counters are sampled every
   100 ms, so a reading right after a request may not count it yet.
+- **A volume whose name has a dot can be mounted.** `jerboa volume create
+  pg-17.12` worked, but `jerboa run -v pg-17.12:/data` failed with `Label
+  "pg-17.12" must not contain ... '.'`. The dot was refused for the C
+  kernel's boot arguments; the label now reaches the Rust kernel through
+  Spark's mounts file, where a dot is harmless.
 
 ## [0.1.0] - 2026-12-11
 
