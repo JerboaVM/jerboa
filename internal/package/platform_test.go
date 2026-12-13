@@ -34,6 +34,11 @@ func TestELFPlatformExplainsHostExecutables(t *testing.T) {
 
 // syntheticELF builds parsable ELF headers and dynamic sections on every host.
 func syntheticELF(machine elf.Machine, interp string, needed []string, runpath string) []byte {
+	return syntheticSharedELF(machine, interp, needed, runpath, "")
+}
+
+// syntheticSharedELF is syntheticELF with a DT_SONAME, when soname is set.
+func syntheticSharedELF(machine elf.Machine, interp string, needed []string, runpath, soname string) []byte {
 	b := make([]byte, 2048)
 	copy(b, []byte{0x7f, 'E', 'L', 'F', 2, 1, 1})
 	put16 := func(off int, v uint16) { binary.LittleEndian.PutUint16(b[off:], v) }
@@ -70,6 +75,9 @@ func syntheticELF(machine elf.Machine, interp string, needed []string, runpath s
 	}
 	if runpath != "" {
 		add(elf.DT_RUNPATH, runpath)
+	}
+	if soname != "" {
+		add(elf.DT_SONAME, soname)
 	}
 	dyn = append(dyn, 0, 0)
 	put64(224, uint64(len(strings)))

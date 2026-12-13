@@ -77,6 +77,21 @@ upgraded in place: their history is in the git history of this file.
   lock until then. Found when a 900 s build timeout left burrow assembling a
   2.4 GB image, beside a 2 GB staged tree, for minutes. The daemon now ends
   burrow and removes its temporary files as soon as the client hangs up.
+
+- **A library that a program loads by path also answers its siblings that ask
+  for it by name.** When a program names a library by path (`DT_NEEDED
+  ./libdnssec.so.9`) and another of its libraries asks for `libdnssec.so.9`,
+  glibc uses the copy already loaded, whose `DT_SONAME` matches. Jerboa's
+  build looked only in the library directories and failed with `missing
+  dependency libdnssec.so.9`; eyberg/knotd now builds and starts.
+
+- **`jerboa pkg search --source jerboa` lists every version.** It showed
+  one version per package, the first the index lists, which is the oldest
+  published: `caddy 2.7.6` while `2.11.7` exists, `traefik 2.11.60` beside
+  `3.7.16`, `redis 7.2.4`, `nginx 1.24.0`, and only one of `postgresql`
+  `19.0`, `18.7` and `17.12`. It now lists each matching package's versions
+  newest first, packages in name order (the order was random before), like
+  `--source ops` does.
 - **Packages from the ops ecosystem build and start as they do under ops.**
   A test of the 421 `eyberg` packages on x86_64 found jerboa refusing or
   breaking packages that ops runs:
@@ -161,6 +176,11 @@ upgraded in place: their history is in the git history of this file.
   as `stored_size` and `disk_size`.
 - The docs say that `jerboa stats` network counters are sampled every
   100 ms, so a reading right after a request may not count it yet.
+- **A volume whose name has a dot can be mounted.** `jerboa volume create
+  pg-17.12` worked, but `jerboa run -v pg-17.12:/data` failed with `Label
+  "pg-17.12" must not contain ... '.'`. The dot was refused for the C
+  kernel's boot arguments; the label now reaches the Rust kernel through
+  Spark's mounts file, where a dot is harmless.
 
 ## [0.1.0] - 2026-12-11
 
