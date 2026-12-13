@@ -541,7 +541,7 @@ Supported package sources (`--source`, default `ops`):
 `pkg list` and `pkg search` print JSON with `--output-json`. Every `pkg`
 subcommand takes `--platform linux/arm64|linux/amd64` to select a variant;
 `pkg search` lists every architecture without it and only the one asked for
-with it.
+with it, and every version of each package it finds, newest first.
 
 `pkg from-docker` flags:
 

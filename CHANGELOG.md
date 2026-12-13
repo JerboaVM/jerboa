@@ -69,6 +69,13 @@ upgraded in place: their history is in the git history of this file.
 
 ### Fixed
 
+- **`jerboa pkg search --source jerboa` lists every version.** It showed
+  one version per package, the first the index lists, which is the oldest
+  published: `caddy 2.7.6` while `2.11.7` exists, `traefik 2.11.60` beside
+  `3.7.16`, `redis 7.2.4`, `nginx 1.24.0`, and only one of `postgresql`
+  `19.0`, `18.7` and `17.12`. It now lists each matching package's versions
+  newest first, packages in name order (the order was random before), like
+  `--source ops` does.
 - **Packages from the ops ecosystem build and start as they do under ops.**
   A test of the 421 `eyberg` packages on x86_64 found jerboa refusing or
   breaking packages that ops runs:
