@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path"
@@ -359,29 +360,70 @@ func (c *containerFS) readFile(real string) ([]byte, error) {
 // interpreter, no needed libraries) yields just itself. Non-ELF targets and
 // missing or incompatible dependencies are rejected. Requested guest paths
 // are retained even when the underlying content is reached through a symlink.
+//
+// The helpers glibc loads with dlopen (libgcc_s, the NSS modules) are added
+// with their own closure when it is complete, and left out when it is not: the
+// program does not need them to start, and glibc copes with one it cannot
+// load (an NSS module that fails to load is skipped), so a package that ships
+// libnss_dns.so.2 without its libresolv.so.2 still runs, as it does under ops.
 func (c *containerFS) elfClosure(binPath string) ([]string, error) {
-	start := absClean(binPath)
-	result := []string{}
-	seen := map[string]bool{}
-	type pending struct {
-		guest     string
-		inherited []string
+	w := &closureWalk{c: c, seen: map[string]bool{}}
+	helpers, err := w.walk([]closureItem{{guest: absClean(binPath), program: true}})
+	if err != nil {
+		return nil, err
 	}
-	queue := []pending{{guest: start}}
-	platform := ""
+	for _, h := range helpers {
+		if w.seen[h.guest] {
+			continue
+		}
+		// Walk the helper on a copy of the state, so a helper whose closure
+		// is incomplete leaves nothing of itself behind.
+		trial := &closureWalk{c: c, platform: w.platform, result: append([]string{}, w.result...), seen: make(map[string]bool, len(w.seen))}
+		for k := range w.seen {
+			trial.seen[k] = true
+		}
+		if _, err := trial.walk([]closureItem{h}); err != nil {
+			slog.Warn("leaving out a library glibc loads at run time: its dependencies are not in the image",
+				"library", h.guest, "err", err)
+			continue
+		}
+		*w = *trial
+	}
+	return w.result, nil
+}
+
+// closureItem is a file waiting to be walked by a closureWalk.
+type closureItem struct {
+	guest     string
+	inherited []string // DT_RPATH directories inherited from the loading object
+	program   bool     // the binary the kernel executes
+}
+
+// closureWalk is the state of an elfClosure walk.
+type closureWalk struct {
+	c        *containerFS
+	platform string
+	result   []string
+	seen     map[string]bool
+}
+
+// walk adds queue and everything it needs to the closure and returns the
+// dlopen helpers it found along the way, for the caller to try.
+func (w *closureWalk) walk(queue []closureItem) ([]closureItem, error) {
+	var helpers []closureItem
 	for len(queue) > 0 {
 		item := queue[0]
 		cur := item.guest
 		queue = queue[1:]
-		if seen[cur] {
+		if w.seen[cur] {
 			continue
 		}
-		seen[cur] = true
-		real, err := c.resolve(cur)
+		w.seen[cur] = true
+		real, err := w.c.resolve(cur)
 		if err != nil {
 			return nil, err
 		}
-		data, err := c.readFile(real)
+		data, err := w.c.readFile(real)
 		if err != nil {
 			return nil, err
 		}
@@ -389,20 +431,25 @@ func (c *containerFS) elfClosure(binPath string) ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", cur, err)
 		}
-		if platform == "" {
-			platform = info.platform
+		if w.platform == "" {
+			w.platform = info.platform
 		}
-		if info.platform != platform {
-			return nil, fmt.Errorf("mixed architectures: %s is %s, want %s", cur, info.platform, platform)
+		if info.platform != w.platform {
+			return nil, fmt.Errorf("mixed architectures: %s is %s, want %s", cur, info.platform, w.platform)
 		}
-		result = append(result, cur)
-		if info.interp != "" {
-			queue = append(queue, pending{guest: info.interp})
+		w.result = append(w.result, cur)
+		// Only the executable's PT_INTERP names the dynamic linker. A shared
+		// library can carry one too (glibc's libc.so.6 does, so that running
+		// it prints its version), and the loader ignores it: Arch's libc.so.6
+		// names /usr/lib/ld-linux-x86-64.so.2, which a package that ships the
+		// linker at /lib64 does not have.
+		if item.program && info.interp != "" {
+			queue = append(queue, closureItem{guest: info.interp})
 		}
 		inherited := append(expandOrigin(info.rpath, path.Dir(cur)), item.inherited...)
 		searchDirs := append(append([]string{}, inherited...), expandOrigin(info.runpath, path.Dir(cur))...)
 		for _, dir := range defaultLibDirs {
-			if platform == "linux/arm64" && strings.Contains(dir, "x86_64") || platform == "linux/amd64" && strings.Contains(dir, "aarch64") {
+			if w.platform == "linux/arm64" && strings.Contains(dir, "x86_64") || w.platform == "linux/amd64" && strings.Contains(dir, "aarch64") {
 				continue
 			}
 			searchDirs = append(searchDirs, dir)
@@ -415,8 +462,8 @@ func (c *containerFS) elfClosure(binPath string) ([]string, error) {
 			for _, soname := range []string{"libgcc_s.so.1", "libnss_dns.so.2", "libnss_files.so.2"} {
 				for _, dir := range searchDirs {
 					candidate := path.Join(dir, soname)
-					if _, err := c.resolve(candidate); err == nil {
-						queue = append(queue, pending{guest: candidate, inherited: inherited})
+					if _, err := w.c.resolve(candidate); err == nil {
+						helpers = append(helpers, closureItem{guest: candidate, inherited: inherited})
 						break
 					}
 				}
@@ -429,7 +476,7 @@ func (c *containerFS) elfClosure(binPath string) ([]string, error) {
 			} else {
 				for _, dir := range searchDirs {
 					p := path.Join(dir, soname)
-					if _, err := c.resolve(p); err == nil {
+					if _, err := w.c.resolve(p); err == nil {
 						candidate = p
 						break
 					}
@@ -438,10 +485,10 @@ func (c *containerFS) elfClosure(binPath string) ([]string, error) {
 			if candidate == "" {
 				return nil, fmt.Errorf("%s: missing dependency %s", cur, soname)
 			}
-			queue = append(queue, pending{guest: candidate, inherited: inherited})
+			queue = append(queue, closureItem{guest: candidate, inherited: inherited})
 		}
 	}
-	return result, nil
+	return helpers, nil
 }
 
 // elfInfo is the subset of ELF dynamic metadata needed to walk a binary's

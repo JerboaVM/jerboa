@@ -69,6 +69,40 @@ upgraded in place: their history is in the git history of this file.
 
 ### Fixed
 
+- **Packages from the ops ecosystem build and start as they do under ops.**
+  A test of the 421 `eyberg` packages on x86_64 found jerboa refusing or
+  breaking packages that ops runs:
+  - The program of a package with no `[program]` is the `Program` of its
+    `package.manifest`, and `Args` is the whole argv, so the program gets
+    `Args[1:]`. Jerboa took `Args[0]` as the program, which failed builds
+    whose argv[0] is a word such as `start` or `-b` (filed, surreal,
+    opensearch, centrifugo and 7 more) and ran the JVM packages from a stray
+    copy of `java` at the image root, which loaded the wrong `libjli.so`
+    (`undefined symbol: JLI_InitArgProcessing`). When `Args[0]` is an
+    absolute path to a copy of the program, as in `eyberg/postgresql`, it
+    still runs from there.
+  - ELF files the program does not load (object files, the native libraries
+    of other platforms in JVM and Node applications) no longer stop the
+    build; a package whose ELF files are all for another platform still does.
+  - Only the program's own `PT_INTERP` names the dynamic linker. The
+    interpreter glibc's `libc.so.6` records was required too, and failed
+    packages built on Arch (envoy, python, bun, fdb and 5 more) with
+    `"/usr/lib/ld-linux-x86-64.so.2" not found in image`, though they ship
+    the linker at `/lib64`.
+  - A library glibc loads by itself (`libnss_dns.so.2` and the like) whose
+    dependencies a package does not ship is left out with a warning instead
+    of failing the build (`libnss_dns.so.2: missing dependency
+    libresolv.so.2`: haproxy, perl, the JVM packages on Java 8).
+  - Images have an `/etc/passwd` and `/etc/group` naming root, as ops images
+    do, and a program run as root gets `HOME=/root` unless something sets
+    `HOME`. Programs that look their user up (influxdb, dolt, thttpd `-u
+    root`, wasmer) stopped at start without them.
+  An image built from the same input therefore gets a new digest.
+- **`jerboa system df` counts as reclaimable only what `jerboa system
+  prune` removes now.** Build cache written or reused in the last hour, which
+  prune keeps for a build that may still be running, and volume leftovers of
+  the last hour no longer count; df could report gigabytes that prune then
+  left in place.
 - On Windows, stopping or removing a VM whose guest had already exited after
   the daemon restarted no longer fails with "TerminateProcess: Access is
   denied"; the VM is stopped as on Linux and macOS.

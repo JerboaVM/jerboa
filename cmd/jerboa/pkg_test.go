@@ -912,8 +912,8 @@ func TestPkgGetOps_NotFound(t *testing.T) {
 }
 
 func TestLoadOpsProgramDefaultsAndEnvs(t *testing.T) {
-	// The ops package.manifest declares Program/Args (Args[0] is the program's
-	// own in-image path) and Env; raw builds without a [program] section and
+	// The ops package.manifest declares Program/Args (Args[0] is argv[0]) and
+	// Env; raw builds without a [program] section and
 	// the env merge both read them through these helpers.
 	manifest := `{"Program":"postgresql_11.3.0/postgres",` +
 		`"Args":["/usr/local/pgsql/bin/postgres","-D","db"],` +
@@ -946,14 +946,11 @@ func TestLoadOpsProgramDefaultsAndEnvs(t *testing.T) {
 	require.NoError(t, store.Download("eyberg", "postgresql", "11.3.0", sha))
 	require.NoError(t, store.Extract("eyberg", "postgresql", "11.3.0"))
 
-	path, args := loadOpsProgramDefaults([]string{"eyberg/postgresql:11.3.0"})
-	require.Equal(t, "/usr/local/pgsql/bin/postgres", path)
-	require.Equal(t, []string{"-D", "db"}, args)
+	prog := loadOpsProgramDefaults([]string{"eyberg/postgresql:11.3.0"})
+	require.Equal(t, opsProgram{Path: "postgres", Argv0: "/usr/local/pgsql/bin/postgres", Args: []string{"-D", "db"}}, prog)
 
 	// Unparseable and unknown refs are skipped without failing.
-	path, args = loadOpsProgramDefaults([]string{"no-namespace", "eyberg/missing:1.0"})
-	require.Empty(t, path)
-	require.Empty(t, args)
+	require.Zero(t, loadOpsProgramDefaults([]string{"no-namespace", "eyberg/missing:1.0"}))
 
 	env := loadOpsPackageEnvs([]string{"eyberg/postgresql:11.3.0"})
 	require.Equal(t, "/", env["HOME"])

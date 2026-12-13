@@ -37,6 +37,69 @@ func TestELFClosureIncludesGlibcRuntimeHelpers(t *testing.T) {
 	}
 }
 
+// syntheticTarFS indexes contents (guest path -> data) as a container filesystem.
+func syntheticTarFS(t *testing.T, contents map[string]string) *containerFS {
+	t.Helper()
+	var entries []tar.Header
+	for name := range contents {
+		entries = append(entries, tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o755})
+	}
+	return newContainerFS(t, writeSyntheticTar(t, entries, contents))
+}
+
+// TestELFClosureIgnoresInterpreterOfSharedLibrary has the shape of the ops
+// packages built on Arch (eyberg/envoy, python, bun): the program asks for
+// /lib64/ld-linux-x86-64.so.2, which the package ships, and its libc.so.6
+// carries a PT_INTERP of /usr/lib/ld-linux-x86-64.so.2, which it does not.
+// The loader reads PT_INTERP from the executable only.
+func TestELFClosureIgnoresInterpreterOfSharedLibrary(t *testing.T) {
+	cfs := syntheticTarFS(t, map[string]string{
+		"envoy":                      string(syntheticELF(elf.EM_X86_64, "/lib64/ld-linux-x86-64.so.2", []string{"libc.so.6"}, "")),
+		"lib64/ld-linux-x86-64.so.2": string(syntheticELF(elf.EM_X86_64, "", nil, "")),
+		"usr/lib/libc.so.6":          string(syntheticELF(elf.EM_X86_64, "/usr/lib/ld-linux-x86-64.so.2", []string{"ld-linux-x86-64.so.2"}, "")),
+	})
+	got, err := cfs.elfClosure("/envoy")
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"/envoy", "/lib64/ld-linux-x86-64.so.2", "/usr/lib/libc.so.6"}, got)
+
+	// The program's own interpreter is still required.
+	cfs = syntheticTarFS(t, map[string]string{
+		"envoy":             string(syntheticELF(elf.EM_X86_64, "/lib64/ld-linux-x86-64.so.2", []string{"libc.so.6"}, "")),
+		"usr/lib/libc.so.6": string(syntheticELF(elf.EM_X86_64, "", nil, "")),
+	})
+	_, err = cfs.elfClosure("/envoy")
+	require.ErrorContains(t, err, "ld-linux-x86-64.so.2")
+}
+
+// TestELFClosureSkipsHelperWithMissingDependency has the shape of
+// eyberg/haproxy, perl and the JVM packages: libnss_dns.so.2 is shipped, the
+// libresolv.so.2 it needs is not. glibc loads it with dlopen and copes when it
+// cannot, so the build goes on without it; a DT_NEEDED of the program that is
+// missing still fails.
+func TestELFClosureSkipsHelperWithMissingDependency(t *testing.T) {
+	const lib = "lib/x86_64-linux-gnu/"
+	contents := map[string]string{
+		"haproxy":                 "",
+		lib + "libc.so.6":         string(syntheticELF(elf.EM_X86_64, "", nil, "")),
+		lib + "libnss_dns.so.2":   string(syntheticELF(elf.EM_X86_64, "", []string{"libresolv.so.2", "libc.so.6"}, "")),
+		lib + "libnss_files.so.2": string(syntheticELF(elf.EM_X86_64, "", []string{"libc.so.6"}, "")),
+	}
+	contents["haproxy"] = string(syntheticELF(elf.EM_X86_64, "", []string{"libc.so.6"}, ""))
+	got, err := syntheticTarFS(t, contents).elfClosure("/haproxy")
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"/haproxy", "/" + lib + "libc.so.6", "/" + lib + "libnss_files.so.2"}, got)
+
+	contents[lib+"libresolv.so.2"] = string(syntheticELF(elf.EM_X86_64, "", nil, ""))
+	got, err = syntheticTarFS(t, contents).elfClosure("/haproxy")
+	require.NoError(t, err)
+	require.Contains(t, got, "/"+lib+"libnss_dns.so.2")
+	require.Contains(t, got, "/"+lib+"libresolv.so.2")
+
+	contents["haproxy"] = string(syntheticELF(elf.EM_X86_64, "", []string{"libc.so.6", "libpcre.so.3"}, ""))
+	_, err = syntheticTarFS(t, contents).elfClosure("/haproxy")
+	require.ErrorContains(t, err, "missing dependency libpcre.so.3")
+}
+
 // writeSyntheticTar builds a tar file describing a container filesystem, without
 // creating any real files or symlinks on the host. Regular-file sizes are filled
 // in from contents so the archive is well formed.

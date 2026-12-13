@@ -180,6 +180,19 @@ in priority order:
    `package.manifest` — so for well-formed ops packages you can omit
    `[program]` entirely
 
+An ops `package.manifest` is read the way ops reads it. `Program` is the file
+that runs: an absolute path inside the package's `sysroot/`
+(`/usr/lib/jvm/jdk-20.0.1/bin/java`), or `<name>_<version>/<binary>` for the
+binary at the top of the package, which lands at `/<binary>`. `Args` is the
+whole argv, so its first element is argv[0] and the program gets `Args[1:]`
+as its arguments. In many packages argv[0] is not a path into the package
+(`java`, or even a first option such as `-b` that ops drops the same way), so
+it never chooses the program. The one exception: when `Args[0]` is an
+absolute path to a copy of the `Program` binary
+(`eyberg/postgresql`: `/usr/local/pgsql/bin/postgres`), the program runs from
+there, because the kernel sets argv[0] to the path it runs the program from
+and such programs find their installation through argv[0].
+
 ## Packages
 
 A **package** is a versioned bundle of prebuilt files — a language runtime, a
@@ -230,6 +243,28 @@ file wins**, just like a `COPY` in a Dockerfile replaces what the base image had
 there. Two packages that place different files at the same path still fail the
 build.
 
+Runtimes ship ELF files that the program never loads: the `.o` files of
+native extensions (Ruby gems, Erlang), and the native libraries of every
+platform inside JVM and Node applications (FreeBSD, arm64, x86). They are
+copied into the image like any data file. The build checks what the program
+does load: the program, its interpreter and the shared libraries it needs,
+all for the image's platform. A package whose ELF files are all for another
+platform is refused with `platform mismatch`: it is the wrong package for
+that platform (some ops packages are published under the wrong architecture).
+
+The libraries glibc loads by itself at run time (`libgcc_s.so.1` and the NSS
+modules `libnss_dns.so.2` and `libnss_files.so.2`) are checked too, but one
+whose own dependencies are missing is left out with a warning instead of
+failing the build: the program starts without it, as it does under ops (a
+`libnss_dns.so.2` without its `libresolv.so.2` only means glibc's own name
+lookups through NSS do not work).
+
+Jerboa never copies libraries from the build host into an image: an image
+holds only what its packages and your project ship, so the same build gives
+the same image on any machine. Ops does not copy them either when it builds
+from a package; the packages that seemed to need it ship their dynamic linker
+and libc themselves.
+
 On an Apple Silicon Mac, packages are downloaded in their ARM64 variant. See
 [Using Jerboa on macOS]({% link macos-guide.md %}#building-images-for-the-mac).
 
@@ -266,9 +301,27 @@ Environment baked into the image comes from three layers; later layers win:
 2. the language driver (e.g. `PYTHONPATH=/packages` for pip installs)
 3. `[env]` in `unikernel.toml` — your values, highest priority
 
+A program that runs as root (no `[program] user`, or user ID 0) also gets
+`HOME=/root` when none of these layers sets `HOME`, and the image has an empty
+`/root`.
+
 `jerboa run -e KEY=VALUE` adds/overrides at run time, for programs that read
 their configuration from the environment. It does not change the program's
 arguments: those are the image's, and changing them means building again.
+
+## Files Every Image Gets
+
+Jerboa adds three files to an image when no package or project file is
+already at that path:
+
+- `/etc/resolv.conf`, pointing at the daemon's DNS server;
+- `/etc/passwd` with root alone, `root:x:0:0:root:/root:/bin/nobash`, the
+  same one ops puts in its images;
+- `/etc/group` with `root:x:0:`.
+
+The kernel reads none of them. Programs do: Go's `os/user`, `getpwuid` to
+find the home directory, a server started with `-u root`. Without them they
+stop with errors such as `user: lookup userid 0` or `unknown user - 'root'`.
 
 ## Disk Space And Writable Paths
 

@@ -171,6 +171,32 @@ jerboa pkg get postgresql:18.7 --source jerboa
 
 Then set `[program] path` to the full path as it exists **inside the image**.
 
+With an ops package and no `[program]`, the program is the manifest's
+`Program`, not the first element of `Args` (that is argv[0]); see
+[Raw mode]({% link build-concepts.md %}#raw-mode). Releases up to 0.1.0 took
+`Args[0]` and failed here with names such as `"-b"`, `"start"` or `"java"`.
+
+### `platform mismatch: /<path>: platform linux/arm64 conflicts with linux/amd64`
+
+Every ELF file of a package is for another platform than the image's: the
+package was published for the wrong architecture (for example
+`eyberg/bob:0.0.2`, listed as amd64, holds an arm64 binary). ELF files that
+the program does not load, next to files for the right platform (object
+files, the native libraries of other platforms in a JVM application), no
+longer cause this.
+
+**Fix**: use the package's build for your platform, another version, or
+another publisher's package.
+
+### `leaving out a library glibc loads at run time` (warning)
+
+A package ships `libgcc_s.so.1`, `libnss_dns.so.2` or `libnss_files.so.2`
+without a library that one needs (often `libnss_dns.so.2` without
+`libresolv.so.2`). The build goes on without it: glibc loads these itself
+and copes when one cannot be loaded. If the program resolves names through
+glibc (`getaddrinfo`) and needs DNS, add a package that ships the missing
+library.
+
 ### `not an ELF binary` (preflight)
 
 The program you pointed at is not a Linux ELF — commonly a Windows `.exe`, a

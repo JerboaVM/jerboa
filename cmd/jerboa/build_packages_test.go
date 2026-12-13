@@ -1,6 +1,14 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	pkg "github.com/AitorConS/jerboa/internal/package"
+)
 
 func TestSameRuntimeFamily(t *testing.T) {
 	tests := []struct {
@@ -58,5 +66,73 @@ func TestMergePkgRefs(t *testing.T) {
 				break
 			}
 		}
+	}
+}
+
+// The program and arguments of ops packages from the review of 0.1.0, as ops
+// runs them: Program is executed and Args is the whole argv. Taking Args[0]
+// as the program failed 11 builds (filed, surreal, opensearch...) and ran
+// the JVM packages from the stray /java copy at the package top, whose
+// $ORIGIN/../lib has no libjli.so of its own.
+func TestOpsProgramFollowsOps(t *testing.T) {
+	root := t.TempDir()
+	put := func(guest, content string) pkg.File {
+		host := filepath.Join(root, filepath.FromSlash(guest))
+		require.NoError(t, os.MkdirAll(filepath.Dir(host), 0o755))
+		require.NoError(t, os.WriteFile(host, []byte(content), 0o755))
+		return pkg.File{HostPath: host, GuestPath: guest}
+	}
+	files := []pkg.File{
+		put("filed", "filed elf"),
+		put("java", "java launcher"),
+		put("usr/lib/jvm/jdk-20.0.1/bin/java", "java launcher"),
+		put("lib/x86_64-linux-gnu/libjli.so", "an older libjli"),
+		put("postgres", "postgres elf"),
+		put("usr/local/pgsql/bin/postgres", "postgres elf"),
+		put("python3.4", "python elf"),
+		put("python3", "dependencies of a virtualenv, not ELF"),
+	}
+	for _, tc := range []struct {
+		name      string
+		manifest  pkg.OpsPackageManifestConfig
+		wantGuest string
+		wantArgs  []string
+	}{{
+		name:      "Args starts with an argument",
+		manifest:  pkg.OpsPackageManifestConfig{Program: "filed_1.22.0/filed", Args: []string{"-b", "0.0.0.0", "-p", "8080"}},
+		wantGuest: "filed", wantArgs: []string{"0.0.0.0", "-p", "8080"},
+	}, {
+		name:      "absolute Program inside sysroot",
+		manifest:  pkg.OpsPackageManifestConfig{Program: "/usr/lib/jvm/jdk-20.0.1/bin/java", Args: []string{"java", "-jar", "start.jar"}},
+		wantGuest: "usr/lib/jvm/jdk-20.0.1/bin/java", wantArgs: []string{"-jar", "start.jar"},
+	}, {
+		name:      "argv0 is the path of the same binary",
+		manifest:  pkg.OpsPackageManifestConfig{Program: "postgresql_11.3.0/postgres", Args: []string{"/usr/local/pgsql/bin/postgres", "-D", "db"}},
+		wantGuest: "usr/local/pgsql/bin/postgres", wantArgs: []string{"-D", "db"},
+	}, {
+		name:      "argv0 is another file",
+		manifest:  pkg.OpsPackageManifestConfig{Program: "mario_0.0.1/python3.4", Args: []string{"/python3", "-m", "http.server", "8080"}},
+		wantGuest: "python3.4", wantArgs: []string{"-m", "http.server", "8080"},
+	}, {
+		name:      "no Args",
+		manifest:  pkg.OpsPackageManifestConfig{Program: "filed_1.22.0/filed"},
+		wantGuest: "filed",
+	}, {
+		name:      "no Program",
+		manifest:  pkg.OpsPackageManifestConfig{Args: []string{"/usr/local/pgsql/bin/postgres", "-D", "db"}},
+		wantGuest: "usr/local/pgsql/bin/postgres", wantArgs: []string{"-D", "db"},
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			prog := opsProgramOf(&tc.manifest)
+			host, guest, err := opsProgramFile(files, prog)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantGuest, guest)
+			require.Equal(t, filepath.Join(root, filepath.FromSlash(tc.wantGuest)), host)
+			if tc.wantArgs == nil {
+				require.Empty(t, prog.Args)
+			} else {
+				require.Equal(t, tc.wantArgs, prog.Args)
+			}
+		})
 	}
 }

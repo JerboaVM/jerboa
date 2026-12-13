@@ -105,7 +105,16 @@ func CheckGuestPath(p string) error {
 	return nil
 }
 
-// ValidateFiles validates the exact guest tree, including data collisions and every ELF.
+// ValidateFiles validates the exact guest tree: guest paths, data collisions
+// and the platform of its ELF files.
+//
+// An ELF the platform cannot load (an object file, a library for another
+// architecture or for FreeBSD) is data to the guest: runtimes ship them by the
+// dozen, the .o files of a Ruby gem or the native libraries of every platform
+// inside a JVM application, and the program never loads them. Such files are
+// accepted next to ELF files for the platform. A tree whose ELF files are all
+// foreign is the wrong package for the platform and is refused, naming the
+// first. What the program does load is checked by its closure (ValidateImage).
 func ValidateFiles(files []File, platform string) error {
 	if err := ValidatePlatform(platform); err != nil {
 		return err
@@ -114,6 +123,8 @@ func ValidateFiles(files []File, platform string) error {
 	// are cached per file identity and reused across checks (see fileDigest).
 	seen := map[string][32]byte{}
 	dirs := map[string]bool{}
+	native := false
+	var foreign error
 	for _, f := range files {
 		gp := guestPathOf(f)
 		if err := CheckGuestPath(gp); err != nil {
@@ -135,9 +146,18 @@ func ValidateFiles(files []File, platform string) error {
 			return fmt.Errorf("different content collides at /%s", gp)
 		}
 		seen[gp] = sum
-		if err := checkELFPlatform(f.HostPath, gp, platform); err != nil {
+		isNative, err := checkELFPlatform(f.HostPath, gp, platform)
+		switch {
+		case isNative:
+			native = true
+		case err != nil && !errors.Is(err, ErrPlatformMismatch):
 			return err
+		case err != nil && foreign == nil:
+			foreign = err
 		}
+	}
+	if foreign != nil && !native {
+		return foreign
 	}
 	for gp := range seen {
 		if dirs[gp] {
@@ -152,26 +172,28 @@ func ValidateFiles(files []File, platform string) error {
 	return nil
 }
 
-// checkELFPlatform rejects an ELF at hostPath built for another platform.
-// Files that are not ELF are accepted.
-func checkELFPlatform(hostPath, guestPath, platform string) error {
+// checkELFPlatform reports whether the file at hostPath is an ELF that
+// platform loads (an executable or shared library for it). For an ELF that
+// is not, it returns why, wrapping ErrPlatformMismatch; a file that is not
+// ELF returns neither.
+func checkELFPlatform(hostPath, guestPath, platform string) (bool, error) {
 	f, err := os.Open(hostPath) //nolint:gosec // package store and build context paths
 	if err != nil {
-		return fmt.Errorf("platform operation: %w", err)
+		return false, fmt.Errorf("platform operation: %w", err)
 	}
 	defer func() { _ = f.Close() }()
 	magic := make([]byte, 4)
 	if n, _ := io.ReadFull(f, magic); n < 4 || !bytes.Equal(magic, []byte{0x7f, 'E', 'L', 'F'}) {
-		return nil
+		return false, nil
 	}
 	info, err := readELFInfoAt(f)
 	if err != nil {
-		return fmt.Errorf("/%s: %w", guestPath, err)
+		return false, fmt.Errorf("%w: /%s: %w", ErrPlatformMismatch, guestPath, err)
 	}
 	if info.platform != platform {
-		return fmt.Errorf("%w: /%s: platform %s conflicts with %s", ErrPlatformMismatch, guestPath, info.platform, platform)
+		return false, fmt.Errorf("%w: /%s: platform %s conflicts with %s", ErrPlatformMismatch, guestPath, info.platform, platform)
 	}
-	return nil
+	return true, nil
 }
 
 // ApplyContextPrecedence resolves the one kind of guest-path collision that has

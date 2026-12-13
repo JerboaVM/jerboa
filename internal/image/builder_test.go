@@ -628,3 +628,56 @@ func TestResolvConfIsTheSameOnEveryHost(t *testing.T) {
 	defer cleanup2()
 	require.Len(t, own.PkgFiles, 1)
 }
+
+// Programs look their user up and stop when they cannot (the review of 0.1.0
+// found 11 ops packages that did: Go's os/user in influxdb and dolt, thttpd
+// -u root, wasmer looking for its home). Every image gets the /etc/passwd ops
+// gives its images, root alone, and a program run as root gets HOME.
+func TestInjectUserFiles(t *testing.T) {
+	read := func(t *testing.T, cfg BuildConfig, guest string) string {
+		t.Helper()
+		for _, f := range cfg.PkgFiles {
+			if f.GuestPath == guest {
+				data, err := os.ReadFile(f.HostPath)
+				require.NoError(t, err)
+				return string(data)
+			}
+		}
+		return ""
+	}
+
+	cfg := BuildConfig{Env: map[string]string{"LANG": "C"}}
+	cleanup, err := injectUserFiles(&cfg)
+	require.NoError(t, err)
+	require.Equal(t, "root:x:0:0:root:/root:/bin/nobash\n", read(t, cfg, "etc/passwd"))
+	require.Equal(t, "root:x:0:\n", read(t, cfg, "etc/group"))
+	require.Equal(t, map[string]string{"LANG": "C", "HOME": "/root"}, cfg.Env)
+	require.Contains(t, cfg.PkgFiles, pkg.File{GuestPath: "root", IsDir: true})
+	cleanup()
+	for _, f := range cfg.PkgFiles {
+		if f.HostPath != "" {
+			require.NoFileExists(t, f.HostPath, "the temporary files are removed")
+		}
+	}
+
+	// What a package or the build sets is kept.
+	own := BuildConfig{
+		Env:      map[string]string{"HOME": "/"},
+		PkgFiles: []pkg.File{{HostPath: "/x/passwd", GuestPath: "/etc/passwd"}, {HostPath: "/x/group", GuestPath: "etc/group"}},
+	}
+	cleanup, err = injectUserFiles(&own)
+	require.NoError(t, err)
+	defer cleanup()
+	require.Len(t, own.PkgFiles, 2, "no root directory either: HOME is not /root")
+	require.Equal(t, "/", own.Env["HOME"])
+
+	// A program run as another user gets no HOME it could not write to.
+	user := BuildConfig{Process: Process{User: "999:999"}}
+	cleanup, err = injectUserFiles(&user)
+	require.NoError(t, err)
+	defer cleanup()
+	require.NotContains(t, user.Env, "HOME")
+	require.True(t, runsAsRoot(Process{User: "0:0"}))
+	require.True(t, runsAsRoot(Process{User: "00:5"}))
+	require.False(t, runsAsRoot(Process{User: "10:0"}))
+}

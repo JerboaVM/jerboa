@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -62,23 +65,39 @@ func mergePkgRefs(fromConfig, fromFlags []string) []string {
 	return out
 }
 
+// opsProgram is how an ops package's package.manifest says it is started.
+type opsProgram struct {
+	// Path names the file to execute, for findProgramBinary.
+	Path string
+	// Argv0 is Args[0] of the manifest, which ops passes as argv[0].
+	Argv0 string
+	// Args are the arguments after argv[0].
+	Args []string
+}
+
 // loadOpsProgramDefaults reads Program/Args from each ops package's
-// package.manifest and returns the first declared program with its arguments.
-// In ops manifests Args[0] is the program's own in-image path (argv[0]) and the
-// remaining elements are the real arguments — e.g. eyberg/postgresql ships
-// Args: ["/usr/local/pgsql/bin/postgres", "-D", "db"]. This lets a raw build
-// run an ops package with no [program] section in unikernel.toml: the package
-// already declares how it is meant to be started.
+// package.manifest and returns the first declared program, read the way ops
+// reads it (lepton BuildPackageManifest and the pkg flags): Program is the
+// file the kernel executes, an absolute path inside sysroot/ or
+// "<name>_<version>/<binary>" for the binary at the package top, and Args is
+// the whole argv, Args[0] included. Args[0] is argv[0], which the program does
+// not read as an argument, so the image runs Program with Args[1:]. Args[0] is
+// often not a path into the package at all ("java" for
+// /usr/lib/jvm/jdk-20.0.1/bin/java, or a first real argument such as "-b" that
+// ops drops the same way), so it names the program only when the manifest has
+// no Program; opsProgramFile decides whether to run the program from it.
+// This lets a raw build run an ops package with no [program] section in
+// unikernel.toml: the package already declares how it is meant to be started.
 // Errors are silently skipped — a missing or malformed manifest simply yields
 // no default, and the caller reports the actionable error.
-func loadOpsProgramDefaults(pkgRefs []string, archs ...string) (path string, args []string) {
+func loadOpsProgramDefaults(pkgRefs []string, archs ...string) opsProgram {
 	opsStore, err := openOpsStore(optionalPackageArch(archs))
 	if err != nil {
-		return "", nil
+		return opsProgram{}
 	}
 	manifest, err := opsStore.FetchManifestCached()
 	if err != nil {
-		return "", nil
+		return opsProgram{}
 	}
 	for _, ref := range pkgRefs {
 		id, parseErr := pkg.ParseOpsIdentifier(ref)
@@ -93,16 +112,99 @@ func loadOpsProgramDefaults(pkgRefs []string, archs ...string) (path string, arg
 		if loadErr != nil {
 			continue
 		}
-		switch {
-		case len(cfg.Args) > 0:
-			return cfg.Args[0], cfg.Args[1:]
-		case cfg.Program != "":
-			// Program may be "pkg_version/binary" (relative to the ops packages
-			// root); the basename resolves through findProgramBinary.
-			return filepath.Base(cfg.Program), nil
+		if prog := opsProgramOf(cfg); prog.Path != "" {
+			return prog
 		}
 	}
-	return "", nil
+	return opsProgram{}
+}
+
+// opsProgramOf reads the program out of one package.manifest.
+func opsProgramOf(cfg *pkg.OpsPackageManifestConfig) opsProgram {
+	var prog opsProgram
+	if len(cfg.Args) > 0 {
+		prog.Argv0 = cfg.Args[0]
+		prog.Args = cfg.Args[1:]
+	}
+	switch {
+	case strings.HasPrefix(cfg.Program, "/"):
+		prog.Path = cfg.Program
+	case cfg.Program != "":
+		// "pkg_version/binary": ops puts the binary at the package top
+		// at /<binary>, which is where findProgramBinary finds it.
+		prog.Path = filepath.Base(cfg.Program)
+	default:
+		prog.Path = prog.Argv0
+	}
+	return prog
+}
+
+// opsProgramFile finds the file an ops package runs: Program, or the file at
+// argv0 when argv0 is an absolute path to a copy of it. The Rust kernel
+// starts a program with argv[0] set to the path it runs it from, while ops
+// runs Program with Args[0] as argv[0]; a program that finds its
+// installation from argv[0], as postgres does, therefore needs to run from
+// argv0 (eyberg/postgresql: Program postgresql_11.3.0/postgres, Args[0]
+// /usr/local/pgsql/bin/postgres, the same binary). Anything else at argv0 (a
+// launcher script, another binary) is not what ops runs, and Program is used.
+func opsProgramFile(pkgFiles []pkg.File, prog opsProgram) (hostPath, guestPath string, err error) {
+	hostPath, guestPath, err = findProgramBinary(pkgFiles, prog.Path)
+	if err != nil || !strings.HasPrefix(prog.Argv0, "/") {
+		return hostPath, guestPath, err
+	}
+	want := strings.TrimPrefix(prog.Argv0, "/")
+	for _, f := range pkgFiles {
+		if f.IsDir || strings.TrimPrefix(filepath.ToSlash(f.GuestPath), "/") != want {
+			continue
+		}
+		if same, cmpErr := sameContent(hostPath, f.HostPath); cmpErr == nil && same {
+			return f.HostPath, filepath.ToSlash(f.GuestPath), nil
+		}
+		break
+	}
+	return hostPath, guestPath, nil
+}
+
+// sameContent reports whether the files at a and b hold the same bytes.
+func sameContent(a, b string) (bool, error) {
+	ia, err := os.Stat(a)
+	if err != nil {
+		return false, fmt.Errorf("compare %s: %w", a, err)
+	}
+	ib, err := os.Stat(b)
+	if err != nil {
+		return false, fmt.Errorf("compare %s: %w", b, err)
+	}
+	if os.SameFile(ia, ib) {
+		return true, nil
+	}
+	if ia.Size() != ib.Size() {
+		return false, nil
+	}
+	da, err := fileSHA256(a)
+	if err != nil {
+		return false, err
+	}
+	db, err := fileSHA256(b)
+	if err != nil {
+		return false, err
+	}
+	return da == db, nil
+}
+
+func fileSHA256(p string) ([sha256.Size]byte, error) {
+	var sum [sha256.Size]byte
+	f, err := os.Open(p) //nolint:gosec // a file of the extracted package store
+	if err != nil {
+		return sum, fmt.Errorf("hash %s: %w", p, err)
+	}
+	defer func() { _ = f.Close() }()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return sum, fmt.Errorf("hash %s: %w", p, err)
+	}
+	copy(sum[:], h.Sum(nil))
+	return sum, nil
 }
 
 // resolvePackages downloads and extracts packages, returning the list of
