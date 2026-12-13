@@ -124,14 +124,19 @@ func (s *Server) handleVolumeSeed(ctx context.Context, params json.RawMessage, s
 		s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: "extract seed context: " + err.Error()})
 		return
 	}
+
+	// Seeding runs burrow over the whole volume while holding resourceMu: a
+	// client that goes away ends it, as it does a build.
+	ctx, cancel, drained := watchHangup(ctx, stream, conn)
+	defer cancel()
 	if len(files) == 0 {
-		drain(stream)
+		<-drained
 		s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: "seed context is empty"})
 		return
 	}
 
 	if err := volume.SeedBurrow(ctx, diskPath, p.Label, tmpDir, p.SizeBytes, s.burrowSeed); err != nil {
-		drain(stream)
+		<-drained
 		s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: err.Error()})
 		return
 	}
@@ -139,7 +144,7 @@ func (s *Server) handleVolumeSeed(ctx context.Context, params json.RawMessage, s
 	// extractBuildContext stops at the tar's EOF; drain the client's frame
 	// terminator before responding so its write does not race the connection
 	// close (broken pipe) — the same reason handleBuild drains.
-	drain(stream)
+	<-drained
 
 	var size int64
 	if st, statErr := os.Stat(diskPath); statErr == nil {
@@ -293,15 +298,21 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 		return
 	}
 
+	// Assembling the image can take minutes. A client that goes away (Ctrl-C,
+	// a killed CLI, a lost connection) ends it: otherwise burrow runs on, with
+	// the staged tree and the image on disk, for a reply nobody reads.
+	ctx, cancel, drained := watchHangup(ctx, stream, conn)
+	defer cancel()
+
 	// A CLI from before the Rust kernel sends no kernel; one that asks for
 	// another kernel, or for the C kernel's compact layout, is refused.
 	if p.Kernel != "" && p.Kernel != image.KernelJerboa {
-		drain(stream)
+		<-drained
 		s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: fmt.Sprintf("unknown kernel %q: Jerboa builds images for the jerboa kernel only", p.Kernel)})
 		return
 	}
 	if p.Layout != image.LayoutStandard {
-		drain(stream)
+		<-drained
 		s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: fmt.Sprintf("layout %q was for the C kernel, which Jerboa no longer runs: build without --layout", p.Layout)})
 		return
 	}
@@ -311,19 +322,19 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 		// extractBuildContext stops at the tar's EOF, leaving the frame
 		// terminator unread; drain it so the client's stream close does not race
 		// the connection closing (broken pipe) before it reads this error.
-		drain(stream)
+		<-drained
 		s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: err.Error()})
 		return
 	}
 
 	if _, err := pkg.ValidateImage(binaryPath, p.ProgramPath, pkgFiles, p.Platform); err != nil {
-		drain(stream)
+		<-drained
 		s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: err.Error()})
 		return
 	}
 	if len(p.SBOM) > 0 {
 		if err := sbom.Check(p.SBOM); err != nil {
-			drain(stream)
+			<-drained
 			s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: err.Error()})
 			return
 		}
@@ -332,7 +343,7 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 	if p.Created != "" {
 		created, err = time.Parse(time.RFC3339, p.Created)
 		if err != nil {
-			drain(stream)
+			<-drained
 			s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: "invalid created time: " + err.Error()})
 			return
 		}
@@ -364,13 +375,13 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 		Warn:        func(w string) { warnings = append(warnings, w) },
 	})
 	if err != nil {
-		drain(stream)
+		<-drained
 		s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: err.Error()})
 		return
 	}
 	if len(p.SBOM) > 0 {
 		if err := s.imgStore.SetSBOM(m.DiskDigest, p.SBOM); err != nil {
-			drain(stream)
+			<-drained
 			s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: err.Error()})
 			return
 		}
@@ -381,7 +392,7 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 	// in flight. Drain it before responding so the client's terminator write does
 	// not race the connection close (broken pipe) — the same reason the error
 	// paths above drain.
-	drain(stream)
+	<-drained
 
 	resp := api.Response{JSONRPC: "2.0", ID: reqID}
 	result := s.imageManifestResult(m)
@@ -685,4 +696,29 @@ func skipLeadingWhitespace(br *bufio.Reader) {
 // in a clean state after an early error.
 func drain(stream io.Reader) {
 	_, _ = io.Copy(io.Discard, stream)
+}
+
+// watchHangup ends the returned context when the client of a streamed
+// request hangs up after sending it. stream must be positioned after the
+// request's context (extractBuildContext stops at the tar's end): the
+// watcher drains the rest of the frame stream, closes drained, and then
+// reads conn. The client sends nothing more while it waits for the reply,
+// so that read returns only when the client closes the connection, or when
+// the handler has replied and handle closes it.
+//
+// The handler must not read stream again: it waits on drained instead
+// before replying, so the client's frame terminator never races the close
+// (the reason drain exists).
+func watchHangup(ctx context.Context, stream io.Reader, conn net.Conn) (context.Context, context.CancelFunc, <-chan struct{}) {
+	ctx, cancel := context.WithCancel(ctx)
+	drained := make(chan struct{})
+	go func() {
+		drain(stream)
+		close(drained)
+		var b [1]byte
+		if _, err := conn.Read(b[:]); err != nil {
+			cancel()
+		}
+	}()
+	return ctx, cancel, drained
 }

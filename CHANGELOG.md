@@ -69,6 +69,14 @@ upgraded in place: their history is in the git history of this file.
 
 ### Fixed
 
+- **A build or a volume seed stops when its client goes away.** After a
+  `jerboa build` or `jerboa volume create --seed-pkg` was interrupted
+  (Ctrl-C, a CLI killed by a timeout, a lost connection), the daemon kept
+  running burrow to the end, with the staged tree and the image or volume on
+  disk, for a reply nobody would read; a seed also kept the daemon's resource
+  lock until then. Found when a 900 s build timeout left burrow assembling a
+  2.4 GB image, beside a 2 GB staged tree, for minutes. The daemon now ends
+  burrow and removes its temporary files as soon as the client hangs up.
 - **Packages from the ops ecosystem build and start as they do under ops.**
   A test of the 421 `eyberg` packages on x86_64 found jerboa refusing or
   breaking packages that ops runs:
