@@ -94,13 +94,30 @@ def archive_name(name, version, platform):
     return f"{name}-{version}{suffix}.tar.gz"
 
 
+# Repositories a repository was transferred from. A transfer keeps the
+# pkg-index release and its assets, so an entry written before the move
+# names the same archive under the old owner; it is rewritten to the
+# current repository. Any other URL is still refused.
+MOVED_FROM = {"JerboaVM/jerboa": ("AitorConS/jerboa",)}
+
+
 def check_urls(index, repository):
-    """Every entry must point at its own archive on this repository's index release."""
+    """Every entry must point at its own archive on this repository's index release.
+
+    Returns how many entries were moved from a repository this one was
+    transferred from."""
     base = f"https://github.com/{repository}/releases/download/pkg-index/"
+    previous = [f"https://github.com/{old}/releases/download/pkg-index/" for old in MOVED_FROM.get(repository, ())]
+    moved = 0
     for name, versions in index["packages"].items():
         for p in versions:
-            if p.get("url") != base + archive_name(name, p["version"], p.get("platform", "")):
+            filename = archive_name(name, p["version"], p.get("platform", ""))
+            if p.get("url") in [old + filename for old in previous]:
+                p["url"] = base + filename
+                moved += 1
+            if p.get("url") != base + filename:
                 raise SystemExit(f"Index entry {name}:{p['version']} points outside the package index")
+    return moved
 
 
 def main():
@@ -112,7 +129,9 @@ def main():
     floor = (os.environ.get("PKG_INDEX_MIN_SERIAL") or "").strip()
     min_serial = int(floor) if floor else None
     serial = check_base(index, min_serial)
-    check_urls(index, repository)
+    moved = check_urls(index, repository)
+    if moved:
+        print(f"{moved} index entries moved to {repository}", file=sys.stderr)
     metadata = sorted(source.rglob("meta.json"))
     if not metadata:
         raise SystemExit("No package metadata found")
@@ -153,7 +172,7 @@ def main():
     if conflicts:
         raise SystemExit(
             "Refusing to republish with different content (bump the version instead): " + ", ".join(conflicts))
-    if added:
+    if added or moved:
         index["purpose"] = PURPOSE
         index["serial"] = serial + 1
         index["generated"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
