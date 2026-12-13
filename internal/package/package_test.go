@@ -116,6 +116,44 @@ func TestIndex_Search(t *testing.T) {
 	require.Empty(t, results)
 }
 
+// The index lists versions in publication order: search must not show only
+// the first one (caddy 2.7.6 hid 2.11.7, and postgresql 17.12 hid 19.0 and
+// 18.7), and its order must not depend on map iteration.
+func TestIndex_Search_EveryVersionNewestFirst(t *testing.T) {
+	idx := &Index{
+		Packages: map[string][]Package{
+			"caddy": {
+				{Name: "caddy", Version: "2.7.6", Platform: "linux/amd64", Runtime: "caddy"},
+				{Name: "caddy", Version: "2.7.6", Platform: "linux/arm64", Runtime: "caddy"},
+				{Name: "caddy", Version: "2.11.7", Platform: "linux/amd64", Runtime: "caddy"},
+			},
+			"postgresql": {
+				{Name: "postgresql", Version: "17.12", Runtime: "postgresql"},
+				{Name: "postgresql", Version: "19.0", Runtime: "postgresql"},
+				{Name: "postgresql", Version: "18.7", Runtime: "postgresql"},
+			},
+			"adguardhome": {{Name: "adguardhome", Version: "0.107.79", Runtime: "adguardhome", Description: "DNS sinkhole"}},
+		},
+	}
+	type nv struct{ name, version string }
+	got := func(ps []Package) []nv {
+		var out []nv
+		for _, p := range ps {
+			out = append(out, nv{p.Name, p.Version})
+		}
+		return out
+	}
+	require.Equal(t, []nv{{"caddy", "2.11.7"}, {"caddy", "2.7.6"}, {"caddy", "2.7.6"}}, got(idx.Search("caddy")))
+	require.Equal(t, []nv{{"postgresql", "19.0"}, {"postgresql", "18.7"}, {"postgresql", "17.12"}}, got(idx.Search("postgres")))
+	for range 20 {
+		require.Equal(t, []nv{
+			{"adguardhome", "0.107.79"},
+			{"caddy", "2.11.7"}, {"caddy", "2.7.6"}, {"caddy", "2.7.6"},
+			{"postgresql", "19.0"}, {"postgresql", "18.7"}, {"postgresql", "17.12"},
+		}, got(idx.Search("")))
+	}
+}
+
 func TestIndex_Latest(t *testing.T) {
 	idx := &Index{
 		Packages: map[string][]Package{
