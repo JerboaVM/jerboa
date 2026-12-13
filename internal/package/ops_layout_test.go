@@ -1,6 +1,7 @@
 package pkg
 
 import (
+	"archive/tar"
 	"os"
 	"path/filepath"
 	"sort"
@@ -139,6 +140,43 @@ func TestOpsStore_ImageFiles_OnlySysrootAndProgram(t *testing.T) {
 			"usr/local/pgsql/bin/postgres",
 		}, sortedGuestPaths(imageFiles(t, store, "eyberg", "postgresql", "11.3.0")))
 	})
+
+	// A program at the top that is a link into sysroot/ (left as a link on
+	// Linux, copied elsewhere) is listed by the file it leads to.
+	t.Run("program at the top is a link into sysroot", func(t *testing.T) {
+		store, err := NewOpsStore(t.TempDir())
+		require.NoError(t, err)
+		writeOpsArchiveAt(t, store, "acme", "linked", "1.0", tarGz(t,
+			regular("linked_1.0/package.manifest", `{"Program":"linked_1.0/app"}`),
+			opsExec("linked_1.0/sysroot/opt/app/bin/app", "app elf"),
+			tarEntry{hdr: tar.Header{Name: "linked_1.0/app", Typeflag: tar.TypeSymlink, Linkname: "sysroot/opt/app/bin/app", Mode: 0o777}},
+		))
+		files := imageFiles(t, store, "acme", "linked", "1.0")
+		require.Equal(t, []string{"app", "opt/app/bin/app"}, sortedGuestPaths(files))
+		body, err := os.ReadFile(files["app"].HostPath)
+		require.NoError(t, err)
+		require.Equal(t, "app elf", string(body))
+	})
+
+	// With no manifest to name a program, nothing leaves the package top:
+	// the build then reports that it has no program, instead of packing
+	// whatever sits beside sysroot/.
+	for name, manifest := range map[string][]tarEntry{
+		"no package.manifest":        nil,
+		"malformed package.manifest": {regular("broken_1.0/package.manifest", `{"Program":`)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store, err := NewOpsStore(t.TempDir())
+			require.NoError(t, err)
+			writeOpsArchiveAt(t, store, "acme", "broken", "1.0", tarGz(t, append(manifest,
+				opsExec("broken_1.0/app", "elf"),
+				regular("broken_1.0/README.md", "readme"),
+				regular("broken_1.0/sysroot/lib/libc.so.6", "libc"),
+			)...))
+			require.Equal(t, []string{"lib/libc.so.6"},
+				sortedGuestPaths(imageFiles(t, store, "acme", "broken", "1.0")))
+		})
+	}
 
 	// jerboa runs a manifest with no Program from Args[0]; a relative Args[0]
 	// names the file at the package top, which stays in the image.
