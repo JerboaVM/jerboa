@@ -25,7 +25,10 @@ import (
 func TestBuildStagesTakeTheRuntimeNamedWithPkg(t *testing.T) {
 	elfData, err := os.ReadFile(lfELF(t, filepath.Join(t.TempDir(), "node")))
 	require.NoError(t, err)
-	archive := createOpsResolveArchive(t, map[string]string{"node": string(elfData)})
+	archive := createOpsResolveArchive(t, map[string]string{
+		"package.manifest": `{"Program":"node_v20.1.0/node","Version":"v20.1.0"}`,
+		"node":             string(elfData),
+	})
 	sum := sha256.Sum256(archive)
 	setupOpsResolveServer(t, pkg.OpsPackageList{Version: 1, Packages: []pkg.OpsPackage{
 		{Namespace: "nanovms", Name: "node", Version: "v20.1.0", Language: "node", SHA256: hex.EncodeToString(sum[:]), Arch: pkg.ArchSlug()},

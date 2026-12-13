@@ -64,7 +64,7 @@ func writePkgFile(t *testing.T, root, rel, content string) {
 // TestOpsStore_ExtractedFiles exercises the guest-path mapping directly by
 // laying out an already-"extracted" package tree on disk (no archive needed, so
 // it runs on every OS). It asserts the four behaviors ExtractedFiles owns:
-// top-level files map to their basename, sysroot files map to their
+// the program named by package.manifest maps to its basename, sysroot files map to their
 // sysroot-relative path, store metadata is skipped, and build-only subtrees are
 // pruned.
 func TestOpsStore_ExtractedFiles(t *testing.T) {
