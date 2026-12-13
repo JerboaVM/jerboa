@@ -681,3 +681,99 @@ func TestInjectUserFiles(t *testing.T) {
 	require.True(t, runsAsRoot(Process{User: "00:5"}))
 	require.False(t, runsAsRoot(Process{User: "10:0"}))
 }
+
+// eyberg/opencloud ships no /etc/passwd and keeps its configuration in
+// /home/eyberg: with HOME=/root it did not start. A package's own users, the
+// home it ships and the HOME its manifest sets win over /root.
+func TestInjectUserFiles_PackageHome(t *testing.T) {
+	read := func(t *testing.T, cfg BuildConfig, guest string) string {
+		t.Helper()
+		f, ok := guestFile(cfg.PkgFiles, guest)
+		require.True(t, ok, guest)
+		data, err := os.ReadFile(f.HostPath)
+		require.NoError(t, err)
+		return string(data)
+	}
+	writePasswd := func(t *testing.T, content string) string {
+		t.Helper()
+		p := filepath.Join(t.TempDir(), "passwd")
+		require.NoError(t, os.WriteFile(p, []byte(content), 0o600))
+		return p
+	}
+	opencloud := []pkg.File{
+		{HostPath: "/x/opencloud", GuestPath: "opencloud"},
+		{HostPath: "/x/opencloud.yaml", GuestPath: "etc/opencloud/opencloud.yaml"},
+		{HostPath: "/x/cfg", GuestPath: "home/eyberg/.opencloud/config/opencloud.yaml"},
+		{GuestPath: "home/eyberg/.opencloud/nats", IsDir: true},
+	}
+
+	t.Run("the one home the package ships", func(t *testing.T) {
+		cfg := BuildConfig{Env: map[string]string{"STORAGE_USERS_DRIVER": "decomposed"}, PkgFiles: append([]pkg.File{}, opencloud...)}
+		cleanup, err := injectUserFiles(&cfg)
+		require.NoError(t, err)
+		defer cleanup()
+		require.Equal(t, "/home/eyberg", cfg.Env["HOME"])
+		require.Equal(t, "root:x:0:0:root:/home/eyberg:/bin/nobash\n", read(t, cfg, "etc/passwd"), "getpwuid agrees with HOME")
+		require.NotContains(t, cfg.PkgFiles, pkg.File{GuestPath: "root", IsDir: true})
+	})
+
+	t.Run("the manifest's HOME wins", func(t *testing.T) {
+		cfg := BuildConfig{Env: map[string]string{"HOME": "/data"}, PkgFiles: append([]pkg.File{}, opencloud...)}
+		cleanup, err := injectUserFiles(&cfg)
+		require.NoError(t, err)
+		defer cleanup()
+		require.Equal(t, "/data", cfg.Env["HOME"])
+	})
+
+	t.Run("more than one home is /root", func(t *testing.T) {
+		cfg := BuildConfig{PkgFiles: append(append([]pkg.File{}, opencloud...), pkg.File{GuestPath: "home/other", IsDir: true})}
+		cleanup, err := injectUserFiles(&cfg)
+		require.NoError(t, err)
+		defer cleanup()
+		require.Equal(t, "/root", cfg.Env["HOME"])
+		require.Contains(t, cfg.PkgFiles, pkg.File{GuestPath: "root", IsDir: true})
+	})
+
+	t.Run("a file in /home is no home", func(t *testing.T) {
+		cfg := BuildConfig{PkgFiles: []pkg.File{{HostPath: "/x/motd", GuestPath: "home/motd"}}}
+		cleanup, err := injectUserFiles(&cfg)
+		require.NoError(t, err)
+		defer cleanup()
+		require.Equal(t, "/root", cfg.Env["HOME"])
+	})
+
+	t.Run("the package's passwd is kept and read", func(t *testing.T) {
+		host := writePasswd(t, "# users\nroot:x:0:0:root:/var/root:/bin/sh\napp:x:999:999::/srv/app:/bin/false\n")
+		files := append(append([]pkg.File{}, opencloud...), pkg.File{HostPath: host, GuestPath: "etc/passwd"})
+
+		root := BuildConfig{PkgFiles: append([]pkg.File{}, files...)}
+		cleanup, err := injectUserFiles(&root)
+		require.NoError(t, err)
+		defer cleanup()
+		require.Equal(t, "/var/root", root.Env["HOME"], "root's entry, not /home/eyberg")
+		require.Equal(t, host, func() string { f, _ := guestFile(root.PkgFiles, "etc/passwd"); return f.HostPath }(), "not replaced")
+		require.Contains(t, root.PkgFiles, pkg.File{GuestPath: "var/root", IsDir: true})
+
+		app := BuildConfig{Process: Process{User: "999:999"}, PkgFiles: append([]pkg.File{}, files...)}
+		cleanup, err = injectUserFiles(&app)
+		require.NoError(t, err)
+		defer cleanup()
+		require.Equal(t, "/srv/app", app.Env["HOME"], "the entry of the user the program runs as")
+		require.NotContains(t, app.PkgFiles, pkg.File{GuestPath: "srv/app", IsDir: true})
+
+		nobody := BuildConfig{Process: Process{User: "500:500"}, PkgFiles: append([]pkg.File{}, files...)}
+		cleanup, err = injectUserFiles(&nobody)
+		require.NoError(t, err)
+		defer cleanup()
+		require.NotContains(t, nobody.Env, "HOME")
+	})
+
+	t.Run("a passwd with no usable root entry falls back", func(t *testing.T) {
+		host := writePasswd(t, "root:x:0:0:root:relative:/bin/sh\n")
+		cfg := BuildConfig{PkgFiles: append(append([]pkg.File{}, opencloud...), pkg.File{HostPath: host, GuestPath: "etc/passwd"})}
+		cleanup, err := injectUserFiles(&cfg)
+		require.NoError(t, err)
+		defer cleanup()
+		require.Equal(t, "/home/eyberg", cfg.Env["HOME"])
+	})
+}

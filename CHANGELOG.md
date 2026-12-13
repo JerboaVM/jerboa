@@ -69,6 +69,17 @@ upgraded in place: their history is in the git history of this file.
 
 ### Fixed
 
+- **`eyberg/opencloud` and other packages that keep their state in `/home`
+  start again.** Since the ops packages got an `/etc/passwd`, a program run
+  as root got `HOME=/root` whatever the package shipped, and
+  `eyberg/opencloud`, whose configuration is in `/home/eyberg`, no longer
+  started unless run with `-e HOME=/home/eyberg`. When nothing sets `HOME`,
+  the build now takes it from the `/etc/passwd` a package ships (the entry of
+  the user the program runs as), or else from the one directory the packages
+  put under `/home`, and only then uses `/root`; root's entry in the
+  generated `/etc/passwd` names the same directory. A `HOME` in the
+  package's manifest, `[env]` or `jerboa run -e` still wins. Images of such
+  packages have a new digest.
 - **`jerboa pkg search --source jerboa` lists every version.** It showed
   one version per package, the first the index lists, which is the oldest
   published: `caddy 2.7.6` while `2.11.7` exists, `traefik 2.11.60` beside

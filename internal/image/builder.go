@@ -289,19 +289,40 @@ func injectResolvConf(cfg *BuildConfig) (cleanup func(), err error) {
 // writes into every image does: programs look their user up (Go's
 // os/user, getpwuid for the home directory, thttpd -u root, dolt, influxdb,
 // wasmer) and stop when the lookup fails. The kernel itself reads neither.
+// %s is root's home directory (see defaultHome).
 const (
-	passwd = "root:x:0:0:root:/root:/bin/nobash\n" //nolint:gosec // G101: a passwd entry with no password ("x"), not a credential
-	group  = "root:x:0:\n"
+	passwdFormat = "root:x:0:0:root:%s:/bin/nobash\n" //nolint:gosec // G101: a passwd entry with no password ("x"), not a credential
+	group        = "root:x:0:\n"
 )
 
-// homeDir is root's home in passwd, and HOME for a program run as root.
+// homeDir is root's home in passwd, and HOME for a program run as root,
+// unless the image's files say otherwise (see defaultHome).
 const homeDir = "/root"
 
+// maxPasswdSize bounds how much of a package's /etc/passwd is read: it comes
+// from outside, and a passwd that names a home directory is a few lines.
+const maxPasswdSize = 1 << 20
+
 // injectUserFiles adds passwd and group to cfg when no package ships them,
-// and, for a program that runs as root, HOME (unless something set it) and
-// the home directory itself. It returns a cleanup func (always non-nil).
+// and HOME (unless something set it) and, for a program that runs as root,
+// the home directory itself. HOME is, in order: what the package manifest,
+// the build or unikernel.toml set; the home of the program's user in the
+// /etc/passwd a package ships; for root, the one directory under /home the
+// packages ship (eyberg/opencloud keeps its configuration in /home/eyberg),
+// else /root. A program run as another user with no passwd entry gets none.
+// It returns a cleanup func (always non-nil).
 func injectUserFiles(cfg *BuildConfig) (cleanup func(), err error) {
-	rmPasswd, err := injectFile(cfg, "etc/passwd", passwd)
+	uid := processUID(cfg.Process)
+	shipped, hasPasswd := guestFile(cfg.PkgFiles, "etc/passwd")
+	home := ""
+	if hasPasswd {
+		home = passwdHome(shipped.HostPath, uid)
+	}
+	if home == "" && uid == 0 {
+		home = defaultHome(cfg.PkgFiles)
+	}
+
+	rmPasswd, err := injectFile(cfg, "etc/passwd", fmt.Sprintf(passwdFormat, defaultHome(cfg.PkgFiles)))
 	if err != nil {
 		return rmPasswd, err
 	}
@@ -310,21 +331,105 @@ func injectUserFiles(cfg *BuildConfig) (cleanup func(), err error) {
 	if err != nil {
 		return cleanup, err
 	}
-	if !runsAsRoot(cfg.Process) {
-		return cleanup, nil
-	}
-	if _, ok := cfg.Env["HOME"]; !ok {
+	if _, ok := cfg.Env["HOME"]; !ok && home != "" {
 		env := make(map[string]string, len(cfg.Env)+1)
 		for k, v := range cfg.Env {
 			env[k] = v
 		}
-		env["HOME"] = homeDir
+		env["HOME"] = home
 		cfg.Env = env
 	}
-	if cfg.Env["HOME"] == homeDir && !hasGuestPath(cfg.PkgFiles, strings.TrimPrefix(homeDir, "/")) {
-		cfg.PkgFiles = append(cfg.PkgFiles, pkg.File{GuestPath: strings.TrimPrefix(homeDir, "/"), IsDir: true})
+	if !runsAsRoot(cfg.Process) {
+		return cleanup, nil
+	}
+	if h := cfg.Env["HOME"]; h == home && h != "" && h != "/" && !hasGuestPath(cfg.PkgFiles, strings.TrimPrefix(h, "/")) {
+		cfg.PkgFiles = append(cfg.PkgFiles, pkg.File{GuestPath: strings.TrimPrefix(h, "/"), IsDir: true})
 	}
 	return cleanup, nil
+}
+
+// defaultHome is root's home when no package ships /etc/passwd: the one
+// directory the image's files put under /home, as packages built for a
+// user keep their state there (/home/eyberg in eyberg/opencloud), or
+// /root when there is none or more than one.
+func defaultHome(files []pkg.File) string {
+	var only string
+	for _, f := range files {
+		gp := strings.TrimPrefix(path.Clean("/"+filepath.ToSlash(f.GuestPath)), "/")
+		rest, ok := strings.CutPrefix(gp, "home/")
+		if !ok {
+			continue
+		}
+		name, below, nested := strings.Cut(rest, "/")
+		if name == "" || (!nested && !f.IsDir) || (nested && below == "") {
+			continue // a file directly in /home names no home directory
+		}
+		if only != "" && only != name {
+			return homeDir
+		}
+		only = name
+	}
+	if only == "" {
+		return homeDir
+	}
+	return "/home/" + only
+}
+
+// guestFile returns the file files put at guest.
+func guestFile(files []pkg.File, guest string) (pkg.File, bool) {
+	for _, f := range files {
+		if !f.IsDir && strings.TrimPrefix(path.Clean("/"+filepath.ToSlash(f.GuestPath)), "/") == guest {
+			return f, true
+		}
+	}
+	return pkg.File{}, false
+}
+
+// passwdHome returns the home directory of uid in the passwd file at host,
+// or "" when the file cannot be read, has no entry for uid, or names a home
+// that is not a clean absolute path. It reads at most maxPasswdSize bytes
+// and only a regular file.
+func passwdHome(host string, uid uint64) string {
+	info, err := os.Lstat(host)
+	if err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	f, err := os.Open(host) //nolint:gosec // G304: a package file the build already lists
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }() // read-only: a close error loses nothing
+	data, err := io.ReadAll(io.LimitReader(f, maxPasswdSize))
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Split(strings.TrimSpace(line), ":")
+		if len(fields) < 7 || strings.HasPrefix(fields[0], "#") {
+			continue
+		}
+		n, err := strconv.ParseUint(fields[2], 10, 32)
+		if err != nil || n != uid {
+			continue
+		}
+		home := fields[5]
+		if !strings.HasPrefix(home, "/") || path.Clean(home) != home {
+			return ""
+		}
+		return home
+	}
+	return ""
+}
+
+// processUID is the user ID p runs the program as. Process.Validate has
+// checked User is numeric; anything else counts as root, as runsAsRoot does.
+func processUID(p Process) uint64 {
+	uid, _, _ := strings.Cut(p.User, ":")
+	n, err := strconv.ParseUint(uid, 10, 32)
+	if err != nil {
+		return 0
+	}
+	return n
 }
 
 // runsAsRoot reports whether p runs the program with user ID 0.
