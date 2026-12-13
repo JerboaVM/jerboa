@@ -268,6 +268,26 @@ class WorkflowContracts(unittest.TestCase):
      r=subprocess.run([sys.executable,str(script),src,dst,'o/r'],capture_output=True,text=True)
      self.assertEqual(r.returncode==0,ok,r.stderr)
      if not ok:self.assertIn('points outside the package index',r.stderr)
+ def test_package_index_moves_entries_of_a_transferred_repository(self):
+  script=ROOT/'scripts/package-index.py'
+  with tempfile.TemporaryDirectory() as src,tempfile.TemporaryDirectory() as dst:
+   d=Path(src)/'pkg'/'linux-amd64';d.mkdir(parents=True)
+   (d/'files.tar.gz').write_bytes(b'new')
+   (d/'meta.json').write_text(json.dumps({'name':'pkg','version':'2.0.0','platform':'linux/amd64','sha256':hashlib.sha256(b'new').hexdigest(),'size':3}))
+   old='https://github.com/AitorConS/jerboa/releases/download/pkg-index/old-1.0.0-linux-amd64.tar.gz'
+   for url,ok in [(old,True),(old.replace('old-1.0.0','other'),False),(old.replace('AitorConS','x'),False)]:
+    with self.subTest(url=url):
+     (Path(dst)/'packages.json').write_text(json.dumps({'packages':{'old':[{'version':'1.0.0','platform':'linux/amd64','sha256':'0'*64,'size':1,'url':url}]}}))
+     r=subprocess.run([sys.executable,str(script),src,dst,'JerboaVM/jerboa'],capture_output=True,text=True)
+     self.assertEqual(r.returncode==0,ok,r.stderr)
+     if ok:
+      entry=json.loads((Path(dst)/'packages.json').read_text())['packages']['old'][0]
+      self.assertEqual(entry['url'],old.replace('AitorConS','JerboaVM'))
+     else:self.assertIn('points outside the package index',r.stderr)
+   # Another repository never accepts the old owner's URLs.
+   (Path(dst)/'packages.json').write_text(json.dumps({'packages':{'old':[{'version':'1.0.0','platform':'linux/amd64','sha256':'0'*64,'size':1,'url':old}]}}))
+   r=subprocess.run([sys.executable,str(script),src,dst,'o/r'],capture_output=True,text=True)
+   self.assertNotEqual(r.returncode,0)
  def test_package_index_serial_and_floor(self):
   script=ROOT/'scripts/package-index.py'
   def stage(root,version):
