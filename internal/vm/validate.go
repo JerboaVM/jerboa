@@ -128,8 +128,12 @@ func validateVMConfig(cfg Config) error {
 		if vol.DiskPath == "" {
 			return fmt.Errorf("validate config: Volumes[%d] DiskPath is required", i)
 		}
-		if hasBootArgUnsafe(vol.Label) || strings.ContainsAny(vol.Label, "=:.") {
-			return fmt.Errorf("validate config: Volumes[%d] Label %q must not contain whitespace, control characters, '=', ':', or '.'", i, vol.Label)
+		// The label reaches the guest in Spark's "mounts" firmware file as
+		// LABEL:/path, one per line, so ':' and line breaks cannot be in it.
+		// A dot can: volume names allow one ("pg-17.12"), and the volume is
+		// formatted with its name as the label.
+		if hasBootArgUnsafe(vol.Label) || strings.ContainsAny(vol.Label, "=:") {
+			return fmt.Errorf("validate config: Volumes[%d] Label %q must not contain whitespace, control characters, '=' or ':'", i, vol.Label)
 		}
 		if vol.GuestPath != "" && (!strings.HasPrefix(vol.GuestPath, "/") || hasBootArgUnsafe(vol.GuestPath)) {
 			return fmt.Errorf("validate config: Volumes[%d] GuestPath %q must be an absolute path without whitespace or control characters", i, vol.GuestPath)

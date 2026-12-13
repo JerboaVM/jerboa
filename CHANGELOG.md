@@ -160,6 +160,11 @@ upgraded in place: their history is in the git history of this file.
   as `stored_size` and `disk_size`.
 - The docs say that `jerboa stats` network counters are sampled every
   100 ms, so a reading right after a request may not count it yet.
+- **A volume whose name has a dot can be mounted.** `jerboa volume create
+  pg-17.12` worked, but `jerboa run -v pg-17.12:/data` failed with `Label
+  "pg-17.12" must not contain ... '.'`. The dot was refused for the C
+  kernel's boot arguments; the label now reaches the Rust kernel through
+  Spark's mounts file, where a dot is harmless.
 
 ## [0.1.0] - 2026-12-11
 
