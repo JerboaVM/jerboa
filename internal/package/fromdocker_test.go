@@ -107,6 +107,34 @@ func TestELFClosureSkipsHelperWithMissingDependency(t *testing.T) {
 	require.ErrorContains(t, err, "missing dependency libpcre.so.3")
 }
 
+// TestELFClosureMatchesLoadedSoname has the shape of eyberg/knotd: the
+// program names its libraries by path (DT_NEEDED "./libknot.so.15",
+// "./libdnssec.so.9") and libknot.so.15 asks for plain "libdnssec.so.9",
+// which no search directory holds. glibc satisfies it with the
+// libdnssec.so.9 the program already loaded, whose DT_SONAME matches.
+func TestELFClosureMatchesLoadedSoname(t *testing.T) {
+	contents := map[string]string{
+		"knotd":          string(syntheticELF(elf.EM_X86_64, "", []string{"./libknot.so.15", "./libdnssec.so.9"}, "")),
+		"libknot.so.15":  string(syntheticSharedELF(elf.EM_X86_64, "", []string{"libdnssec.so.9"}, "/home/eyberg/kn/knot-dns/src/.libs", "libknot.so.15")),
+		"libdnssec.so.9": string(syntheticSharedELF(elf.EM_X86_64, "", nil, "", "libdnssec.so.9")),
+	}
+	got, err := syntheticTarFS(t, contents).elfClosure("/knotd")
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"/knotd", "/libknot.so.15", "/libdnssec.so.9"}, got)
+
+	// Only a DT_SONAME counts: a file of that name the program loaded
+	// under a soname of its own does not answer for it.
+	contents["libdnssec.so.9"] = string(syntheticSharedELF(elf.EM_X86_64, "", nil, "", "libdnssec.so.8"))
+	_, err = syntheticTarFS(t, contents).elfClosure("/knotd")
+	require.ErrorContains(t, err, "/libknot.so.15: missing dependency libdnssec.so.9")
+
+	// Nor does an object outside the closure.
+	contents["knotd"] = string(syntheticELF(elf.EM_X86_64, "", []string{"./libknot.so.15"}, ""))
+	contents["libdnssec.so.9"] = string(syntheticSharedELF(elf.EM_X86_64, "", nil, "", "libdnssec.so.9"))
+	_, err = syntheticTarFS(t, contents).elfClosure("/knotd")
+	require.ErrorContains(t, err, "/libknot.so.15: missing dependency libdnssec.so.9")
+}
+
 // writeSyntheticTar builds a tar file describing a container filesystem, without
 // creating any real files or symlinks on the host. Regular-file sizes are filled
 // in from contents so the archive is well formed.

@@ -367,7 +367,7 @@ func (c *containerFS) readFile(real string) ([]byte, error) {
 // load (an NSS module that fails to load is skipped), so a package that ships
 // libnss_dns.so.2 without its libresolv.so.2 still runs, as it does under ops.
 func (c *containerFS) elfClosure(binPath string) ([]string, error) {
-	w := &closureWalk{c: c, seen: map[string]bool{}}
+	w := &closureWalk{c: c, seen: map[string]bool{}, sonames: map[string]bool{}}
 	helpers, err := w.walk([]closureItem{{guest: absClean(binPath), program: true}})
 	if err != nil {
 		return nil, err
@@ -378,9 +378,12 @@ func (c *containerFS) elfClosure(binPath string) ([]string, error) {
 		}
 		// Walk the helper on a copy of the state, so a helper whose closure
 		// is incomplete leaves nothing of itself behind.
-		trial := &closureWalk{c: c, platform: w.platform, result: append([]string{}, w.result...), seen: make(map[string]bool, len(w.seen))}
+		trial := &closureWalk{c: c, platform: w.platform, result: append([]string{}, w.result...), seen: make(map[string]bool, len(w.seen)), sonames: make(map[string]bool, len(w.sonames))}
 		for k := range w.seen {
 			trial.seen[k] = true
+		}
+		for k := range w.sonames {
+			trial.sonames[k] = true
 		}
 		if _, err := trial.walk([]closureItem{h}); err != nil {
 			// Only a file the package does not ship is tolerated: a helper
@@ -411,12 +414,26 @@ type closureWalk struct {
 	platform string
 	result   []string
 	seen     map[string]bool
+	// sonames holds the DT_SONAME of every object in the closure. glibc
+	// satisfies a DT_NEEDED from an object already loaded under that
+	// soname before it searches any directory, so a library a program
+	// names by path (DT_NEEDED "./libdnssec.so.9") also answers its
+	// siblings that ask for "libdnssec.so.9".
+	sonames map[string]bool
+}
+
+// unresolvedDep is a DT_NEEDED soname that no search directory holds, kept
+// until the walk ends in case an object of the closure carries it as its
+// DT_SONAME.
+type unresolvedDep struct {
+	from, soname string
 }
 
 // walk adds queue and everything it needs to the closure and returns the
 // dlopen helpers it found along the way, for the caller to try.
 func (w *closureWalk) walk(queue []closureItem) ([]closureItem, error) {
 	var helpers []closureItem
+	var unresolved []unresolvedDep
 	for len(queue) > 0 {
 		item := queue[0]
 		cur := item.guest
@@ -444,6 +461,9 @@ func (w *closureWalk) walk(queue []closureItem) ([]closureItem, error) {
 			return nil, fmt.Errorf("mixed architectures: %s is %s, want %s", cur, info.platform, w.platform)
 		}
 		w.result = append(w.result, cur)
+		if info.soname != "" {
+			w.sonames[info.soname] = true
+		}
 		// Only the executable's PT_INTERP names the dynamic linker. A shared
 		// library can carry one too (glibc's libc.so.6 does, so that running
 		// it prints its version), and the loader ignores it: Arch's libc.so.6
@@ -489,9 +509,18 @@ func (w *closureWalk) walk(queue []closureItem) ([]closureItem, error) {
 				}
 			}
 			if candidate == "" {
-				return nil, fmt.Errorf("%s: %w %s", cur, errMissingDependency, soname)
+				unresolved = append(unresolved, unresolvedDep{from: cur, soname: soname})
+				continue
 			}
 			queue = append(queue, closureItem{guest: candidate, inherited: inherited})
+		}
+	}
+	// glibc maps every DT_NEEDED of an object before it resolves their own
+	// dependencies, so the object that carries the soname may come later in
+	// the queue than the library that asks for it.
+	for _, d := range unresolved {
+		if !w.sonames[d.soname] {
+			return nil, fmt.Errorf("%s: %w %s", d.from, errMissingDependency, d.soname)
 		}
 	}
 	return helpers, nil
@@ -518,6 +547,7 @@ type elfInfo struct {
 	platform string
 	interp   string   // PT_INTERP (dynamic linker), empty for a static binary
 	needed   []string // DT_NEEDED sonames
+	soname   string   // DT_SONAME, empty when the object has none
 	runpath  []string // DT_RUNPATH applies to direct dependencies only
 	rpath    []string // DT_RPATH is inherited by descendants
 }
@@ -580,6 +610,9 @@ func readELFInfoAt(r io.ReaderAt) (*elfInfo, error) {
 			return nil, fmt.Errorf("invalid dynamic dependencies: %w", err)
 		}
 		info.needed = needed
+		if sn, err := f.DynString(elf.DT_SONAME); err == nil && len(sn) > 0 {
+			info.soname = sn[0]
+		}
 	}
 	if rp, err := f.DynString(elf.DT_RUNPATH); err == nil && len(rp) > 0 {
 		info.runpath = splitLibPath(rp)
