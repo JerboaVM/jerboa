@@ -69,6 +69,12 @@ upgraded in place: their history is in the git history of this file.
 
 ### Fixed
 
+- **A library that a program loads by path also answers its siblings that ask
+  for it by name.** When a program names a library by path (`DT_NEEDED
+  ./libdnssec.so.9`) and another of its libraries asks for `libdnssec.so.9`,
+  glibc uses the copy already loaded, whose `DT_SONAME` matches. Jerboa's
+  build looked only in the library directories and failed with `missing
+  dependency libdnssec.so.9`; eyberg/knotd now builds and starts.
 - **Packages from the ops ecosystem build and start as they do under ops.**
   A test of the 421 `eyberg` packages on x86_64 found jerboa refusing or
   breaking packages that ops runs:
