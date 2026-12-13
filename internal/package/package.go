@@ -642,20 +642,28 @@ func (s *Store) FetchIndexCached() (*Index, error) {
 	return synth, nil
 }
 
-// Search returns packages matching the given query string.
-// Matches against name, description, and runtime.
+// Search returns every version of the packages matching the given query
+// string, matched against name, description and runtime. Packages come in
+// name order and each one's versions newest first, as Latest ranks them: the
+// index lists versions in publication order, so its first entry is often an
+// old one.
 func (idx *Index) Search(query string) []Package {
-	var result []Package
 	lower := strings.ToLower(query)
-	for _, versions := range idx.Packages {
+	names := make([]string, 0, len(idx.Packages))
+	for name, versions := range idx.Packages {
 		for _, pkg := range versions {
 			if strings.Contains(strings.ToLower(pkg.Name), lower) ||
 				strings.Contains(strings.ToLower(pkg.Description), lower) ||
 				strings.Contains(strings.ToLower(pkg.Runtime), lower) {
-				result = append(result, pkg)
+				names = append(names, name)
 				break
 			}
 		}
+	}
+	sort.Strings(names)
+	var result []Package
+	for _, name := range names {
+		result = append(result, rankByVersion(idx.Packages[name], "", nil)...)
 	}
 	return result
 }
