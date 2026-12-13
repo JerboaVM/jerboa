@@ -598,31 +598,32 @@ func buildSingle(cmd *cobra.Command, srcPath string, cfg *builder.Config, sandbo
 		env := make(map[string]string)
 
 		if detected == builder.LangRaw {
-			progPath := ""
-			var progArgs []string
+			var prog opsProgram
+			fromOps := false
 			if cfg != nil {
-				progPath = cfg.Program.Path
-				progArgs = cfg.Program.Args
+				prog.Path = cfg.Program.Path
+				prog.Args = cfg.Program.Args
 			}
 			// No [program] in unikernel.toml: fall back to the Program/Args the
 			// ops package itself declares in its package.manifest, so e.g.
 			// `jerboa build . --lang raw --pkg eyberg/mysql` works with zero config.
-			if progPath == "" && pkgSource == "ops" && len(userPkgs) > 0 {
-				progPath, progArgs = loadOpsProgramDefaults(userPkgs, packageArchFor(cmd.Context()))
-				if progPath != "" {
-					fmt.Fprintf(infoW, "using program from ops package manifest: %s %s\n", progPath, strings.Join(progArgs, " "))
-				}
+			if prog.Path == "" && pkgSource == "ops" && len(userPkgs) > 0 {
+				prog = loadOpsProgramDefaults(userPkgs, packageArchFor(cmd.Context()))
+				fromOps = prog.Path != ""
 			}
-			if progPath == "" {
+			if prog.Path == "" {
 				return "", "", "", nil, nil, false, fmt.Errorf(
 					"build: raw build needs a program: add [program] path = \"...\" to %s, or use an ops --pkg whose package.manifest declares one",
 					builder.ConfigFileName)
 			}
-			runtimeBinary, programPath, err = findProgramBinary(*pkgFiles, progPath)
+			runtimeBinary, programPath, err = opsProgramFile(*pkgFiles, prog)
 			if err != nil {
 				return "", "", "", nil, nil, false, fmt.Errorf("build: %w", err)
 			}
-			programArgs = progArgs
+			if fromOps {
+				fmt.Fprintf(infoW, "using program from ops package manifest: /%s %s\n", strings.TrimPrefix(programPath, "/"), strings.Join(prog.Args, " "))
+			}
+			programArgs = prog.Args
 		} else {
 			autoPkgs := filterCoveredAutoPkgs(result.Packages, userPkgs)
 			resolvedPkgs, err := resolveAutoPackages(cmd.Context(), autoPkgs, pkgSource)

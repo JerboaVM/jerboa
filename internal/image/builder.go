@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"math"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -183,6 +184,11 @@ func (b *Builder) Build(ctx context.Context, cfg BuildConfig) (Manifest, error) 
 	if resolvErr != nil {
 		return Manifest{}, fmt.Errorf("build: %w", resolvErr)
 	}
+	userCleanup, userErr := injectUserFiles(&cfg)
+	defer userCleanup()
+	if userErr != nil {
+		return Manifest{}, fmt.Errorf("build: %w", userErr)
+	}
 
 	// Include daemon-injected files in the final path/collision check.
 	validationProgram := cfg.ProgramPath
@@ -275,26 +281,93 @@ var resolvConf = "nameserver " + netconst.DNSAnycastIP + "\nnameserver 10.0.2.3\
 // the image. It returns a cleanup func (always non-nil) to remove the temp file.
 // If a package already ships /etc/resolv.conf it is left untouched.
 func injectResolvConf(cfg *BuildConfig) (cleanup func(), err error) {
+	return injectFile(cfg, "etc/resolv.conf", resolvConf)
+}
+
+// passwd and group are the /etc/passwd and /etc/group baked into an image
+// whose packages ship none. They name root alone, as the /etc/passwd ops
+// writes into every image does: programs look their user up (Go's
+// os/user, getpwuid for the home directory, thttpd -u root, dolt, influxdb,
+// wasmer) and stop when the lookup fails. The kernel itself reads neither.
+const (
+	passwd = "root:x:0:0:root:/root:/bin/nobash\n" //nolint:gosec // G101: a passwd entry with no password ("x"), not a credential
+	group  = "root:x:0:\n"
+)
+
+// homeDir is root's home in passwd, and HOME for a program run as root.
+const homeDir = "/root"
+
+// injectUserFiles adds passwd and group to cfg when no package ships them,
+// and, for a program that runs as root, HOME (unless something set it) and
+// the home directory itself. It returns a cleanup func (always non-nil).
+func injectUserFiles(cfg *BuildConfig) (cleanup func(), err error) {
+	rmPasswd, err := injectFile(cfg, "etc/passwd", passwd)
+	if err != nil {
+		return rmPasswd, err
+	}
+	rmGroup, err := injectFile(cfg, "etc/group", group)
+	cleanup = func() { rmPasswd(); rmGroup() }
+	if err != nil {
+		return cleanup, err
+	}
+	if !runsAsRoot(cfg.Process) {
+		return cleanup, nil
+	}
+	if _, ok := cfg.Env["HOME"]; !ok {
+		env := make(map[string]string, len(cfg.Env)+1)
+		for k, v := range cfg.Env {
+			env[k] = v
+		}
+		env["HOME"] = homeDir
+		cfg.Env = env
+	}
+	if cfg.Env["HOME"] == homeDir && !hasGuestPath(cfg.PkgFiles, strings.TrimPrefix(homeDir, "/")) {
+		cfg.PkgFiles = append(cfg.PkgFiles, pkg.File{GuestPath: strings.TrimPrefix(homeDir, "/"), IsDir: true})
+	}
+	return cleanup, nil
+}
+
+// runsAsRoot reports whether p runs the program with user ID 0.
+func runsAsRoot(p Process) bool {
+	uid, _, _ := strings.Cut(p.User, ":")
+	return p.User == "" || strings.TrimLeft(uid, "0") == ""
+}
+
+// hasGuestPath reports whether files place anything at guest, or below it.
+func hasGuestPath(files []pkg.File, guest string) bool {
+	for _, f := range files {
+		gp := strings.TrimPrefix(path.Clean("/"+filepath.ToSlash(f.GuestPath)), "/")
+		if gp == guest || strings.HasPrefix(gp, guest+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// injectFile writes content to a temporary file and appends it to
+// cfg.PkgFiles at guest, unless a file is already there. It returns a cleanup
+// func (always non-nil) to remove the temporary file.
+func injectFile(cfg *BuildConfig, guest, content string) (cleanup func(), err error) {
 	cleanup = func() {}
 	for _, f := range cfg.PkgFiles {
-		if strings.TrimPrefix(filepath.ToSlash(f.GuestPath), "/") == "etc/resolv.conf" {
+		if strings.TrimPrefix(filepath.ToSlash(f.GuestPath), "/") == guest {
 			return cleanup, nil
 		}
 	}
-	tmp, err := os.CreateTemp("", "jerboa-resolv-*.conf")
+	tmp, err := os.CreateTemp("", "jerboa-"+path.Base(guest)+"-*")
 	if err != nil {
-		return cleanup, fmt.Errorf("create resolv.conf: %w", err)
+		return cleanup, fmt.Errorf("create %s: %w", guest, err)
 	}
 	tmpPath := tmp.Name()
 	cleanup = func() { _ = os.Remove(tmpPath) }
-	if _, err := tmp.WriteString(resolvConf); err != nil {
+	if _, err := tmp.WriteString(content); err != nil {
 		_ = tmp.Close()
-		return cleanup, fmt.Errorf("write resolv.conf: %w", err)
+		return cleanup, fmt.Errorf("write %s: %w", guest, err)
 	}
 	if err := tmp.Close(); err != nil {
-		return cleanup, fmt.Errorf("close resolv.conf: %w", err)
+		return cleanup, fmt.Errorf("close %s: %w", guest, err)
 	}
-	cfg.PkgFiles = append(cfg.PkgFiles, pkg.File{HostPath: tmpPath, GuestPath: "etc/resolv.conf"})
+	cfg.PkgFiles = append(cfg.PkgFiles, pkg.File{HostPath: tmpPath, GuestPath: guest})
 	return cleanup, nil
 }
 

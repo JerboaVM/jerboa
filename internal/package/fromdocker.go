@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path"
@@ -253,7 +254,7 @@ func (c *containerFS) resolveEntry(p string, allowDir bool) (string, error) {
 			// An unrecorded intermediate component is treated as a plain directory
 			// (some exports omit directory entries); only a missing leaf is fatal.
 			if i == len(work)-1 {
-				return "", fmt.Errorf("%q not found in image", cur)
+				return "", fmt.Errorf("%q %w", cur, errNotInImage)
 			}
 			out = append(out, part)
 			continue
@@ -289,7 +290,7 @@ func (c *containerFS) resolveEntry(p string, allowDir bool) (string, error) {
 	final := "/" + strings.Join(out, "/")
 	entry, ok := c.entry(final)
 	if !ok {
-		return "", fmt.Errorf("%q not found in image", final)
+		return "", fmt.Errorf("%q %w", final, errNotInImage)
 	}
 	if entry.typeflag != tar.TypeReg && (!allowDir || entry.typeflag != tar.TypeDir) {
 		return "", fmt.Errorf("%q is not a regular file", final)
@@ -359,29 +360,76 @@ func (c *containerFS) readFile(real string) ([]byte, error) {
 // interpreter, no needed libraries) yields just itself. Non-ELF targets and
 // missing or incompatible dependencies are rejected. Requested guest paths
 // are retained even when the underlying content is reached through a symlink.
+//
+// The helpers glibc loads with dlopen (libgcc_s, the NSS modules) are added
+// with their own closure when it is complete, and left out when it is not: the
+// program does not need them to start, and glibc copes with one it cannot
+// load (an NSS module that fails to load is skipped), so a package that ships
+// libnss_dns.so.2 without its libresolv.so.2 still runs, as it does under ops.
 func (c *containerFS) elfClosure(binPath string) ([]string, error) {
-	start := absClean(binPath)
-	result := []string{}
-	seen := map[string]bool{}
-	type pending struct {
-		guest     string
-		inherited []string
+	w := &closureWalk{c: c, seen: map[string]bool{}}
+	helpers, err := w.walk([]closureItem{{guest: absClean(binPath), program: true}})
+	if err != nil {
+		return nil, err
 	}
-	queue := []pending{{guest: start}}
-	platform := ""
+	for _, h := range helpers {
+		if w.seen[h.guest] {
+			continue
+		}
+		// Walk the helper on a copy of the state, so a helper whose closure
+		// is incomplete leaves nothing of itself behind.
+		trial := &closureWalk{c: c, platform: w.platform, result: append([]string{}, w.result...), seen: make(map[string]bool, len(w.seen))}
+		for k := range w.seen {
+			trial.seen[k] = true
+		}
+		if _, err := trial.walk([]closureItem{h}); err != nil {
+			// Only a file the package does not ship is tolerated: a helper
+			// for another architecture, or one that cannot be read or
+			// parsed, is a broken package and fails as before.
+			if !errors.Is(err, errNotInImage) && !errors.Is(err, errMissingDependency) {
+				return nil, err
+			}
+			slog.Warn("leaving out a library glibc loads at run time: its dependencies are not in the image",
+				"library", h.guest, "err", err)
+			continue
+		}
+		*w = *trial
+	}
+	return w.result, nil
+}
+
+// closureItem is a file waiting to be walked by a closureWalk.
+type closureItem struct {
+	guest     string
+	inherited []string // DT_RPATH directories inherited from the loading object
+	program   bool     // the binary the kernel executes
+}
+
+// closureWalk is the state of an elfClosure walk.
+type closureWalk struct {
+	c        *containerFS
+	platform string
+	result   []string
+	seen     map[string]bool
+}
+
+// walk adds queue and everything it needs to the closure and returns the
+// dlopen helpers it found along the way, for the caller to try.
+func (w *closureWalk) walk(queue []closureItem) ([]closureItem, error) {
+	var helpers []closureItem
 	for len(queue) > 0 {
 		item := queue[0]
 		cur := item.guest
 		queue = queue[1:]
-		if seen[cur] {
+		if w.seen[cur] {
 			continue
 		}
-		seen[cur] = true
-		real, err := c.resolve(cur)
+		w.seen[cur] = true
+		real, err := w.c.resolve(cur)
 		if err != nil {
 			return nil, err
 		}
-		data, err := c.readFile(real)
+		data, err := w.c.readFile(real)
 		if err != nil {
 			return nil, err
 		}
@@ -389,20 +437,25 @@ func (c *containerFS) elfClosure(binPath string) ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", cur, err)
 		}
-		if platform == "" {
-			platform = info.platform
+		if w.platform == "" {
+			w.platform = info.platform
 		}
-		if info.platform != platform {
-			return nil, fmt.Errorf("mixed architectures: %s is %s, want %s", cur, info.platform, platform)
+		if info.platform != w.platform {
+			return nil, fmt.Errorf("mixed architectures: %s is %s, want %s", cur, info.platform, w.platform)
 		}
-		result = append(result, cur)
-		if info.interp != "" {
-			queue = append(queue, pending{guest: info.interp})
+		w.result = append(w.result, cur)
+		// Only the executable's PT_INTERP names the dynamic linker. A shared
+		// library can carry one too (glibc's libc.so.6 does, so that running
+		// it prints its version), and the loader ignores it: Arch's libc.so.6
+		// names /usr/lib/ld-linux-x86-64.so.2, which a package that ships the
+		// linker at /lib64 does not have.
+		if item.program && info.interp != "" {
+			queue = append(queue, closureItem{guest: info.interp})
 		}
 		inherited := append(expandOrigin(info.rpath, path.Dir(cur)), item.inherited...)
 		searchDirs := append(append([]string{}, inherited...), expandOrigin(info.runpath, path.Dir(cur))...)
 		for _, dir := range defaultLibDirs {
-			if platform == "linux/arm64" && strings.Contains(dir, "x86_64") || platform == "linux/amd64" && strings.Contains(dir, "aarch64") {
+			if w.platform == "linux/arm64" && strings.Contains(dir, "x86_64") || w.platform == "linux/amd64" && strings.Contains(dir, "aarch64") {
 				continue
 			}
 			searchDirs = append(searchDirs, dir)
@@ -415,8 +468,8 @@ func (c *containerFS) elfClosure(binPath string) ([]string, error) {
 			for _, soname := range []string{"libgcc_s.so.1", "libnss_dns.so.2", "libnss_files.so.2"} {
 				for _, dir := range searchDirs {
 					candidate := path.Join(dir, soname)
-					if _, err := c.resolve(candidate); err == nil {
-						queue = append(queue, pending{guest: candidate, inherited: inherited})
+					if _, err := w.c.resolve(candidate); err == nil {
+						helpers = append(helpers, closureItem{guest: candidate, inherited: inherited})
 						break
 					}
 				}
@@ -429,20 +482,35 @@ func (c *containerFS) elfClosure(binPath string) ([]string, error) {
 			} else {
 				for _, dir := range searchDirs {
 					p := path.Join(dir, soname)
-					if _, err := c.resolve(p); err == nil {
+					if _, err := w.c.resolve(p); err == nil {
 						candidate = p
 						break
 					}
 				}
 			}
 			if candidate == "" {
-				return nil, fmt.Errorf("%s: missing dependency %s", cur, soname)
+				return nil, fmt.Errorf("%s: %w %s", cur, errMissingDependency, soname)
 			}
-			queue = append(queue, pending{guest: candidate, inherited: inherited})
+			queue = append(queue, closureItem{guest: candidate, inherited: inherited})
 		}
 	}
-	return result, nil
+	return helpers, nil
 }
+
+// errNotInImage and errMissingDependency report a file the closure needs
+// that the image does not hold.
+var (
+	errNotInImage        = errors.New("not found in image")
+	errMissingDependency = errors.New("missing dependency")
+)
+
+// foreignELFError reports a well-formed ELF that Linux on x86_64 or arm64
+// does not load as a program or shared library: another class, ABI, type or
+// machine. ValidateFiles treats such a file as data; one that does not parse
+// at all is corrupt and is not.
+type foreignELFError string
+
+func (e foreignELFError) Error() string { return string(e) }
 
 // elfInfo is the subset of ELF dynamic metadata needed to walk a binary's
 // shared-library closure.
@@ -470,13 +538,13 @@ func readELFInfoAt(r io.ReaderAt) (*elfInfo, error) {
 	defer func() { _ = f.Close() }()
 
 	if f.Class != elf.ELFCLASS64 || f.Data != elf.ELFDATA2LSB {
-		return nil, fmt.Errorf("requires little-endian ELF64")
+		return nil, foreignELFError("requires little-endian ELF64")
 	}
 	if f.OSABI != elf.ELFOSABI_NONE && f.OSABI != elf.ELFOSABI_LINUX {
-		return nil, fmt.Errorf("unsupported ELF ABI %s", f.OSABI)
+		return nil, foreignELFError(fmt.Sprintf("unsupported ELF ABI %s", f.OSABI))
 	}
 	if f.Type != elf.ET_EXEC && f.Type != elf.ET_DYN {
-		return nil, fmt.Errorf("ELF is not executable or a shared library")
+		return nil, foreignELFError("ELF is not executable or a shared library")
 	}
 	info := &elfInfo{}
 	switch f.Machine {
@@ -485,7 +553,7 @@ func readELFInfoAt(r io.ReaderAt) (*elfInfo, error) {
 	case elf.EM_X86_64:
 		info.platform = "linux/amd64"
 	default:
-		return nil, fmt.Errorf("unsupported ELF architecture %s", f.Machine)
+		return nil, foreignELFError(fmt.Sprintf("unsupported ELF architecture %s", f.Machine))
 	}
 	for _, p := range f.Progs {
 		if p.Type != elf.PT_INTERP {

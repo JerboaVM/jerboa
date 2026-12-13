@@ -181,10 +181,15 @@ func (s *Server) systemDF() api.SystemDF {
 				u.Reclaimable += size
 			}
 		}
+		// Prune leaves a staging directory alone for leftoverGrace, so df
+		// counts it as reclaimable only once prune would take it.
+		cutoff := time.Now().Add(-leftoverGrace)
 		for _, dir := range s.volStore.Staging() {
 			size := fileUsage(dir)
 			u.Bytes += size
-			u.Reclaimable += size
+			if info, err := os.Stat(dir); err == nil && !info.ModTime().After(cutoff) {
+				u.Reclaimable += size
+			}
 		}
 		out.Usage = append(out.Usage, u)
 	}
@@ -203,6 +208,11 @@ func (s *Server) systemDF() api.SystemDF {
 	if s.recipes != nil {
 		u := api.SystemUsage{Kind: "build-cache"}
 		keep, known := s.recipeBlobsInUse()
+		// Prune keeps a blob written or reused in the last recipeBlobGrace
+		// (a build in progress may not have referenced it yet), so df does
+		// not count it as reclaimable before then either: what df reports is
+		// what `jerboa system prune` frees now.
+		cutoff := time.Now().Add(-recipeBlobGrace)
 		entries, _ := os.ReadDir(s.recipes.Root())
 		for _, e := range entries {
 			info, err := e.Info()
@@ -215,9 +225,10 @@ func (s *Server) systemDF() api.SystemDF {
 			if _, isBlob := cas.ParseDigest(cas.Prefix + e.Name()); !known || !isBlob {
 				continue
 			}
-			if keep[cas.Prefix+e.Name()] {
+			switch {
+			case keep[cas.Prefix+e.Name()]:
 				u.Active++
-			} else {
+			case !info.ModTime().After(cutoff):
 				u.Reclaimable += size
 			}
 		}

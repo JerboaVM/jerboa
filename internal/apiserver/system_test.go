@@ -22,6 +22,7 @@ import (
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/image"
 	"github.com/AitorConS/jerboa/internal/network"
+	"github.com/AitorConS/jerboa/internal/registry/cas"
 	"github.com/AitorConS/jerboa/internal/snapshot"
 	"github.com/AitorConS/jerboa/internal/vm"
 	"github.com/AitorConS/jerboa/internal/volume"
@@ -877,4 +878,44 @@ func TestHumanBytesAndPlural(t *testing.T) {
 	assert.Equal(t, "1 image", plural(1, "image", "images"))
 	assert.Equal(t, "0 images", plural(0, "image", "images"))
 	assert.Equal(t, "2 images", plural(2, "image", "images"))
+}
+
+// df counts as reclaimable what `system prune` removes now, no more: the
+// review of 0.1.0 saw df report gigabytes of build cache that prune then left
+// in place for an hour (recipeBlobGrace).
+func TestSystemDF_ReclaimableIsWhatPruneRemoves(t *testing.T) {
+	e := newSysEnv(t)
+	blobs, err := cas.New(filepath.Join(e.root, "blobs"))
+	require.NoError(t, err)
+	e.s.recipes = blobs
+	fresh, err := blobs.PutBytes([]byte(strings.Repeat("a build in progress ", 3000)))
+	require.NoError(t, err)
+	old, err := blobs.PutBytes([]byte(strings.Repeat("left by a removed image ", 3000)))
+	require.NoError(t, err)
+	oldPath, err := blobs.Path(old)
+	require.NoError(t, err)
+	past := time.Now().Add(-2 * recipeBlobGrace)
+	require.NoError(t, os.Chtimes(oldPath, past, past))
+
+	staging := filepath.Join(e.root, "volumes", ".create-new")
+	require.NoError(t, os.MkdirAll(staging, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(staging, "disk.img"), make([]byte, 40000), 0o600))
+
+	cache := e.usage("build-cache")
+	assert.Equal(t, 2, cache.Count)
+	volumes := e.usage("volumes")
+	assert.Positive(t, volumes.Bytes, "the staging directory is counted")
+	assert.Zero(t, volumes.Reclaimable, "a staging directory younger than leftoverGrace is not removed")
+
+	res := e.prune(api.SystemPruneParams{})
+	var freed int64
+	for _, it := range res.Removed {
+		if it.Kind == "build-cache" {
+			freed += it.Bytes
+		}
+	}
+	assert.Len(t, names(res, "build-cache"), 1, "only the old blob goes")
+	assert.Equal(t, cache.Reclaimable, freed, "df said what prune frees")
+	assert.True(t, blobs.Has(fresh))
+	assert.True(t, exists(staging))
 }
