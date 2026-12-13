@@ -290,7 +290,7 @@ func injectResolvConf(cfg *BuildConfig) (cleanup func(), err error) {
 // os/user, getpwuid for the home directory, thttpd -u root, dolt, influxdb,
 // wasmer) and stop when the lookup fails. The kernel itself reads neither.
 const (
-	passwd = "root:x:0:0:root:/root:/bin/nobash\n"
+	passwd = "root:x:0:0:root:/root:/bin/nobash\n" //nolint:gosec // G101: a passwd entry with no password ("x"), not a credential
 	group  = "root:x:0:\n"
 )
 

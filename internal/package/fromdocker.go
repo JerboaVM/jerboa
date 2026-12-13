@@ -254,7 +254,7 @@ func (c *containerFS) resolveEntry(p string, allowDir bool) (string, error) {
 			// An unrecorded intermediate component is treated as a plain directory
 			// (some exports omit directory entries); only a missing leaf is fatal.
 			if i == len(work)-1 {
-				return "", fmt.Errorf("%q not found in image", cur)
+				return "", fmt.Errorf("%q %w", cur, errNotInImage)
 			}
 			out = append(out, part)
 			continue
@@ -290,7 +290,7 @@ func (c *containerFS) resolveEntry(p string, allowDir bool) (string, error) {
 	final := "/" + strings.Join(out, "/")
 	entry, ok := c.entry(final)
 	if !ok {
-		return "", fmt.Errorf("%q not found in image", final)
+		return "", fmt.Errorf("%q %w", final, errNotInImage)
 	}
 	if entry.typeflag != tar.TypeReg && (!allowDir || entry.typeflag != tar.TypeDir) {
 		return "", fmt.Errorf("%q is not a regular file", final)
@@ -383,6 +383,12 @@ func (c *containerFS) elfClosure(binPath string) ([]string, error) {
 			trial.seen[k] = true
 		}
 		if _, err := trial.walk([]closureItem{h}); err != nil {
+			// Only a file the package does not ship is tolerated: a helper
+			// for another architecture, or one that cannot be read or
+			// parsed, is a broken package and fails as before.
+			if !errors.Is(err, errNotInImage) && !errors.Is(err, errMissingDependency) {
+				return nil, err
+			}
 			slog.Warn("leaving out a library glibc loads at run time: its dependencies are not in the image",
 				"library", h.guest, "err", err)
 			continue
@@ -483,13 +489,28 @@ func (w *closureWalk) walk(queue []closureItem) ([]closureItem, error) {
 				}
 			}
 			if candidate == "" {
-				return nil, fmt.Errorf("%s: missing dependency %s", cur, soname)
+				return nil, fmt.Errorf("%s: %w %s", cur, errMissingDependency, soname)
 			}
 			queue = append(queue, closureItem{guest: candidate, inherited: inherited})
 		}
 	}
 	return helpers, nil
 }
+
+// errNotInImage and errMissingDependency report a file the closure needs
+// that the image does not hold.
+var (
+	errNotInImage        = errors.New("not found in image")
+	errMissingDependency = errors.New("missing dependency")
+)
+
+// foreignELFError reports a well-formed ELF that Linux on x86_64 or arm64
+// does not load as a program or shared library: another class, ABI, type or
+// machine. ValidateFiles treats such a file as data; one that does not parse
+// at all is corrupt and is not.
+type foreignELFError string
+
+func (e foreignELFError) Error() string { return string(e) }
 
 // elfInfo is the subset of ELF dynamic metadata needed to walk a binary's
 // shared-library closure.
@@ -517,13 +538,13 @@ func readELFInfoAt(r io.ReaderAt) (*elfInfo, error) {
 	defer func() { _ = f.Close() }()
 
 	if f.Class != elf.ELFCLASS64 || f.Data != elf.ELFDATA2LSB {
-		return nil, fmt.Errorf("requires little-endian ELF64")
+		return nil, foreignELFError("requires little-endian ELF64")
 	}
 	if f.OSABI != elf.ELFOSABI_NONE && f.OSABI != elf.ELFOSABI_LINUX {
-		return nil, fmt.Errorf("unsupported ELF ABI %s", f.OSABI)
+		return nil, foreignELFError(fmt.Sprintf("unsupported ELF ABI %s", f.OSABI))
 	}
 	if f.Type != elf.ET_EXEC && f.Type != elf.ET_DYN {
-		return nil, fmt.Errorf("ELF is not executable or a shared library")
+		return nil, foreignELFError("ELF is not executable or a shared library")
 	}
 	info := &elfInfo{}
 	switch f.Machine {
@@ -532,7 +553,7 @@ func readELFInfoAt(r io.ReaderAt) (*elfInfo, error) {
 	case elf.EM_X86_64:
 		info.platform = "linux/amd64"
 	default:
-		return nil, fmt.Errorf("unsupported ELF architecture %s", f.Machine)
+		return nil, foreignELFError(fmt.Sprintf("unsupported ELF architecture %s", f.Machine))
 	}
 	for _, p := range f.Progs {
 		if p.Type != elf.PT_INTERP {

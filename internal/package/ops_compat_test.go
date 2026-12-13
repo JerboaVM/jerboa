@@ -59,3 +59,15 @@ func TestValidateFiles_RefusesPackageWithOnlyForeignELF(t *testing.T) {
 	// Files that are not ELF at all say nothing about the platform.
 	require.NoError(t, ValidateFiles([]File{{HostPath: readme, GuestPath: "README"}}, "linux/amd64"))
 }
+
+// A file that starts like an ELF but does not parse is corrupt, not data for
+// another platform: it fails the build even next to native ELF files.
+func TestValidateFiles_RefusesCorruptELF(t *testing.T) {
+	root := t.TempDir()
+	native := putFixture(t, root, "app", []byte(elfVariant(elf.EM_X86_64, elf.ET_EXEC, elf.ELFOSABI_NONE)))
+	corrupt := putFixture(t, root, "lib.so", []byte{0x7f, 'E', 'L', 'F', 2, 1, 1, 0, 0})
+	err := ValidateFiles([]File{{HostPath: native, GuestPath: "app"}, {HostPath: corrupt, GuestPath: "lib/lib.so"}}, "linux/amd64")
+	require.Error(t, err)
+	require.NotErrorIs(t, err, ErrPlatformMismatch)
+	require.ErrorContains(t, err, "/lib/lib.so")
+}

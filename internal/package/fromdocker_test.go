@@ -95,6 +95,13 @@ func TestELFClosureSkipsHelperWithMissingDependency(t *testing.T) {
 	require.Contains(t, got, "/"+lib+"libnss_dns.so.2")
 	require.Contains(t, got, "/"+lib+"libresolv.so.2")
 
+	// A helper that is there but broken is not left out: an arm64
+	// libnss_dns.so.2 in an x86_64 package fails the build as before.
+	contents[lib+"libnss_dns.so.2"] = string(syntheticELF(elf.EM_AARCH64, "", nil, ""))
+	_, err = syntheticTarFS(t, contents).elfClosure("/haproxy")
+	require.ErrorContains(t, err, "mixed architectures")
+	contents[lib+"libnss_dns.so.2"] = string(syntheticELF(elf.EM_X86_64, "", nil, ""))
+
 	contents["haproxy"] = string(syntheticELF(elf.EM_X86_64, "", []string{"libc.so.6", "libpcre.so.3"}, ""))
 	_, err = syntheticTarFS(t, contents).elfClosure("/haproxy")
 	require.ErrorContains(t, err, "missing dependency libpcre.so.3")

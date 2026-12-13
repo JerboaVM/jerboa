@@ -175,7 +175,8 @@ func ValidateFiles(files []File, platform string) error {
 // checkELFPlatform reports whether the file at hostPath is an ELF that
 // platform loads (an executable or shared library for it). For an ELF that
 // is not, it returns why, wrapping ErrPlatformMismatch; a file that is not
-// ELF returns neither.
+// ELF returns neither, and one that starts like an ELF but does not parse is
+// an error of its own.
 func checkELFPlatform(hostPath, guestPath, platform string) (bool, error) {
 	f, err := os.Open(hostPath) //nolint:gosec // package store and build context paths
 	if err != nil {
@@ -187,8 +188,12 @@ func checkELFPlatform(hostPath, guestPath, platform string) (bool, error) {
 		return false, nil
 	}
 	info, err := readELFInfoAt(f)
-	if err != nil {
+	var foreign foreignELFError
+	if errors.As(err, &foreign) {
 		return false, fmt.Errorf("%w: /%s: %w", ErrPlatformMismatch, guestPath, err)
+	}
+	if err != nil {
+		return false, fmt.Errorf("/%s: %w", guestPath, err)
 	}
 	if info.platform != platform {
 		return false, fmt.Errorf("%w: /%s: platform %s conflicts with %s", ErrPlatformMismatch, guestPath, info.platform, platform)
