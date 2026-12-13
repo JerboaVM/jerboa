@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -773,10 +774,16 @@ type File struct {
 }
 
 // ExtractedFiles returns the files inside an extracted ops package as File
-// entries with proper guest paths. Files inside sysroot/ get their sysroot-
-// relative path as the guest path; top-level files use their basename.
-// Build-only subtrees (static libs, test suites, etc.) are excluded to keep
-// the image lean — see runtimeBloatDir for the full list.
+// entries with proper guest paths, chosen the way ops chooses them (lepton
+// BuildPackageManifest): everything under sysroot/ at its sysroot-relative
+// path, plus the program the package.manifest names at the package top, at
+// /<binary>. Nothing else outside sysroot/ goes into the image: packages ship
+// a README.md, a config.json, a .git directory or a data/ tree beside
+// sysroot/ that ops never copies, and placing them at the image root made
+// them collide with sysroot files of the same name (eyberg/tomcat and
+// eyberg/drupal ship README.md in both places, eyberg/coroot ships two
+// db.sqlite under data/). Build-only subtrees (static libs, test suites, etc.)
+// are excluded to keep the image lean — see runtimeBloatDir for the full list.
 func (s *OpsStore) ExtractedFiles(namespace, name, version string) ([]File, error) {
 	if err := validateOpsRef(namespace, name, version); err != nil {
 		return nil, err
@@ -785,6 +792,14 @@ func (s *OpsStore) ExtractedFiles(namespace, name, version string) ([]File, erro
 	realDir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return nil, fmt.Errorf("ops list files %s/%s %s: %w", namespace, name, version, err)
+	}
+	// A missing or malformed manifest names no program: the image then holds
+	// sysroot/ only, and the build reports that it has no program to run.
+	topProgram := ""
+	if cfg, cfgErr := s.LoadPackageManifest(namespace, name, version); cfgErr == nil {
+		topProgram = cfg.TopLevelProgram()
+	} else {
+		slog.Warn("ops list files: no usable package.manifest, taking sysroot/ only", "package", namespace+"/"+name+":"+version, "err", cfgErr)
 	}
 	var files []File
 
@@ -799,13 +814,17 @@ func (s *OpsStore) ExtractedFiles(namespace, name, version string) ([]File, erro
 		}
 		rel = filepath.ToSlash(rel)
 
+		inSysroot := strings.HasPrefix(rel, "sysroot/")
 		if d.IsDir() {
+			if rel != "." && rel != "sysroot" && !inSysroot {
+				return fs.SkipDir
+			}
 			if runtimeBloatDir(rel) {
 				return fs.SkipDir
 			}
 			// Emit empty sysroot directories so mkfs creates them in the image.
 			// Non-empty dirs are implicitly created when their files are added.
-			if strings.HasPrefix(rel, "sysroot/") {
+			if inSysroot {
 				entries, readErr := os.ReadDir(path)
 				if readErr == nil && len(entries) == 0 {
 					guestPath := strings.TrimPrefix(rel, "sysroot/")
@@ -832,11 +851,13 @@ func (s *OpsStore) ExtractedFiles(namespace, name, version string) ([]File, erro
 			return nil
 		}
 
-		var guestPath string
-		if strings.HasPrefix(rel, "sysroot/") {
-			guestPath = strings.TrimPrefix(rel, "sysroot/")
-		} else {
-			guestPath = filepath.Base(rel)
+		guestPath := strings.TrimPrefix(rel, "sysroot/")
+		if !inSysroot {
+			// Only the program leaves the package top for the image; the
+			// directory walk above already skipped every other subtree.
+			if topProgram == "" || rel != topProgram {
+				return nil
+			}
 		}
 
 		hostPath := path
@@ -1042,6 +1063,28 @@ type OpsPackageManifestConfig struct {
 	Args    []string          `json:"Args"`
 	Version string            `json:"Version"`
 	Env     map[string]string `json:"Env"`
+}
+
+// TopLevelProgram returns the name of the file at the package top that ops
+// puts into the image as the program, or "" when the program lives inside
+// sysroot/. ops copies "/<binary>" from the package top when Program is
+// relative ("postgresql_11.3.0/postgres"), and nothing when it is an absolute
+// path into sysroot/ ("/usr/lib/jvm/.../java"). A manifest with no Program is
+// run from Args[0] (see loadOpsProgramDefaults), so a relative Args[0] names
+// the top-level file instead.
+func (c *OpsPackageManifestConfig) TopLevelProgram() string {
+	prog := c.Program
+	if prog == "" && len(c.Args) > 0 {
+		prog = c.Args[0]
+	}
+	if prog == "" || strings.HasPrefix(prog, "/") {
+		return ""
+	}
+	base := path.Base(prog)
+	if base == "." || base == ".." || base == "/" {
+		return ""
+	}
+	return base
 }
 
 // LoadPackageManifest reads and parses the package.manifest from an extracted

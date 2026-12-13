@@ -204,6 +204,10 @@ sources exist:
   `<namespace>/<name>:<version>` (e.g. `eyberg/postgresql:11.3.0`). Ops
   packages ship a `sysroot/` tree (libraries, data files) that is preserved
   in the image, and a `package.manifest` describing how to start the program.
+  As under ops, the image gets that `sysroot/` tree and the program the
+  manifest names (`<name>_<version>/<binary>` lands at `/<binary>`), and
+  nothing else from the package: a `README.md`, `config.json` or `data/`
+  directory next to `sysroot/` stays out.
 - **`jerboa`**: the first-party index, the recommended source: packages
   built in Jerboa's CI from upstream releases (source or the project's own
   binaries), for linux/amd64 and linux/arm64, with the defaults of the

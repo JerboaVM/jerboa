@@ -97,6 +97,16 @@ upgraded in place: their history is in the git history of this file.
     do, and a program run as root gets `HOME=/root` unless something sets
     `HOME`. Programs that look their user up (influxdb, dolt, thttpd `-u
     root`, wasmer) stopped at start without them.
+  - An image holds the package's `sysroot/` and the program its
+    `package.manifest` names, and nothing else from the package, as ops builds
+    it. Jerboa also put every other file of the package at `/<file name>`,
+    where it collided with a `sysroot/` file of the same name, and the build
+    failed with `different content collides at /README.md` (tomcat, drupal,
+    gatsby, roundcube, vtiger), `/db.sqlite` (coroot) or `/HEAD` (coldframe).
+    A `README.md`, `config.json`, `.git` or `data/` beside `sysroot/` no
+    longer reaches the image, so an image built from such a package gets a
+    new digest, and a `[program] path` naming one of those files must name
+    a file in `sysroot/` instead.
   An image built from the same input therefore gets a new digest.
 - **`jerboa system df` counts as reclaimable only what `jerboa system
   prune` removes now.** Build cache written or reused in the last hour, which

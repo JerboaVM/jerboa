@@ -286,6 +286,7 @@ func setupOpsResolveServer(t *testing.T, list pkg.OpsPackageList, archives map[s
 
 func TestResolveOpsPackages_DownloadExtractList(t *testing.T) {
 	archiveData := createOpsResolveArchive(t, map[string]string{
+		"package.manifest":                     `{"Program":"node_v16.5.0/node","Version":"v16.5.0"}`,
 		"sysroot/lib/x86_64-linux-gnu/libc.so": "libc content",
 		"node":                                 "fake elf binary",
 	})
@@ -315,6 +316,7 @@ func TestResolveOpsPackages_DownloadExtractList(t *testing.T) {
 		require.NoError(t, statErr, "host file should exist: %s", f.HostPath)
 	}
 	require.True(t, guestPaths["lib/x86_64-linux-gnu/libc.so"])
+	require.True(t, guestPaths["node"], "the program named by package.manifest is at the image root")
 }
 
 func TestResolveOpsPackages_NotFound(t *testing.T) {
@@ -331,7 +333,8 @@ func TestResolveOpsPackages_NotFound(t *testing.T) {
 
 func TestResolveOpsPackages_AlreadyDownloaded(t *testing.T) {
 	archiveData := createOpsResolveArchive(t, map[string]string{
-		"node": "fake elf binary",
+		"package.manifest": `{"Program":"node_v16.5.0/node","Version":"v16.5.0"}`,
+		"node":             "fake elf binary",
 	})
 
 	h := sha256.Sum256(archiveData)
