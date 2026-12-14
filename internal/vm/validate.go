@@ -5,6 +5,7 @@ package vm
 import (
 	"fmt"
 	"net"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -137,6 +138,17 @@ func validateVMConfig(cfg Config) error {
 		}
 		if vol.GuestPath != "" && (!strings.HasPrefix(vol.GuestPath, "/") || hasBootArgUnsafe(vol.GuestPath)) {
 			return fmt.Errorf("validate config: Volumes[%d] GuestPath %q must be an absolute path without whitespace or control characters", i, vol.GuestPath)
+		}
+	}
+
+	for i, share := range cfg.SharedFolders {
+		if !filepath.IsAbs(share.HostPath) || strings.ContainsAny(share.HostPath, "\x00\n\r") {
+			return fmt.Errorf("validate config: SharedFolders[%d] HostPath %q must be an absolute path", i, share.HostPath)
+		}
+		// The guest path reaches the guest in Spark's "mounts" file as
+		// virtfs<N>:/path, one per line.
+		if !strings.HasPrefix(share.GuestPath, "/") || hasBootArgUnsafe(share.GuestPath) {
+			return fmt.Errorf("validate config: SharedFolders[%d] GuestPath %q must be an absolute path without whitespace or control characters", i, share.GuestPath)
 		}
 	}
 

@@ -604,6 +604,11 @@ func (m *FirecrackerManager) SnapshotRemove(name string) error {
 }
 
 func snapshotEligible(c Config, caps fcCapabilities) error {
+	// The VMM's 9p server holds the guest's open files as host descriptors,
+	// which no snapshot can carry, and the folder itself is the host's.
+	if len(c.SharedFolders) > 0 {
+		return fmt.Errorf("%w: the VM shares host folders live; snapshot a VM whose folders are volumes (-v DIR:/path:copy or a named volume)", ErrSnapshotUnsupported)
+	}
 	if c.NetworkName == "" {
 		return fmt.Errorf("%w: v1 snapshots require a VM attached to a named Jerboa network", ErrSnapshotUnsupported)
 	}

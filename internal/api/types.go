@@ -60,6 +60,15 @@ type PortMapSpec struct {
 }
 
 // VolumeMountSpec is the wire representation of a volume mount.
+// SharedFolderSpec is a host directory the VM sees live (virtio-9p): what
+// either side changes, the other sees at once.
+type SharedFolderSpec struct {
+	// HostPath is absolute, as the daemon sees it.
+	HostPath  string `json:"host_path"`
+	GuestPath string `json:"guest_path"`
+	ReadOnly  bool   `json:"read_only,omitempty"`
+}
+
 type VolumeMountSpec struct {
 	// Name is resolved by the daemon, which fills in DiskPath; a request
 	// without a Name is refused.
@@ -97,8 +106,11 @@ type RunParams struct {
 	Name           string            `json:"name,omitempty"`
 	AutoRemove     bool              `json:"auto_remove,omitempty"`
 	Volumes        []VolumeMountSpec `json:"volumes,omitempty"`
-	Attach         bool              `json:"attach,omitempty"`
-	IPAddress      string            `json:"ip_address,omitempty"`
+	// SharedFolders are host directories the VM sees live. Only a daemon
+	// whose DaemonInfo.SharedFolders is true reads them.
+	SharedFolders []SharedFolderSpec `json:"shared_folders,omitempty"`
+	Attach        bool               `json:"attach,omitempty"`
+	IPAddress     string             `json:"ip_address,omitempty"`
 	// StaticIP records whether the client explicitly chose the address. All supplied addresses are reserved by the daemon.
 	StaticIP    bool             `json:"static_ip,omitempty"`
 	GatewayIP   string           `json:"gateway_ip,omitempty"`
@@ -174,30 +186,31 @@ type AttachResult struct {
 
 // VMDetail is the full serialisable representation of a VM.
 type VMDetail struct {
-	Architecture    string            `json:"architecture,omitempty"`
-	Emulated        bool              `json:"emulated,omitempty"`
-	ID              string            `json:"id"`
-	State           string            `json:"state"`
-	Image           string            `json:"image"`
-	Name            string            `json:"name,omitempty"`
-	Memory          string            `json:"memory"`
-	CPUs            int               `json:"cpus"`
-	Ports           []PortMapSpec     `json:"ports,omitempty"`
-	Env             []string          `json:"env,omitempty"`
-	Volumes         []VolumeMountSpec `json:"volumes,omitempty"`
-	IPAddress       string            `json:"ip_address,omitempty"`
-	GatewayIP       string            `json:"gateway_ip,omitempty"`
-	CreatedAt       string            `json:"created_at"`
-	StartedAt       *string           `json:"started_at,omitempty"`
-	StoppedAt       *string           `json:"stopped_at,omitempty"`
-	DaemonRecovered bool              `json:"daemon_recovered,omitempty"`
-	Health          string            `json:"health,omitempty"`
-	RestartCount    int               `json:"restart_count,omitempty"`
-	RestartPolicy   string            `json:"restart_policy,omitempty"`
-	DiskIOPS        uint64            `json:"disk_iops,omitempty"`
-	DiskBPS         int64             `json:"disk_bps,omitempty"`
-	DiskIOEngine    string            `json:"disk_io_engine,omitempty"`
-	VolumeCache     string            `json:"volume_cache,omitempty"`
+	Architecture    string             `json:"architecture,omitempty"`
+	Emulated        bool               `json:"emulated,omitempty"`
+	ID              string             `json:"id"`
+	State           string             `json:"state"`
+	Image           string             `json:"image"`
+	Name            string             `json:"name,omitempty"`
+	Memory          string             `json:"memory"`
+	CPUs            int                `json:"cpus"`
+	Ports           []PortMapSpec      `json:"ports,omitempty"`
+	Env             []string           `json:"env,omitempty"`
+	Volumes         []VolumeMountSpec  `json:"volumes,omitempty"`
+	SharedFolders   []SharedFolderSpec `json:"shared_folders,omitempty"`
+	IPAddress       string             `json:"ip_address,omitempty"`
+	GatewayIP       string             `json:"gateway_ip,omitempty"`
+	CreatedAt       string             `json:"created_at"`
+	StartedAt       *string            `json:"started_at,omitempty"`
+	StoppedAt       *string            `json:"stopped_at,omitempty"`
+	DaemonRecovered bool               `json:"daemon_recovered,omitempty"`
+	Health          string             `json:"health,omitempty"`
+	RestartCount    int                `json:"restart_count,omitempty"`
+	RestartPolicy   string             `json:"restart_policy,omitempty"`
+	DiskIOPS        uint64             `json:"disk_iops,omitempty"`
+	DiskBPS         int64              `json:"disk_bps,omitempty"`
+	DiskIOEngine    string             `json:"disk_io_engine,omitempty"`
+	VolumeCache     string             `json:"volume_cache,omitempty"`
 	// Warnings are non-fatal runtime conditions detected after start, e.g. a
 	// volume whose mount point does not exist in the image (so it never mounted).
 	Warnings []string `json:"warnings,omitempty"`
@@ -229,6 +242,9 @@ type DaemonInfo struct {
 	// Templates is true when Image.Build applies BuildParams' Templates and
 	// a run renders them.
 	Templates bool
+	// SharedFolders is true when the daemon's VMM shares host folders live
+	// (run -v DIR:/path).
+	SharedFolders bool
 }
 
 // ProtoVersion is the wire protocol version this build speaks. Client and daemon

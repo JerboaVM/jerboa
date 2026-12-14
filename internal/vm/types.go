@@ -53,6 +53,17 @@ var validTransitions = map[State][]State{
 }
 
 // VolumeMount describes a volume attached to a VM.
+// SharedFolder is a host directory the VM sees live, over virtio-9p: what
+// either side changes, the other sees at once. The guest writes as the user
+// the daemon runs as.
+type SharedFolder struct {
+	// HostPath is the absolute, resolved path of the directory.
+	HostPath string
+	// GuestPath is where the guest mounts it.
+	GuestPath string
+	ReadOnly  bool
+}
+
 type VolumeMount struct {
 	// DiskPath is the absolute path to the raw disk image on the host.
 	DiskPath string
@@ -176,6 +187,8 @@ type Config struct {
 	Name string
 	// Volumes is the list of additional disk images to attach to the VM.
 	Volumes []VolumeMount
+	// SharedFolders are host directories shared live with the VM.
+	SharedFolders []SharedFolder `json:",omitempty"`
 	// Attach when true, creates a pipe for streaming serial console output.
 	Attach bool
 	// IPAddress is the static IP address to assign to the VM. Requires TAP

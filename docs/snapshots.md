@@ -33,6 +33,10 @@ then:
 - `this Spark build does not offer snapshots on this host`: the VM's Spark
   supervisor does not say `"snapshots": true` in its API's `/capabilities`.
   Asked when a snapshot is created, before the VM is paused.
+- `the VM shares host folders live`: a VM run with `-v DIR:/path` (or a
+  compose service with a host folder). What its guest holds open in the
+  folder belongs to the host and cannot be captured. A folder copied with
+  `-v DIR:/path:copy` is a volume, and is snapshotted like one.
 - `cannot restore a VM's volumes in place`: the Spark that would restore a VM
   with volumes does not say `"snapshot_drive_overrides": true` (Spark 0.2.0
   and later do). Asked before the snapshot is loaded; the VM stays stopped.
