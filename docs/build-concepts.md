@@ -425,9 +425,10 @@ them; the passwords are secret (see [templates](#configuration-templates)).
   that the new account logs in, and, when the user is another one, takes the
   first account's password away. The password is sent as a SCRAM-SHA-256
   verifier made by the daemon: it never reaches the server, its log or its
-  statement statistics. When the `[init]` account no longer logs in, the
-  data directory was initialized before (by hand, or with another password)
-  and is left as it was.
+  statement statistics. When the server rejects the `[init]` account's
+  password, the data directory was initialized before (by hand, or with
+  another password) and is left as it was; any other refusal (no
+  `pg_hba.conf` entry, say) fails the run and records nothing.
 - **MySQL.** The statements (`ALTER USER root`, `CREATE DATABASE`,
   `CREATE USER`, `GRANT`) are written to `/.jerboa/config/.init.sql` on the
   initialization boot's own configuration volume, and the image runs them

@@ -111,8 +111,12 @@ type fakePostgres struct {
 	mu      sync.Mutex
 	queries []string
 	logins  []string
-	// passwords by user; a user missing here is refused.
+	// passwords by user; a user missing here is refused, with SQLSTATE
+	// refusal.
 	passwords map[string]string
+	refusal   string
+	// delay is how long each statement takes.
+	delay time.Duration
 }
 
 func startFakePostgres(t *testing.T, passwords map[string]string) *fakePostgres {
@@ -120,7 +124,7 @@ func startFakePostgres(t *testing.T, passwords map[string]string) *fakePostgres 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ln.Close() })
-	f := &fakePostgres{addr: ln.Addr().String(), passwords: passwords}
+	f := &fakePostgres{addr: ln.Addr().String(), passwords: passwords, refusal: "28P01"}
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -164,7 +168,7 @@ func (f *fakePostgres) serve(c net.Conn) {
 	want, ok := f.passwords[user]
 	f.mu.Unlock()
 	if typ != 'p' || !ok || strings.TrimRight(string(body), "\x00") != want {
-		send('E', []byte("SFATAL\x00C28P01\x00Mpassword authentication failed\x00\x00"))
+		send('E', []byte("SFATAL\x00C"+f.refusal+"\x00Mauthentication failed\x00\x00"))
 		return
 	}
 	f.mu.Lock()
@@ -181,6 +185,7 @@ func (f *fakePostgres) serve(c net.Conn) {
 		body := make([]byte, n-4)
 		_, _ = io.ReadFull(r, body)
 		q := strings.TrimRight(string(body), "\x00")
+		time.Sleep(f.delay)
 		f.mu.Lock()
 		f.queries = append(f.queries, q)
 		// A new role logs in with the verifier's password as the fake
@@ -222,6 +227,36 @@ func TestRunPostgres_AlreadyInitialized(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, res.Applied)
 	require.Empty(t, f.queries)
+}
+
+// A refusal other than a wrong password (no pg_hba.conf entry) is the
+// image's [init] not matching its data: an error, not "initialized before",
+// which the daemon would record for good.
+func TestRunPostgres_OtherRefusal(t *testing.T) {
+	f := startFakePostgres(t, map[string]string{})
+	f.refusal = "28000"
+	p, err := NewPlan(pgInit, map[string]bool{"POSTGRES_PASSWORD": true}, imageconfig.Values{"POSTGRES_PASSWORD": "pw"})
+	require.NoError(t, err)
+	_, err = p.Run(context.Background(), f.addr, nil)
+	require.ErrorContains(t, err, "log in as postgres, the account [init] names")
+}
+
+// The statements have the whole initialization's time, not what was left
+// of the connection attempt that opened the session.
+func TestRunPostgres_SlowStatements(t *testing.T) {
+	prev := attemptTimeout
+	attemptTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { attemptTimeout = prev })
+	f := startFakePostgres(t, map[string]string{"postgres": "postgres", "app": "s3cret"})
+	f.delay = 200 * time.Millisecond
+	given := map[string]bool{"POSTGRES_PASSWORD": true, "POSTGRES_USER": true}
+	p, err := NewPlan(pgInit, given, imageconfig.Values{"POSTGRES_PASSWORD": "s3cret", "POSTGRES_USER": "app"})
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	res, err := p.Run(ctx, f.addr, nil)
+	require.NoError(t, err)
+	require.True(t, res.Applied)
 }
 
 // A server that never comes up, or whose VM stopped, is an error, not a
