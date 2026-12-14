@@ -257,8 +257,8 @@ func TestLoadAndWriteTree(t *testing.T) {
 	require.NotNil(t, img)
 	values, _, err := img.Spec.Resolve([]string{"PASSWORD=pw", "PORT=1"})
 	require.NoError(t, err)
-	out := t.TempDir()
-	n, err := img.WriteTree(out, values)
+	out := filepath.Join(t.TempDir(), "tree")
+	n, err := img.WriteTree(out, values, nil)
 	require.NoError(t, err)
 	data, err := os.ReadFile(filepath.Join(out, "etc", "app", "app.conf"))
 	require.NoError(t, err)
@@ -269,6 +269,30 @@ func TestLoadAndWriteTree(t *testing.T) {
 	require.NoError(t, os.Remove(hostPath(root, TemplatesDir+"/etc/app/app.conf")))
 	_, err = Load(context.Background(), readTree(root))
 	require.ErrorContains(t, err, "read the source of /etc/app/app.conf")
+}
+
+// An image whose spec is only [init] renders a tree all the same: empty
+// for PostgreSQL, the statements file for MySQL.
+func TestWriteTree_Init(t *testing.T) {
+	for _, engine := range []string{EnginePostgres, EngineMySQL} {
+		img := &Image{Spec: &Spec{Version: SpecVersion, Init: &Init{Engine: engine, Data: "/d", Port: 1, User: "u", Database: "d"}}}
+		out := filepath.Join(t.TempDir(), "tree")
+		n, err := img.WriteTree(out, nil, []byte("SELECT 1;"))
+		require.NoError(t, err)
+		entries, err := os.ReadDir(out)
+		require.NoError(t, err)
+		if engine == EnginePostgres {
+			require.Empty(t, entries)
+			require.Zero(t, n)
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(out, ".init.sql"))
+		require.NoError(t, err)
+		require.Equal(t, "SELECT 1;", string(data))
+		info, err := os.Stat(filepath.Join(out, ".init.sql"))
+		require.NoError(t, err)
+		require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	}
 }
 
 func TestRefs(t *testing.T) {

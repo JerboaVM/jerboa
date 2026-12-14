@@ -212,6 +212,10 @@ func (c *ctxReader) Read(p []byte) (int, error) {
 // by then; on Windows the rename fails, leaving the volume as it was, while
 // another process has the volume open, which the caller has ruled out.
 func (s *StagedDisk) Commit() error {
+	if err := clearInit(s.disk); err != nil {
+		_ = os.Remove(s.tmp)
+		return err
+	}
 	if err := os.Rename(s.tmp, s.disk); err != nil {
 		_ = os.Remove(s.tmp)
 		return fmt.Errorf("replace volume %s: %w", s.disk, err)

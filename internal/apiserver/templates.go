@@ -54,39 +54,62 @@ func (s *Server) imageTemplates(ctx context.Context, disk string) (*imageconfig.
 	return img, nil
 }
 
-// renderTemplates renders the templates of the image at disk with the
-// environment of a run. It returns the environment the program is to get
-// (without the secret variables) and the configuration volume to mount, or
-// nil when the image has no templates. The volume's disk is the run's own:
-// the caller removes it (removeConfigVolume) if the VM is not created. No
-// value reaches an error or a log.
-func (s *Server) renderTemplates(ctx context.Context, disk string, env []string) ([]string, *api.VolumeMountSpec, *api.RPCError) {
+// runTemplates is what an image's templates make of a run's environment.
+type runTemplates struct {
+	img    *imageconfig.Image // nil when the image has no templates
+	values imageconfig.Values
+	// given holds the variables the run set itself, not by default.
+	given map[string]bool
+	// env is the environment the program gets: without the secret variables.
+	env []string
+}
+
+// resolveTemplates reads the templates of the image at disk and resolves
+// them against the environment of a run. No value reaches an error.
+func (s *Server) resolveTemplates(ctx context.Context, disk string, env []string) (*runTemplates, *api.RPCError) {
 	img, err := s.imageTemplates(ctx, disk)
 	if err != nil {
-		return nil, nil, &api.RPCError{Code: -32000, Message: err.Error()}
+		return nil, &api.RPCError{Code: -32000, Message: err.Error()}
 	}
 	if img == nil {
-		return env, nil, nil
+		return &runTemplates{env: env}, nil
 	}
 	values, keep, err := img.Spec.Resolve(env)
 	if err != nil {
-		return nil, nil, &api.RPCError{Code: -32602, Message: err.Error()}
+		return nil, &api.RPCError{Code: -32602, Message: err.Error()}
 	}
+	given := map[string]bool{}
+	for _, kv := range env {
+		if k, _, ok := strings.Cut(kv, "="); ok {
+			if _, declared := img.Spec.Vars[k]; declared {
+				given[k] = true
+			}
+		}
+	}
+	return &runTemplates{img: img, values: values, given: given, env: keep}, nil
+}
+
+// makeConfigVolume renders the templates of img with values, and initSQL
+// for a MySQL image, on a read-only volume to mount at
+// imageconfig.ConfigDir. The volume's disk belongs to one VM: the caller
+// removes it (removeConfigVolume) if the VM is not created. No value
+// reaches an error or a log.
+func (s *Server) makeConfigVolume(ctx context.Context, img *imageconfig.Image, values imageconfig.Values, initSQL []byte) (*api.VolumeMountSpec, *api.RPCError) {
 	root := s.configVolumesRoot()
 	if root == "" {
-		return nil, nil, &api.RPCError{Code: -32000, Message: "this daemon has no data directory for the configuration of the image's templates"}
+		return nil, &api.RPCError{Code: -32000, Message: "this daemon has no data directory for the configuration of the image's templates"}
 	}
 	if err := os.MkdirAll(root, 0o700); err != nil {
-		return nil, nil, &api.RPCError{Code: -32000, Message: fmt.Sprintf("configuration volumes: %v", err)}
+		return nil, &api.RPCError{Code: -32000, Message: fmt.Sprintf("configuration volumes: %v", err)}
 	}
 	var id [6]byte
 	if _, err := rand.Read(id[:]); err != nil {
-		return nil, nil, &api.RPCError{Code: -32000, Message: fmt.Sprintf("configuration volume name: %v", err)}
+		return nil, &api.RPCError{Code: -32000, Message: fmt.Sprintf("configuration volume name: %v", err)}
 	}
 	name := configVolumePrefix + hex.EncodeToString(id[:])
 	dir := filepath.Join(root, name)
 	if err := os.Mkdir(dir, 0o700); err != nil {
-		return nil, nil, &api.RPCError{Code: -32000, Message: fmt.Sprintf("configuration volume: %v", err)}
+		return nil, &api.RPCError{Code: -32000, Message: fmt.Sprintf("configuration volume: %v", err)}
 	}
 	ok := false
 	defer func() {
@@ -97,9 +120,9 @@ func (s *Server) renderTemplates(ctx context.Context, disk string, env []string)
 	// The rendered files are staged in the volume's own private directory,
 	// never in a shared temporary one: they may hold secrets.
 	tree := filepath.Join(dir, "tree")
-	held, err := img.WriteTree(tree, values)
+	held, err := img.WriteTree(tree, values, initSQL)
 	if err != nil {
-		return nil, nil, &api.RPCError{Code: -32000, Message: err.Error()}
+		return nil, &api.RPCError{Code: -32000, Message: err.Error()}
 	}
 	diskPath := filepath.Join(dir, "disk.img")
 	size := (held + configVolumeSlack + 1<<20 - 1) &^ (1<<20 - 1)
@@ -109,13 +132,13 @@ func (s *Server) renderTemplates(ctx context.Context, disk string, env []string)
 		mkfsErr = fmt.Errorf("remove the rendered files: %w", err)
 	}
 	if mkfsErr != nil {
-		return nil, nil, &api.RPCError{Code: -32000, Message: fmt.Sprintf("configuration volume: %v", mkfsErr)}
+		return nil, &api.RPCError{Code: -32000, Message: fmt.Sprintf("configuration volume: %v", mkfsErr)}
 	}
 	if err := os.Chmod(diskPath, 0o600); err != nil {
-		return nil, nil, &api.RPCError{Code: -32000, Message: fmt.Sprintf("configuration volume: %v", err)}
+		return nil, &api.RPCError{Code: -32000, Message: fmt.Sprintf("configuration volume: %v", err)}
 	}
 	ok = true
-	return keep, &api.VolumeMountSpec{
+	return &api.VolumeMountSpec{
 		DiskPath:  diskPath,
 		GuestPath: imageconfig.ConfigDir,
 		ReadOnly:  true,

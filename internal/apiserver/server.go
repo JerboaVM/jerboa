@@ -28,6 +28,7 @@ import (
 
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/compose"
+	"github.com/AitorConS/jerboa/internal/dbinit"
 	"github.com/AitorConS/jerboa/internal/image"
 	"github.com/AitorConS/jerboa/internal/imageconfig"
 	"github.com/AitorConS/jerboa/internal/metrics"
@@ -55,6 +56,9 @@ type Server struct {
 	// burrow makes images and volumes for the Rust kernel; nil when the
 	// daemon has no burrow tool.
 	burrow image.BurrowFunc
+	// initDatabase initializes the database of a first run (dbinit.go);
+	// tests replace it.
+	initDatabase func(ctx context.Context, plan *dbinit.Plan, addr string, alive func() bool) (dbinit.Result, error)
 	// recipes holds image chunks and recipes; nil disables recording.
 	recipes *cas.Store
 	// registry turns on Image.Push and Image.Pull.
@@ -101,6 +105,21 @@ func (s *Server) createUnique(ctx context.Context, cfg vm.Config) (*vm.VM, error
 		}
 	}
 	return s.mgr.Create(ctx, cfg)
+}
+
+// nameTaken refuses a name a VM already has, as createUnique does.
+func (s *Server) nameTaken(name string) *api.RPCError {
+	if name == "" {
+		return nil
+	}
+	s.nameMu.Lock()
+	defer s.nameMu.Unlock()
+	for _, existing := range s.mgr.List() {
+		if existing.Cfg.Name == name {
+			return &api.RPCError{Code: -32000, Message: fmt.Sprintf("vm name %q is already in use", name)}
+		}
+	}
+	return nil
 }
 
 // SetCollectors attaches Prometheus collectors so VM start/stop/kill RPCs
@@ -722,12 +741,22 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 			return nil, &api.RPCError{Code: -32602, Message: fmt.Sprintf("a volume cannot be mounted at %s: Jerboa keeps %s for the image's configuration", m.GuestPath, imageconfig.Dir)}
 		}
 	}
-	env, configVolume, rerr := s.renderTemplates(ctx, imagePath, p.Env)
+	tpl, rerr := s.resolveTemplates(ctx, imagePath, p.Env)
 	if rerr != nil {
 		return nil, rerr
 	}
-	p.Env = env
-	if configVolume != nil {
+	// An image with [init] initializes its database from the run's
+	// variables once per data volume (dbinit.go).
+	pendingDB, initNotices, rerr := planInit(tpl, p.Volumes)
+	if rerr != nil {
+		return nil, rerr
+	}
+	p.Env = tpl.env
+	if tpl.img != nil {
+		configVolume, rerr := s.makeConfigVolume(ctx, tpl.img, tpl.values, nil)
+		if rerr != nil {
+			return nil, rerr
+		}
 		p.Volumes = append(p.Volumes, *configVolume)
 		defer func() {
 			if runErr != nil {
@@ -740,7 +769,7 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 	// ports. It is what a run without --network already is where VMs have
 	// no network of their own; macOS gives every VM a userspace network and
 	// cannot leave it out yet.
-	var notices []string
+	notices := initNotices
 	noNetwork := p.NetworkName == netconst.NoNetwork
 	if noNetwork {
 		if !portsJoinDefaultNetwork {
@@ -891,6 +920,25 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 			Policy:     vm.RestartPolicy(p.Restart.Policy),
 			MaxRetries: p.Restart.MaxRetries,
 		}
+	}
+	if pendingDB != nil {
+		// Initialization takes a while: a run that would be refused for
+		// its name is refused before it.
+		var notice string
+		rerr := s.nameTaken(cfg.Name)
+		if rerr == nil {
+			notice, rerr = s.firstInit(ctx, cfg, tpl, pendingDB)
+		}
+		if rerr != nil {
+			if assignedIP != "" {
+				if relErr := s.netStore.ReleaseIP(p.NetworkName, assignedIP); relErr != nil {
+					slog.Debug("run: release ip after initialization failure", "network", p.NetworkName, "ip", assignedIP, "err", relErr)
+				}
+			}
+			s.recordVMError()
+			return nil, rerr
+		}
+		notices = append(notices, notice)
 	}
 	v, err := s.createUnique(ctx, cfg)
 	if err != nil {

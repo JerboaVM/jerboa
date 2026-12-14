@@ -32,6 +32,15 @@ upgraded in place: their history is in the git history of this file.
   defaults, on Jerboa 0.1.1. A secret variable is kept out of the VM's
   environment, `jerboa inspect`, the daemon's state and its logs. Building
   such an image needs this release of the daemon.
+- **Database initialization from the environment.** An image with `[init]`
+  (`engine = "postgres"` or `"mysql"`) takes `POSTGRES_PASSWORD`,
+  `POSTGRES_USER` and `POSTGRES_DB`, or `MYSQL_ROOT_PASSWORD`,
+  `MYSQL_DATABASE`, `MYSQL_USER` and `MYSQL_PASSWORD`, like the official
+  container images: the first run on a data volume boots the image once,
+  reachable only from the host, creates the user, password and database,
+  and records it beside the volume, so later runs leave the data alone. The
+  passwords are not in the VM's environment, `jerboa inspect`, the daemon's
+  logs or any command line; PostgreSQL gets only a SCRAM-SHA-256 verifier.
 
 ## [0.1.1] - 2026-12-13
 
