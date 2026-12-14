@@ -57,6 +57,9 @@ type Volume struct {
 	// It defaults to the volume ID and is the key the guest kernel matches to
 	// mount this disk. Capped to maxLabelLen.
 	Label string `json:"label,omitempty"`
+	// Ephemeral marks a volume made for one VM (jerboa run -v DIR:/path:copy):
+	// the daemon removes it with the last VM that mounts it.
+	Ephemeral bool `json:"ephemeral,omitempty"`
 }
 
 // Store manages volumes on disk.
@@ -78,6 +81,16 @@ func NewStore(dir string) (*Store, error) {
 // Create allocates a new volume named name with the given size in bytes.
 // If sizeBytes is 0 the default (1 GiB) is used.
 func (s *Store) Create(name string, sizeBytes int64) (*Volume, error) {
+	return s.create(name, sizeBytes, false)
+}
+
+// CreateEphemeral is Create for a volume that is removed with the VM that
+// mounts it (Volume.Ephemeral).
+func (s *Store) CreateEphemeral(name string, sizeBytes int64) (*Volume, error) {
+	return s.create(name, sizeBytes, true)
+}
+
+func (s *Store) create(name string, sizeBytes int64, ephemeral bool) (*Volume, error) {
 	if err := naming.ValidateResourceName("volume", name); err != nil {
 		return nil, err
 	}
@@ -115,6 +128,7 @@ func (s *Store) Create(name string, sizeBytes int64) (*Volume, error) {
 		SizeBytes: sizeBytes,
 		CreatedAt: time.Now().UTC(),
 		Label:     SanitizeLabel(name),
+		Ephemeral: ephemeral,
 	}
 	if err := writeMeta(stage, v); err != nil {
 		return nil, fmt.Errorf("volume write meta: %w", err)

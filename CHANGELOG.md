@@ -21,6 +21,13 @@ upgraded in place: their history is in the git history of this file.
 
 ### Added
 
+- **Host folders, copied: `jerboa run -v ./dir:/path:copy`.** The folder is
+  copied into a volume of the VM's own when the VM is created, and the
+  volume is removed with the VM. It is a copy, not a live folder: changes on
+  either side are not seen by the other. A host path without `:copy` is
+  refused with that explanation, and is kept for live shared folders once
+  Spark exposes them.
+
 - **Configuration templates.** An image names configuration files as
   templates in `unikernel.toml` (`[templates] files`) and declares the
   variables they take (`[templates.vars.NAME]`: a default, required or

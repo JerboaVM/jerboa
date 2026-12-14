@@ -7,14 +7,15 @@ import (
 )
 
 func TestResolveVolumes(t *testing.T) {
-	vols, err := resolveVolumes([]string{"data:/mnt/data:ro"})
+	vols, copies, err := resolveRunVolumes([]string{"data:/mnt/data:ro"})
+	require.Empty(t, copies)
 	require.NoError(t, err)
 	require.Len(t, vols, 1)
 	require.Equal(t, "data", vols[0].Name)
 	require.Equal(t, "/mnt/data", vols[0].GuestPath)
 	require.True(t, vols[0].ReadOnly)
 	require.Empty(t, vols[0].DiskPath)
-	_, err = resolveVolumes([]string{"data:relative"})
+	_, _, err = resolveRunVolumes([]string{"data:relative"})
 	require.Error(t, err)
 }
 

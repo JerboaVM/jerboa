@@ -23,6 +23,9 @@ func IsNotFound(err error) bool {
 type VolumeCreateParams struct {
 	Name      string `json:"name"`
 	SizeBytes int64  `json:"size_bytes"`
+	// Ephemeral asks for a volume removed with the last VM that mounts it;
+	// only a daemon whose DaemonInfo.VolumeCopy is true honors it.
+	Ephemeral bool `json:"ephemeral,omitempty"`
 }
 
 type VolumeImportParams struct {
@@ -82,6 +85,14 @@ func (c *Client) VolumeImport(ctx context.Context, p VolumeImportParams, disk io
 func (c *Client) VolumeCreate(ctx context.Context, name string, size int64) (*volume.Volume, error) {
 	var result volume.Volume
 	err := c.call(ctx, "Volume.Create", VolumeCreateParams{Name: name, SizeBytes: size}, &result)
+	return &result, err
+}
+
+// VolumeCreateEphemeral creates a volume the daemon removes with the last
+// VM that mounts it.
+func (c *Client) VolumeCreateEphemeral(ctx context.Context, name string, size int64) (*volume.Volume, error) {
+	var result volume.Volume
+	err := c.call(ctx, "Volume.Create", VolumeCreateParams{Name: name, SizeBytes: size, Ephemeral: true}, &result)
 	return &result, err
 }
 

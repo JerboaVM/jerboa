@@ -26,7 +26,7 @@ func TestDirSeedFiles(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "nginx.conf"), []byte("x"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "conf.d", "site.conf"), []byte("y"), 0o644))
 
-	files, err := dirSeedFiles(dir)
+	files, err := dirSeedFiles("--from-dir", dir)
 	require.NoError(t, err)
 	for i := range files {
 		// A file carries what the walk saw, so the stream can check it is
@@ -49,19 +49,19 @@ func TestDirSeedFilesRefuses(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		dir := t.TempDir()
 		require.NoError(t, os.Symlink("/etc/passwd", filepath.Join(dir, "passwd")))
-		_, err := dirSeedFiles(dir)
+		_, err := dirSeedFiles("--from-dir", dir)
 		require.ErrorContains(t, err, "links are not followed")
 	}
 
-	_, err := dirSeedFiles(filepath.Join(t.TempDir(), "missing"))
+	_, err := dirSeedFiles("--from-dir", filepath.Join(t.TempDir(), "missing"))
 	require.Error(t, err)
 
 	file := filepath.Join(t.TempDir(), "f")
 	require.NoError(t, os.WriteFile(file, []byte("x"), 0o644))
-	_, err = dirSeedFiles(file)
+	_, err = dirSeedFiles("--from-dir", file)
 	require.ErrorContains(t, err, "not a directory")
 
-	_, err = dirSeedFiles(t.TempDir())
+	_, err = dirSeedFiles("--from-dir", t.TempDir())
 	require.ErrorContains(t, err, "is empty")
 }
 
@@ -78,7 +78,7 @@ func TestDirSeedFilesRefusesAFileSwappedForALink(t *testing.T) {
 	secret := filepath.Join(t.TempDir(), "id_ed25519")
 	require.NoError(t, os.WriteFile(secret, []byte("SECRET"), 0o600))
 
-	files, err := dirSeedFiles(dir)
+	files, err := dirSeedFiles("--from-dir", dir)
 	require.NoError(t, err)
 	require.NoError(t, os.Remove(conf))
 	require.NoError(t, os.Symlink(secret, conf))
@@ -102,7 +102,7 @@ func TestDirSeedFilesThroughALinkedRoot(t *testing.T) {
 		t.Skipf("symlinks not available: %v", err)
 	}
 
-	files, err := dirSeedFiles(link)
+	files, err := dirSeedFiles("--from-dir", link)
 	require.NoError(t, err)
 	require.Len(t, files, 1)
 	require.Equal(t, "my.cnf", files[0].GuestPath)
@@ -112,6 +112,6 @@ func TestDirSeedFilesThroughALinkedRoot(t *testing.T) {
 	require.Equal(t, want, files[0].HostPath)
 
 	require.NoError(t, os.Symlink(filepath.Join(dir, "my.cnf"), filepath.Join(dir, "inner")))
-	_, err = dirSeedFiles(link)
+	_, err = dirSeedFiles("--from-dir", link)
 	require.ErrorContains(t, err, "links are not followed")
 }

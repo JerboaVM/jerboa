@@ -61,7 +61,11 @@ func (s *Server) handleVolume(method string, raw json.RawMessage) (any, *api.RPC
 	var err error
 	switch method {
 	case "Volume.Create":
-		result, err = s.volStore.Create(p.Name, p.SizeBytes)
+		if p.Ephemeral {
+			result, err = s.volStore.CreateEphemeral(p.Name, p.SizeBytes)
+		} else {
+			result, err = s.volStore.Create(p.Name, p.SizeBytes)
+		}
 	case "Volume.Get":
 		result, err = s.volStore.Get(p.Name)
 	case "Volume.List":
