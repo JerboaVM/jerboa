@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -123,11 +124,11 @@ survives recreating the VM.
 				if len(pkgs) > 0 {
 					return fmt.Errorf("volume seed: --from-dir and --pkg are two sources: give one")
 				}
-				files, err := dirSeedFiles(fromDir)
+				files, err := dirSeedFiles("--from-dir", fromDir)
 				if err != nil {
 					return fmt.Errorf("volume seed: %w", err)
 				}
-				return seedVolumeFromDir(cmd, endpoint, verbose, args[0], fromDir, files)
+				return seedVolumeFromDir(cmd, endpoint, verbose, args[0], fromDir, files, cmd.OutOrStdout())
 			}
 			if len(pkgs) == 0 {
 				return fmt.Errorf("volume seed: at least one --pkg (or --from-dir) is required")
@@ -151,7 +152,7 @@ func seedVolumeFromPkgs(cmd *cobra.Command, endpoint *string, verbose *bool, nam
 	}
 	warnMangledImagePath(cmd.ErrOrStderr(), "--src", src)
 	what := strings.Join(pkgs, ", ")
-	return seedVolume(cmd, endpoint, verbose, name, what, func(sp *Spinner) ([]pkg.File, error) {
+	return seedVolume(cmd, endpoint, verbose, name, what, cmd.OutOrStdout(), func(sp *Spinner) ([]pkg.File, error) {
 		sp.Start("Resolving packages")
 		var files []pkg.File
 		var err error
@@ -175,15 +176,16 @@ func seedVolumeFromPkgs(cmd *cobra.Command, endpoint *string, verbose *bool, nam
 // reads them then provides without building the image again. Shared by
 // `volume seed` and `volume create --from-dir`, which list the directory
 // before they reach the daemon, so a bad directory changes nothing.
-func seedVolumeFromDir(cmd *cobra.Command, endpoint *string, verbose *bool, name, dir string, files []pkg.File) error {
-	return seedVolume(cmd, endpoint, verbose, name, dir, func(*Spinner) ([]pkg.File, error) {
+func seedVolumeFromDir(cmd *cobra.Command, endpoint *string, verbose *bool, name, dir string, files []pkg.File, report io.Writer) error {
+	return seedVolume(cmd, endpoint, verbose, name, dir, report, func(*Spinner) ([]pkg.File, error) {
 		return files, nil
 	})
 }
 
 // seedVolume checks that the volume exists, gets the files with resolve and
 // streams them to the daemon, which makes the volume's file system of them.
-func seedVolume(cmd *cobra.Command, endpoint *string, verbose *bool, name, what string, resolve func(*Spinner) ([]pkg.File, error)) error {
+// The line saying what was seeded goes to report.
+func seedVolume(cmd *cobra.Command, endpoint *string, verbose *bool, name, what string, report io.Writer, resolve func(*Spinner) ([]pkg.File, error)) error {
 	sp := newSpinner(cmd.ErrOrStderr(), *verbose)
 
 	client, err := api.Dial(*endpoint)
@@ -222,18 +224,18 @@ func seedVolume(cmd *cobra.Command, endpoint *string, verbose *bool, name, what 
 	}
 	sp.Done(fmt.Sprintf("Seeded %s  ·  %s", name, formatSize(res.SizeBytes)))
 
-	fmt.Fprintf(cmd.OutOrStdout(), "%s seeded from %s (%s)\n", name, what, formatSize(res.SizeBytes))
+	fmt.Fprintf(report, "%s seeded from %s (%s)\n", name, what, formatSize(res.SizeBytes))
 	return nil
 }
 
 // dirSeedFiles lists the tree under dir as files for a volume, with paths
-// relative to dir: regular files and directories, empty ones included. A
+// relative to dir (errors start with what: the flag or form that named it): regular files and directories, empty ones included. A
 // symbolic link or a special file is refused rather than followed: what is
 // written to the volume is what the directory holds, nothing outside it.
-func dirSeedFiles(dir string) ([]pkg.File, error) {
+func dirSeedFiles(what, dir string) ([]pkg.File, error) {
 	root, err := filepath.Abs(dir)
 	if err != nil {
-		return nil, fmt.Errorf("--from-dir: %w", err)
+		return nil, fmt.Errorf("%s: %w", what, err)
 	}
 	// The directory named may itself be reached through a link (/tmp on
 	// macOS, a link to a project's data): the walk does not enter a link at
@@ -241,14 +243,14 @@ func dirSeedFiles(dir string) ([]pkg.File, error) {
 	// are still refused.
 	root, err = filepath.EvalSymlinks(root)
 	if err != nil {
-		return nil, fmt.Errorf("--from-dir: %w", err)
+		return nil, fmt.Errorf("%s: %w", what, err)
 	}
 	info, err := os.Stat(root)
 	if err != nil {
-		return nil, fmt.Errorf("--from-dir: %w", err)
+		return nil, fmt.Errorf("%s: %w", what, err)
 	}
 	if !info.IsDir() {
-		return nil, fmt.Errorf("--from-dir: %s is not a directory", dir)
+		return nil, fmt.Errorf("%s: %s is not a directory", what, dir)
 	}
 	var files []pkg.File
 	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
@@ -260,7 +262,7 @@ func dirSeedFiles(dir string) ([]pkg.File, error) {
 		}
 		rel, err := filepath.Rel(root, p)
 		if err != nil {
-			return fmt.Errorf("--from-dir %s: %w", p, err)
+			return fmt.Errorf("%s %s: %w", what, p, err)
 		}
 		rel = filepath.ToSlash(rel)
 		switch {
@@ -272,7 +274,7 @@ func dirSeedFiles(dir string) ([]pkg.File, error) {
 			// link to a secret after this walk is refused, not copied.
 			info, err := d.Info()
 			if err != nil {
-				return fmt.Errorf("--from-dir %s: %w", p, err)
+				return fmt.Errorf("%s %s: %w", what, p, err)
 			}
 			files = append(files, pkg.File{HostPath: p, GuestPath: rel, Walked: info})
 		default:
@@ -281,10 +283,10 @@ func dirSeedFiles(dir string) ([]pkg.File, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("--from-dir: %w", err)
+		return nil, fmt.Errorf("%s: %w", what, err)
 	}
 	if len(files) == 0 {
-		return nil, fmt.Errorf("--from-dir: %s is empty", dir)
+		return nil, fmt.Errorf("%s: %s is empty", what, dir)
 	}
 	return files, nil
 }
@@ -359,7 +361,7 @@ files a program reads (configuration, routes, a site):
 			// must not leave an empty volume that the retry collides with.
 			var dirFiles []pkg.File
 			if fromDir != "" {
-				if dirFiles, err = dirSeedFiles(fromDir); err != nil {
+				if dirFiles, err = dirSeedFiles("--from-dir", fromDir); err != nil {
 					return fmt.Errorf("volume create: %w", err)
 				}
 			}
@@ -378,7 +380,7 @@ files a program reads (configuration, routes, a site):
 				}
 			}
 			if fromDir != "" {
-				if err := seedVolumeFromDir(cmd, endpoint, verbose, name, fromDir, dirFiles); err != nil {
+				if err := seedVolumeFromDir(cmd, endpoint, verbose, name, fromDir, dirFiles, cmd.OutOrStdout()); err != nil {
 					return err
 				}
 			}

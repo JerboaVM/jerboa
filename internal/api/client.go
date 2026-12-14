@@ -355,7 +355,7 @@ func (c *Client) DaemonInfo(ctx context.Context) (DaemonInfo, error) {
 	if err := c.call(ctx, "Daemon.Version", nil, &resp); err != nil {
 		return DaemonInfo{}, fmt.Errorf("client daemon version: %w", err)
 	}
-	return DaemonInfo{Version: resp["version"], Kernel: resp["kernel"], BuildProcess: resp["build_process"] == "1", Templates: resp["templates"] == "1"}, nil
+	return DaemonInfo{Version: resp["version"], Kernel: resp["kernel"], BuildProcess: resp["build_process"] == "1", VolumeCopy: resp["volume_copy"] == "1", Templates: resp["templates"] == "1"}, nil
 }
 
 // NetworkCreate creates a new network.
