@@ -38,6 +38,13 @@ import (
 //	JERBOA_E2E_BURROW      the burrow tool that makes their images and
 //	                       volumes (default: <bin>/burrow, else on PATH)
 //	JERBOA_E2E_SLOW=1      also run the slow and host-level scenarios
+//	JERBOA_E2E_DB=1        also initialize real PostgreSQL and MySQL
+//	                       (downloads their packages from the first-party
+//	                       index; nightly)
+//
+// The shared-folder scenarios need a Spark that announces shared_folders;
+// with the one spark.lock pins they skip and say so. Point JERBOA_E2E_SPARK
+// at a Spark built from JerboaVM/Spark main to run them before a release.
 //
 // With CI set, a missing prerequisite fails the test instead of skipping it:
 // on the runner a test must not pass by not running.
@@ -432,9 +439,15 @@ func (e *env) run(args ...string) result {
 }
 
 func (e *env) runFor(timeout time.Duration, args ...string) result {
+	return e.runEnvFor(timeout, nil, args...)
+}
+
+// runEnvFor is runFor with extra environment, which wins over the env's.
+func (e *env) runEnvFor(timeout time.Duration, extra []string, args ...string) result {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := e.command(ctx, args...)
+	cmd.Env = append(cmd.Env, extra...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()

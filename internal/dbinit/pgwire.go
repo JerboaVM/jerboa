@@ -168,10 +168,10 @@ func (p *pgConn) startup(user, password, database string) error {
 					return err
 				}
 			case 5: // md5
-				return fmt.Errorf("startup: the server asks for md5 authentication; use scram-sha-256 in pg_hba.conf")
+				return authMethodError("startup: the server asks for md5 authentication; use scram-sha-256 in pg_hba.conf")
 			case 10: // SASL
 				if !strings.Contains(string(data), "SCRAM-SHA-256\x00") {
-					return fmt.Errorf("startup: the server offers no SCRAM-SHA-256")
+					return authMethodError("startup: the server offers no SCRAM-SHA-256")
 				}
 				scram, err = newScramClient(password)
 				if err != nil {
@@ -195,10 +195,10 @@ func (p *pgConn) startup(user, password, database string) error {
 				}
 			case 12: // SASLFinal
 				if scram == nil || !scram.verify(string(data)) {
-					return fmt.Errorf("startup: the server did not prove it knows the password")
+					return authMethodError("startup: the server did not prove it knows the password")
 				}
 			default:
-				return fmt.Errorf("startup: authentication method %d is not supported", code)
+				return authMethodError(fmt.Sprintf("startup: authentication method %d is not supported", code))
 			}
 		case 'Z':
 			return nil
@@ -209,6 +209,14 @@ func (p *pgConn) startup(user, password, database string) error {
 		}
 	}
 }
+
+// authMethodError is a server that authenticates in a way this client does
+// not take: md5, a method it does not know, or a SCRAM exchange that does
+// not prove the server knows the password. The server answers the same
+// however often it is asked, so dialRetry does not ask again.
+type authMethodError string
+
+func (e authMethodError) Error() string { return string(e) }
 
 // Exec runs one statement with the simple query protocol.
 func (p *pgConn) Exec(query string) error {
@@ -354,7 +362,8 @@ func dialRetry(ctx context.Context, alive func() bool, try func(context.Context)
 		attempt, cancel := context.WithTimeout(ctx, attemptTimeout)
 		err := try(attempt)
 		cancel()
-		if err == nil || errors.Is(err, ErrAuth) {
+		var method authMethodError
+		if err == nil || errors.Is(err, ErrAuth) || errors.As(err, &method) {
 			return err
 		}
 		var pe *PgError

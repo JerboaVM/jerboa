@@ -67,11 +67,15 @@ jobs:
     - name: Build CLI binaries
       run: make build
     # Every scenario, the slow and host-level ones included: more rounds of
-    # the crash tests, the damaged-state matrix, a full host disk.
+    # the crash tests, the damaged-state matrix, a full host disk, the
+    # three-minute bound of a database initialization, and real PostgreSQL
+    # and MySQL initialized from the environment (JERBOA_E2E_DB: their
+    # packages come from the first-party index, so not on every change).
     - name: Run E2E tests (all scenarios)
       run: scripts/run-e2e.sh -test.v -test.timeout 75m
       env:
         JERBOA_E2E_SLOW: '1'
+        JERBOA_E2E_DB: '1'
     - name: Remove what the tests left on the runner
       if: always()
       run: python3 scripts/release/kvm-runner-cleanup.py --after

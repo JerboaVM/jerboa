@@ -117,6 +117,9 @@ type fakePostgres struct {
 	refusal   string
 	// delay is how long each statement takes.
 	delay time.Duration
+	// auth is the authentication request the server sends: 3 (cleartext)
+	// when zero.
+	auth uint32
 }
 
 func startFakePostgres(t *testing.T, passwords map[string]string) *fakePostgres {
@@ -158,6 +161,11 @@ func (f *fakePostgres) serve(c net.Conn) {
 	send := func(typ byte, body []byte) {
 		msg := append([]byte{typ}, binary.BigEndian.AppendUint32(nil, uint32(4+len(body)))...)
 		_, _ = c.Write(append(msg, body...))
+	}
+	if f.auth != 0 && f.auth != 3 {
+		send('R', append(binary.BigEndian.AppendUint32(nil, f.auth), 1, 2, 3, 4))
+		_, _ = io.Copy(io.Discard, r)
+		return
 	}
 	send('R', binary.BigEndian.AppendUint32(nil, 3))
 	typ, _ := r.ReadByte()
@@ -239,6 +247,35 @@ func TestRunPostgres_OtherRefusal(t *testing.T) {
 	require.NoError(t, err)
 	_, err = p.Run(context.Background(), f.addr, nil)
 	require.ErrorContains(t, err, "log in as postgres, the account [init] names")
+}
+
+// A server that asks for an authentication this client does not do (md5,
+// a hash of the password that is refused on purpose, or one it does not
+// know) fails the initialization at once: trying again cannot change it,
+// and the daemon holds its lock on runs while it waits.
+func TestRunPostgres_UnsupportedAuthentication(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		code uint32
+		want string
+	}{
+		{"md5", 5, "md5"},
+		{"kerberos", 2, "authentication method 2 is not supported"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := startFakePostgres(t, map[string]string{"postgres": "postgres"})
+			f.auth = tc.code
+			p, err := NewPlan(pgInit, map[string]bool{"POSTGRES_PASSWORD": true}, imageconfig.Values{"POSTGRES_PASSWORD": "pw"})
+			require.NoError(t, err)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			start := time.Now()
+			_, err = p.Run(ctx, f.addr, func() bool { return true })
+			require.ErrorContains(t, err, tc.want)
+			require.NotContains(t, err.Error(), "not ready", "an authentication refusal is not a server still starting")
+			require.Less(t, time.Since(start), 5*time.Second, "the refusal was retried until the deadline")
+		})
+	}
 }
 
 // The statements have the whole initialization's time, not what was left

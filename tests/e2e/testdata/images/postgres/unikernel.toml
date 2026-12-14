@@ -1,0 +1,45 @@
+# From AitorConS/jerboa-images images/postgres/unikernel.toml at 6a4e55d
+# (feat/image-config-env), with @VERSION@ set: the image the end-to-end
+# suite initializes from POSTGRES_*. Keep in step with that file.
+
+# PostgreSQL, built from the upstream source in Jerboa's first-party package
+# index, with a data directory initdb made when the package was built
+# (superuser postgres, password postgres). It forks a backend per
+# connection: the kernel's fork capability.
+
+[build]
+lang = "raw"
+pkg_source = "jerboa"
+pkgs = ["postgresql:18.7"]
+disk_size = "1G"
+
+[program]
+path = "/usr/local/bin/postgres"
+args = ["-D", "/var/lib/postgresql/data/pgdata"]
+# The postmaster, its workers and max_connections (100) backends.
+fork = 128
+
+[run]
+memory = "1G"
+
+# POSTGRES_PASSWORD, POSTGRES_USER and POSTGRES_DB, as in the official image:
+# the first run with them on a data volume makes the user, its password and
+# its database (Jerboa's daemon does it with this account, the one initdb
+# made). Later runs on the volume leave it alone.
+[init]
+engine = "postgres"
+data = "/var/lib/postgresql/data"
+port = 5432
+user = "postgres"
+password = "postgres"
+database = "postgres"
+
+[templates.vars.POSTGRES_PASSWORD]
+secret = true
+description = "Password of POSTGRES_USER. Needed to initialize the data volume."
+
+[templates.vars.POSTGRES_USER]
+description = "Superuser to create or set the password of (default postgres)."
+
+[templates.vars.POSTGRES_DB]
+description = "Database to create, owned by POSTGRES_USER (default POSTGRES_USER)."
