@@ -199,8 +199,12 @@ func hostBuildELF() []byte {
 // fakeBurrow stands in for the burrow tool: `burrow mkfs IMG --from DIR ...`
 // writes IMG as a Burrow file system of its arguments and the files of DIR,
 // so two builds of different contents differ, and every other command
-// succeeds.
+// succeeds but `cat`, which finds no file, as burrow says of a file the
+// image does not hold.
 func fakeBurrow(ctx context.Context, args ...string) *exec.Cmd {
+	if len(args) == 3 && args[0] == "cat" {
+		return exec.CommandContext(ctx, "sh", "-c", `echo "burrow: $0: no such file or directory" >&2; exit 1`, args[2])
+	}
 	if len(args) >= 2 && args[0] == "mkfs" {
 		// Like burrow, the image is --size bytes long when its content fits.
 		script := `img=$1; shift; { printf 'BURROWFS\n'; printf '%s\n' "$@"; } > "$img"; size=0; ` +
