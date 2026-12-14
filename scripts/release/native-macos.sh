@@ -36,6 +36,15 @@ python3 scripts/test-spark-network.py
 JERBOA_TEST_GO="$(command -v go)" JERBOA_TEST_OUTPUT="$work/stats" python3 scripts/test-spark-stats.py
 python3 scripts/test-jerboa-snapshots.py --bin-dir "$res/bin" --spark-bin "$res/bin/spark" \
   --go-bin "$(command -v go)" --output-dir "$work/snapshots"
+# The end-to-end scenarios of what a run puts in the VM's files: templates,
+# database initialization (its failures; real servers with JERBOA_E2E_DB=1),
+# folders copied with :copy and shared live (skipped, and said so, when the
+# candidate's Spark does not share folders). Built from this checkout, run on
+# the candidate's binaries; every daemon has a HOME of its own. CI=1: a
+# missing prerequisite fails instead of skipping.
+go test -c -tags e2e -o "$work/e2e.test" ./tests/e2e
+(cd tests/e2e && CI=1 JERBOA_E2E_BIN="$res/bin" "$work/e2e.test" -test.count=1 -test.v -test.timeout 45m \
+  -test.run 'TestTemplates|TestVolumeCopy|TestSharedFolders|TestDBInit')
 # A suite that passes and leaves a VM of the candidate running did not clean up.
 # A process on its way out is given a moment before it counts as left behind.
 for _ in 1 2 3 4 5; do pgrep -f "$work/app/" >/dev/null || break; sleep 1; done
@@ -47,5 +56,5 @@ python3 - "$archive" "$candidate_run" "$version" "$report" <<'PY'
 import datetime,hashlib,json,pathlib,sys
 archive,run,version,out=sys.argv[1:]
 h=hashlib.sha256(pathlib.Path(archive).read_bytes()).hexdigest()
-pathlib.Path(out).write_text(json.dumps({'candidate_run':run,'app_sha256':h,'version':version,'result':'pass','tested_at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'checks':['app-signature','binary-versions','native-vm-start-stop','native-networks-compose','native-stats','native-snapshots']},indent=2)+'\n')
+pathlib.Path(out).write_text(json.dumps({'candidate_run':run,'app_sha256':h,'version':version,'result':'pass','tested_at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'checks':['app-signature','binary-versions','native-vm-start-stop','native-networks-compose','native-stats','native-snapshots','native-image-config-and-folders']},indent=2)+'\n')
 PY

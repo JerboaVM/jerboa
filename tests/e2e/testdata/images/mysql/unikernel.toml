@@ -1,0 +1,47 @@
+# From AitorConS/jerboa-images images/mysql/unikernel.toml at 6a4e55d
+# (feat/image-config-env), with @VERSION@ set: the image the end-to-end
+# suite initializes from MYSQL_*. Keep in step with that file.
+
+# MySQL, Oracle's generic Linux build from Jerboa's first-party package
+# index, with a data directory initialized when the package was built
+# (root@'%', password root) and the configuration of the official Docker
+# image in /etc/my.cnf.
+
+[build]
+lang = "raw"
+pkg_source = "jerboa"
+pkgs = ["mysql:8.4.11"]
+disk_size = "1G"
+
+[program]
+path = "/usr/local/bin/mysqld"
+# The statements of a first run with MYSQL_ROOT_PASSWORD ([init] below): an
+# empty file on every other start. An argument, not a conf.d file, so a
+# volume on /etc/mysql/conf.d does not hide it.
+args = ["--init-file=/.jerboa/config/.init.sql"]
+
+[run]
+memory = "1G"
+
+# MYSQL_ROOT_PASSWORD, MYSQL_DATABASE, MYSQL_USER and MYSQL_PASSWORD, as in the
+# official image: the first run with them on a data volume sets root's
+# password and makes the database and the user. Later runs on the volume
+# leave it alone.
+[init]
+engine = "mysql"
+data = "/var/lib/mysql"
+port = 3306
+
+[templates.vars.MYSQL_ROOT_PASSWORD]
+secret = true
+description = "Password of root@'%' and root@localhost. Needed to initialize the data volume."
+
+[templates.vars.MYSQL_DATABASE]
+description = "Database to create."
+
+[templates.vars.MYSQL_USER]
+description = "User to create, with every privilege on MYSQL_DATABASE (with MYSQL_PASSWORD)."
+
+[templates.vars.MYSQL_PASSWORD]
+secret = true
+description = "Password of MYSQL_USER."
