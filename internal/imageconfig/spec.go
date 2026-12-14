@@ -1,0 +1,244 @@
+// Package imageconfig is how an image is configured from the environment
+// of a run: the image names configuration files that are templates and the
+// variables they take, and each run renders them with the values given to
+// `jerboa run -e` / `--env-file` before the VM starts.
+//
+// A program that never reads its environment (nginx, haproxy, redis,
+// prometheus) is configured this way all the same: what it reads is a file,
+// and the file is rendered.
+//
+// Where the files are. At build time each template file F of the image is
+// moved to TemplatesDir/F (its source) and F becomes a symbolic link to
+// ConfigDir/F. The image itself holds ConfigDir/F rendered with the
+// defaults, so it runs as it is, with an older Jerboa or none. At run time
+// the daemon renders the templates again, with the run's values, into a
+// small Burrow volume of the VM's own, mounted read-only on ConfigDir: the
+// links now lead to the run's files, and nothing else of the image changes.
+// SpecPath, in the image, says which files are templates and which
+// variables there are: everything is inside the disk, under its digest.
+package imageconfig
+
+import (
+	"encoding/json"
+	"fmt"
+	"path"
+	"sort"
+	"strings"
+)
+
+// Where an image keeps what this package reads and writes. Guest paths.
+const (
+	// Dir holds everything below.
+	Dir = "/.jerboa"
+	// SpecPath is the Spec of the image, as JSON.
+	SpecPath = Dir + "/templates.json"
+	// TemplatesDir holds the source of each template at its own path.
+	TemplatesDir = Dir + "/templates"
+	// ConfigDir holds each template rendered, at its own path. A run mounts
+	// its own rendering here.
+	ConfigDir = Dir + "/config"
+)
+
+// SpecVersion is the version of the Spec format this package reads and
+// writes.
+const SpecVersion = 1
+
+// Bounds of a Spec and of what it renders. A Spec comes from an image, which
+// may come from a registry: everything is bounded before it is used.
+const (
+	MaxFiles          = 64
+	MaxVars           = 128
+	MaxNameLen        = 64
+	MaxDescriptionLen = 512
+	// MaxValueLen bounds a variable's value, default or given.
+	MaxValueLen = 64 << 10
+	// MaxTemplateSize bounds one template, as source and as rendered.
+	MaxTemplateSize = 256 << 10
+	// MaxRenderedSize bounds everything one run renders.
+	MaxRenderedSize = 4 << 20
+	// MaxSpecSize bounds the JSON of a Spec.
+	MaxSpecSize = 256 << 10
+)
+
+// Var is a variable the templates of an image take.
+type Var struct {
+	// Default is the value when a run gives none. Nil with Required false
+	// is the empty string.
+	Default *string `json:"default,omitempty"`
+	// Required refuses a run that gives no value. It has no default.
+	Required bool `json:"required,omitempty"`
+	// Secret keeps the value out of everything Jerboa shows or keeps: the
+	// VM's environment and record, inspect, logs and errors. It reaches the
+	// program only through the rendered files.
+	Secret bool `json:"secret,omitempty"`
+	// Multiline lets the value hold line breaks. Off, a value with one is
+	// refused: a line break in a configuration file is a new directive.
+	Multiline bool `json:"multiline,omitempty"`
+	// Description says what the variable is for, for inspect and the docs.
+	Description string `json:"description,omitempty"`
+}
+
+// Spec is which files of an image are templates and which variables they
+// take.
+type Spec struct {
+	Version int `json:"version"`
+	// Files are the guest paths of the templates, absolute and clean,
+	// sorted.
+	Files []string `json:"files"`
+	// Vars are the variables, by name.
+	Vars map[string]Var `json:"vars,omitempty"`
+}
+
+// Validate checks s is a Spec this package can render: bounded, with clean
+// paths outside Dir and variable names of the environment.
+func (s *Spec) Validate() error {
+	if s.Version != SpecVersion {
+		return fmt.Errorf("templates: unsupported version %d", s.Version)
+	}
+	if len(s.Files) == 0 {
+		return fmt.Errorf("templates: no files")
+	}
+	if len(s.Files) > MaxFiles {
+		return fmt.Errorf("templates: %d files, more than %d", len(s.Files), MaxFiles)
+	}
+	if len(s.Vars) > MaxVars {
+		return fmt.Errorf("templates: %d variables, more than %d", len(s.Vars), MaxVars)
+	}
+	seen := map[string]bool{}
+	for _, f := range s.Files {
+		if err := ValidateFile(f); err != nil {
+			return err
+		}
+		if seen[f] {
+			return fmt.Errorf("templates: %s is listed twice", f)
+		}
+		seen[f] = true
+	}
+	for name, v := range s.Vars {
+		if err := ValidateName(name); err != nil {
+			return err
+		}
+		if v.Required && v.Default != nil {
+			return fmt.Errorf("templates: variable %s is required and has a default: it is one or the other", name)
+		}
+		if v.Default != nil {
+			if err := checkValue(name, *v.Default, v.Multiline); err != nil {
+				return fmt.Errorf("templates: default of %w", err)
+			}
+		}
+		if len(v.Description) > MaxDescriptionLen {
+			return fmt.Errorf("templates: description of %s is longer than %d bytes", name, MaxDescriptionLen)
+		}
+	}
+	return nil
+}
+
+// ValidateFile checks f is a path a template may have: absolute, clean, not
+// the root and not under Dir.
+func ValidateFile(f string) error {
+	if !strings.HasPrefix(f, "/") || path.Clean(f) != f || f == "/" {
+		return fmt.Errorf("templates: %q is not a clean absolute path of a file", f)
+	}
+	if f == Dir || strings.HasPrefix(f, Dir+"/") {
+		return fmt.Errorf("templates: %s is under %s, which Jerboa keeps", f, Dir)
+	}
+	if len(f) > 1024 {
+		return fmt.Errorf("templates: path %.64q... is longer than 1024 bytes", f)
+	}
+	return nil
+}
+
+// ValidateName checks name is a variable name as a shell writes one:
+// letters, digits and underscores, not starting with a digit.
+func ValidateName(name string) error {
+	if name == "" || len(name) > MaxNameLen {
+		return fmt.Errorf("templates: variable name %q: 1 to %d characters", name, MaxNameLen)
+	}
+	for i, c := range name {
+		switch {
+		case c == '_', c >= 'A' && c <= 'Z', c >= 'a' && c <= 'z':
+		case c >= '0' && c <= '9' && i > 0:
+		default:
+			return fmt.Errorf("templates: variable name %q: letters, digits and _, not starting with a digit", name)
+		}
+	}
+	return nil
+}
+
+// checkValue refuses a value the templates cannot take. The error names the
+// variable, never the value: it may be a secret.
+func checkValue(name, value string, multiline bool) error {
+	if len(value) > MaxValueLen {
+		return fmt.Errorf("%s: longer than %d bytes", name, MaxValueLen)
+	}
+	if strings.IndexByte(value, 0) >= 0 {
+		return fmt.Errorf("%s: holds a NUL byte", name)
+	}
+	if !multiline && strings.ContainsAny(value, "\r\n") {
+		return fmt.Errorf("%s: holds a line break, which the image does not allow for it", name)
+	}
+	return nil
+}
+
+// Parse decodes and validates a Spec read from an image. Files come back
+// sorted.
+func Parse(data []byte) (*Spec, error) {
+	if len(data) > MaxSpecSize {
+		return nil, fmt.Errorf("templates: %s is larger than %d bytes", SpecPath, MaxSpecSize)
+	}
+	var s Spec
+	if err := json.Unmarshal(data, &s); err != nil {
+		return nil, fmt.Errorf("templates: parse %s: %w", SpecPath, err)
+	}
+	if err := s.Validate(); err != nil {
+		return nil, err
+	}
+	sort.Strings(s.Files)
+	return &s, nil
+}
+
+// Marshal is the canonical encoding of s: what an image holds at SpecPath,
+// the same bytes for the same Spec.
+func (s *Spec) Marshal() ([]byte, error) {
+	c := *s
+	c.Files = append([]string(nil), s.Files...)
+	sort.Strings(c.Files)
+	// encoding/json writes map keys sorted.
+	data, err := json.Marshal(c)
+	if err != nil {
+		return nil, fmt.Errorf("templates: encode: %w", err)
+	}
+	return data, nil
+}
+
+// Names returns the variable names, sorted.
+func (s *Spec) Names() []string {
+	names := make([]string, 0, len(s.Vars))
+	for n := range s.Vars {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// HasRequired reports whether a variable has no value unless a run gives
+// one: the image cannot render its templates by itself.
+func (s *Spec) HasRequired() bool {
+	for _, v := range s.Vars {
+		if v.Required {
+			return true
+		}
+	}
+	return false
+}
+
+// SecretNames returns the names of the secret variables, sorted.
+func (s *Spec) SecretNames() []string {
+	var names []string
+	for _, n := range s.Names() {
+		if s.Vars[n].Secret {
+			names = append(names, n)
+		}
+	}
+	return names
+}

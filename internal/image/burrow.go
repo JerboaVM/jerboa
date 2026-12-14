@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/AitorConS/jerboa/internal/imageconfig"
 )
 
 // BurrowFunc returns the command that runs the burrow tool with args. It is
@@ -185,6 +187,17 @@ func buildBurrow(ctx context.Context, cfg BuildConfig, img string, minDisk int64
 	held, err := stageTree(cfg, dir)
 	if err != nil {
 		return err
+	}
+	if cfg.Templates != nil {
+		warnings, err := imageconfig.Stage(dir, cfg.Templates)
+		if err != nil {
+			return err
+		}
+		if cfg.Warn != nil {
+			for _, w := range warnings {
+				cfg.Warn(w)
+			}
+		}
 	}
 	// Room for what the files hold, their metadata and what the program
 	// writes; at least the disk size the build asked for.

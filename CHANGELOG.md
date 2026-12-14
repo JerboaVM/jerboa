@@ -28,6 +28,18 @@ upgraded in place: their history is in the git history of this file.
   refused with that explanation, and is kept for live shared folders once
   Spark exposes them.
 
+- **Configuration templates.** An image names configuration files as
+  templates in `unikernel.toml` (`[templates] files`) and declares the
+  variables they take (`[templates.vars.NAME]`: a default, required or
+  not, secret or not). `jerboa run -e` and `--env-file` render them before
+  the VM starts, so nginx, haproxy, redis or prometheus are configured from
+  the environment although they never read it. The rendered files are on a
+  small read-only volume of the VM's own; the image and its digest do not
+  change, and an image with templates still pulls and runs, with its
+  defaults, on Jerboa 0.1.1. A secret variable is kept out of the VM's
+  environment, `jerboa inspect`, the daemon's state and its logs. Building
+  such an image needs this release of the daemon.
+
 ## [0.1.1] - 2026-12-13
 
 ### Added

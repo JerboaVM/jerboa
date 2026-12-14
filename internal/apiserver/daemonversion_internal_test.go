@@ -13,5 +13,5 @@ func TestDaemonVersionReportsTheVersion(t *testing.T) {
 	s := &Server{version: "1.2.3"}
 	got, rpcErr := s.handleDaemonVersion()
 	require.Nil(t, rpcErr)
-	require.Equal(t, map[string]string{"version": "1.2.3", "build_process": "1", "volume_copy": "1"}, got)
+	require.Equal(t, map[string]string{"version": "1.2.3", "build_process": "1", "volume_copy": "1", "templates": "1"}, got)
 }
