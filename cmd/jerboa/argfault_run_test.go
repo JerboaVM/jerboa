@@ -267,18 +267,18 @@ func TestBuildEnvFromFile(t *testing.T) {
 }
 
 func TestResolveVolumesStopsAtTheFirstBadSpec(t *testing.T) {
-	got, err := resolveVolumes([]string{"data:/var/lib", "logs:/var/log:RO"})
+	got, _, err := resolveRunVolumes([]string{"data:/var/lib", "logs:/var/log:RO"})
 	require.NoError(t, err)
 	require.Equal(t, []api.VolumeMountSpec{
 		{Name: "data", GuestPath: "/var/lib"},
 		{Name: "logs", GuestPath: "/var/log", ReadOnly: true},
 	}, got)
 
-	got, err = resolveVolumes([]string{"data:/var/lib", "broken", "logs:/var/log"})
+	got, _, err = resolveRunVolumes([]string{"data:/var/lib", "broken", "logs:/var/log"})
 	require.ErrorContains(t, err, `volume "broken"`)
 	require.Nil(t, got, "a partial list would mount some volumes and not others")
 
-	got, err = resolveVolumes(nil)
+	got, _, err = resolveRunVolumes(nil)
 	require.NoError(t, err)
 	require.Nil(t, got)
 }

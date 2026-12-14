@@ -139,6 +139,7 @@ func NewServer(mgr vm.Manager, netStore *network.Store, endpoint string, shutdow
 
 // Serve accepts connections and handles them until ctx is canceled.
 func (s *Server) Serve(ctx context.Context) error {
+	s.sweepEphemeralVolumes()
 	if s.netStore != nil {
 		live := make(map[string]bool)
 		leases := make(map[string][]string)
@@ -1030,6 +1031,7 @@ func (s *Server) removeVMLocked(ctx context.Context, v *vm.VM) error {
 	if err := s.mgr.RemoveVM(ctx, v); err != nil {
 		return err
 	}
+	s.dropEphemeralVolumes(v.Cfg.Volumes)
 	if !release {
 		return nil
 	}
@@ -1262,7 +1264,7 @@ func (s *Server) handleDaemonVersion() (any, *api.RPCError) {
 	// build_process says Image.Build honors BuildParams' User, Cwd and Fork:
 	// a daemon without it drops them, and the client refuses to build an
 	// image that needs them there rather than make one that fails at start.
-	return map[string]string{"version": s.version, "build_process": "1"}, nil
+	return map[string]string{"version": s.version, "build_process": "1", "volume_copy": "1"}, nil
 }
 
 func (s *Server) handleInspect(params json.RawMessage) (any, *api.RPCError) {

@@ -430,6 +430,36 @@ jerboa volume create site --size 256M --from-dir ./public
 jerboa run jerboa/nginx -v site:/etc/nginx/html:ro -p 8080:80
 ```
 
+### Host folders
+
+`jerboa run` copies a folder of this machine into a volume of the VM's own
+with `:copy`:
+
+```sh
+jerboa run jerboa/nginx -v ./public:/etc/nginx/html:copy,ro -p 8080:80
+```
+
+- **A copy, made once.** The folder is copied when the VM is created. A file
+  changed on the host afterwards is not seen in the VM, and what the VM
+  writes stays in its volume, not in the folder. To pick up changes, remove
+  the VM and run it again.
+- **The VM's own.** The volume (`copy-` and a random suffix in `jerboa volume
+  ls`) is removed with the VM: by `jerboa rm`, or by `--rm`. A restart keeps
+  it. One a client left behind (interrupted between copying and the run) is
+  removed when the daemon next starts.
+- **What is copied.** The CLI reads the folder with your own permissions and
+  streams it to the daemon, so it works with a daemon in a VM (macOS,
+  Windows) or on another machine. Regular files and directories only: a link
+  or a special file is refused, not followed. The volume is as large as the
+  files plus 64 MiB.
+- `ro` mounts it read-only; without it the program may write to its copy.
+
+A host path without `:copy` is refused. Live host folders, where both sides
+see each other's changes, need shared folders (virtio-9p): the kernel has
+them, and Spark has them on its own command line but not yet in the
+configuration Jerboa starts it with. `DIR:/path` is kept for them, so
+`:copy` will not change meaning when they arrive.
+
 ## Importing From Docker Images
 
 `jerboa pkg from-docker` turns a binary inside a Docker image into a local

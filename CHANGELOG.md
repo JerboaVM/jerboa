@@ -19,6 +19,15 @@ upgraded in place: their history is in the git history of this file.
 
 ## [Unreleased]
 
+### Added
+
+- **Host folders, copied: `jerboa run -v ./dir:/path:copy`.** The folder is
+  copied into a volume of the VM's own when the VM is created, and the
+  volume is removed with the VM. It is a copy, not a live folder: changes on
+  either side are not seen by the other. A host path without `:copy` is
+  refused with that explanation, and is kept for live shared folders once
+  Spark exposes them.
+
 ## [0.1.1] - 2026-12-13
 
 ### Added

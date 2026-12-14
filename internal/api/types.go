@@ -222,6 +222,9 @@ type DaemonInfo struct {
 	// BuildProcess is true when Image.Build applies BuildParams' User, Cwd
 	// and Fork. A daemon from before them ignores the fields.
 	BuildProcess bool
+	// VolumeCopy is true when the daemon removes ephemeral volumes (run -v
+	// DIR:/path:copy) with their VM.
+	VolumeCopy bool
 }
 
 // ProtoVersion is the wire protocol version this build speaks. Client and daemon

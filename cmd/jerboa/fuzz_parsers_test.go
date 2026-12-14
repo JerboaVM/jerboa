@@ -50,32 +50,37 @@ func FuzzParsePortMap(f *testing.F) {
 	})
 }
 
-// A volume specification that is accepted has a name and an absolute guest
-// path, and is read-only only when it says so.
-func FuzzParseVolumeMount(f *testing.F) {
+// A -v value that is accepted has a source and an absolute guest path; it
+// copies exactly when its source is a host folder, and is read-only only
+// when it says so.
+func FuzzParseRunVolume(f *testing.F) {
 	for _, seed := range []string{
 		"data:/var/lib", "data:/var/lib:ro", "data:/var/lib:RO", "data:/var/lib:rw", ":/x", "data:", "data",
 		"data:relative", "data:/a:ro:extra", "a:/", "../x:/y", "data:/a\x00b", "C:\\x:/y", "data:/a b", "::",
+		"./site:/srv:copy", "./site:/srv:ro,copy", "/abs:/srv:copy", "C:\\site:/srv:copy", "data:/x:copy", "./site:/srv",
 	} {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, spec string) {
-		name, guest, ro, err := api.ParseVolumeMount(spec)
-		mounts, listErr := resolveVolumes([]string{spec})
-		if (err == nil) != (listErr == nil) {
-			t.Fatalf("%q: the CLI and the wire parser disagree: %v vs %v", spec, err, listErr)
-		}
+		v, err := api.ParseRunVolume(spec)
 		if err != nil {
 			return
 		}
-		if name == "" || !strings.HasPrefix(guest, "/") {
-			t.Fatalf("%q accepted as name %q, path %q", spec, name, guest)
+		if v.Source == "" || !strings.HasPrefix(v.Guest, "/") {
+			t.Fatalf("%q accepted as source %q, path %q", spec, v.Source, v.Guest)
 		}
-		if ro != strings.HasSuffix(strings.ToLower(spec), ":ro") {
-			t.Fatalf("%q: read-only is %v", spec, ro)
+		host := strings.HasPrefix(v.Source, ".") || strings.HasPrefix(v.Source, "~") || strings.ContainsAny(v.Source, `/\\`)
+		if v.Copy != host {
+			t.Fatalf("%q: copy is %v for source %q", spec, v.Copy, v.Source)
 		}
-		if len(mounts) != 1 || mounts[0].GuestPath != guest || mounts[0].ReadOnly != ro {
-			t.Fatalf("%q resolved to %+v", spec, mounts)
+		// The modes are what follows SOURCE:GUEST: (a guest path may hold
+		// "ro,").
+		modes := ""
+		if rest := spec[len(v.Source)+1:]; strings.HasPrefix(rest, v.Guest+":") {
+			modes = strings.ToLower(rest[len(v.Guest)+1:])
+		}
+		if v.ReadOnly != (modes == "ro" || strings.HasPrefix(modes, "ro,") || strings.HasSuffix(modes, ",ro")) {
+			t.Fatalf("%q: read-only is %v", spec, v.ReadOnly)
 		}
 	})
 }

@@ -93,7 +93,7 @@ func newRunCmd(socketPath *string) *cobra.Command {
 				return fmt.Errorf("run: %w", err)
 			}
 
-			volSpecs, err := resolveVolumes(volumes)
+			volSpecs, copies, err := resolveRunVolumes(volumes)
 			if err != nil {
 				return fmt.Errorf("run: %w", err)
 			}
@@ -246,9 +246,18 @@ func newRunCmd(socketPath *string) *cobra.Command {
 			// Set by --verify: the disk whose signature was checked.
 			params.ExpectedDigest = expectedDigest
 
+			// Host folders are copied last, when nothing local is left to
+			// refuse the run; a run the daemon refuses removes them.
+			copied, dropCopies, err := makeCopyVolumes(cmd, socketPath, client, copies)
+			if err != nil {
+				return fmt.Errorf("run: %w", err)
+			}
+			params.Volumes = append(params.Volumes, copied...)
+
 			startTime := time.Now()
 			info, err := client.Run(cmd.Context(), params)
 			if err != nil {
+				dropCopies()
 				return fmt.Errorf("run: %w", err)
 			}
 			startElapsed := time.Since(startTime)
@@ -279,7 +288,7 @@ func newRunCmd(socketPath *string) *cobra.Command {
 	cmd.Flags().StringVar(&envFile, "env-file", "", "read environment variables from file (one KEY=VALUE per line)")
 	cmd.Flags().StringVar(&name, "name", "", "assign a name to the VM instance")
 	cmd.Flags().BoolVar(&rm, "rm", false, "automatically remove the VM when it stops")
-	cmd.Flags().StringArrayVarP(&volumes, "volume", "v", nil, "mount a volume: name:guestpath[:ro] (repeatable)")
+	cmd.Flags().StringArrayVarP(&volumes, "volume", "v", nil, "mount a volume: name:/guestpath[:ro], or copy a host folder into a volume of the VM's own: ./dir:/guestpath:copy[,ro] (repeatable)")
 	cmd.Flags().BoolVar(&attach, "attach", false, "attach to VM serial console (blocks until VM stops)")
 	cmd.Flags().BoolVar(&raw, "raw", false, "print the serial console unfiltered, terminal control sequences included")
 	cmd.Flags().BoolVarP(&detach, "detach", "d", true, "run VM in the background")
@@ -386,33 +395,6 @@ func mergeEnv(values []string) []string {
 		}
 	}
 	return out
-}
-
-// resolveVolumes converts "-v name:guestpath[:ro]" specs to VolumeMountSpec.
-// Names are resolved by the daemon, including when it runs on another host.
-func resolveVolumes(specs []string) ([]api.VolumeMountSpec, error) {
-	if len(specs) == 0 {
-		return nil, nil
-	}
-
-	out := make([]api.VolumeMountSpec, 0, len(specs))
-	for _, spec := range specs {
-		mount, err := parseNamedVolumeSpec(spec)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, mount)
-	}
-	return out, nil
-}
-
-// parseNamedVolumeSpec leaves lookup to the daemon that owns the volume.
-func parseNamedVolumeSpec(spec string) (api.VolumeMountSpec, error) {
-	name, path, ro, err := api.ParseVolumeMount(spec)
-	if err != nil {
-		return api.VolumeMountSpec{}, err
-	}
-	return api.VolumeMountSpec{Name: name, GuestPath: path, ReadOnly: ro}, nil
 }
 
 // parseVolumePortString parses a port spec string into a wire port map.

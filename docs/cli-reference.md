@@ -113,7 +113,7 @@ Key flags:
 | `--env-file` | Read env vars from file; explicit `-e` flags override matching keys |
 | `--name` | Human-readable VM name |
 | `--rm` | Auto-remove after stop |
-| `-v, --volume` | Named volume mount `name:path[:ro]` |
+| `-v, --volume` | Named volume mount `name:path[:ro]`, or a host folder copied into a volume of the VM's own, removed with it: `./dir:/path:copy[,ro]` ([host folders]({% link build-concepts.md %}#host-folders)) |
 | `--attach` | Stream serial console and block |
 | `--raw` | With `--attach`, keep terminal control sequences in the console output |
 | `-d, --detach` | Detached mode, default `true` |
