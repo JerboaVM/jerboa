@@ -728,6 +728,10 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 			return nil, &api.RPCError{Code: -32602, Message: err.Error()}
 		}
 	}
+	shares, rerr := s.checkSharedFolders(ctx, p.SharedFolders)
+	if rerr != nil {
+		return nil, rerr
+	}
 	if rerr := s.resolveNamedVolumes(p.Volumes); rerr != nil {
 		return nil, rerr
 	}
@@ -894,6 +898,7 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 		Env:            p.Env,
 		Name:           p.Name,
 		Volumes:        volumeMountsFromSpec(p.Volumes),
+		SharedFolders:  shares,
 		Attach:         p.Attach,
 		IPAddress:      p.IPAddress,
 		GatewayIP:      p.GatewayIP,
@@ -1336,7 +1341,13 @@ func (s *Server) handleDaemonVersion() (any, *api.RPCError) {
 	// build_process says Image.Build honors BuildParams' User, Cwd and Fork:
 	// a daemon without it drops them, and the client refuses to build an
 	// image that needs them there rather than make one that fails at start.
-	return map[string]string{"version": s.version, "build_process": "1", "volume_copy": "1", "templates": "1"}, nil
+	// shared_folders says Run honors RunParams.SharedFolders: a daemon
+	// without it, or whose Spark cannot share folders, would drop them.
+	info := map[string]string{"version": s.version, "build_process": "1", "volume_copy": "1", "templates": "1"}
+	if s.maxSharedFolders() > 0 {
+		info["shared_folders"] = "1"
+	}
+	return info, nil
 }
 
 func (s *Server) handleInspect(params json.RawMessage) (any, *api.RPCError) {
@@ -1405,6 +1416,7 @@ func toDetail(v *vm.VM) api.VMDetail {
 		Ports:           portMapsToSpec(v.Cfg.PortMaps),
 		Env:             v.Cfg.Env,
 		Volumes:         volumeMountsToSpec(v.Cfg.Volumes),
+		SharedFolders:   sharedFoldersToSpec(v.Cfg.SharedFolders),
 		IPAddress:       v.Cfg.IPAddress,
 		GatewayIP:       v.Cfg.GatewayIP,
 		CreatedAt:       v.CreatedAt.Format(time.RFC3339),

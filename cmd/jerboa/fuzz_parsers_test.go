@@ -50,9 +50,9 @@ func FuzzParsePortMap(f *testing.F) {
 	})
 }
 
-// A -v value that is accepted has a source and an absolute guest path; it
-// copies exactly when its source is a host folder, and is read-only only
-// when it says so.
+// A -v value that is accepted has a source and an absolute guest path; its
+// source is a host folder exactly when it looks like a path, only a host
+// folder is copied, and it is read-only only when it says so.
 func FuzzParseRunVolume(f *testing.F) {
 	for _, seed := range []string{
 		"data:/var/lib", "data:/var/lib:ro", "data:/var/lib:RO", "data:/var/lib:rw", ":/x", "data:", "data",
@@ -70,8 +70,8 @@ func FuzzParseRunVolume(f *testing.F) {
 			t.Fatalf("%q accepted as source %q, path %q", spec, v.Source, v.Guest)
 		}
 		host := strings.HasPrefix(v.Source, ".") || strings.HasPrefix(v.Source, "~") || strings.ContainsAny(v.Source, `/\\`)
-		if v.Copy != host {
-			t.Fatalf("%q: copy is %v for source %q", spec, v.Copy, v.Source)
+		if v.Host != host || (v.Copy && !host) {
+			t.Fatalf("%q: host %v, copy %v for source %q", spec, v.Host, v.Copy, v.Source)
 		}
 		// The modes are what follows SOURCE:GUEST: (a guest path may hold
 		// "ro,").

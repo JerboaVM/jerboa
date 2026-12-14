@@ -432,6 +432,9 @@ func (m *FirecrackerManager) validateFCPlatform(cfg Config) error {
 	if len(cfg.Volumes) > caps.MaxDrives-1 {
 		return fmt.Errorf("a Spark VM supports at most %d volumes plus the root disk", caps.MaxDrives-1)
 	}
+	if err := validateSharedFolders(cfg.SharedFolders, m.MaxSharedFolders()); err != nil {
+		return err
+	}
 	if cfg.NetworkName == "" && cfg.IPAddress != "" {
 		return fmt.Errorf("custom guest IP requires a named network")
 	}
@@ -502,6 +505,14 @@ const rootDriveID = "rootfs"
 // names them again to open each volume in place.
 func volumeDriveID(i int) string { return "vol" + strconv.Itoa(i) }
 
+// fcSharedFolder is a host directory in Spark's configuration. The guest
+// mounts the Nth with virtfs<N>:/path in its mounts file.
+type fcSharedFolder struct {
+	Tag        string `json:"tag"`
+	PathOnHost string `json:"path_on_host"`
+	IsReadOnly bool   `json:"is_read_only,omitempty"`
+}
+
 type nativeFCConfig struct {
 	// Profile is Spark's machine profile: "v1" for the Rust kernel, absent
 	// (legacy) for the C kernel.
@@ -518,11 +529,13 @@ type nativeFCConfig struct {
 		// guest reports the memory it frees, and Spark returns it to macOS.
 		MemoryReclaim bool `json:"memory_reclaim,omitempty"`
 	} `json:"machine-config"`
-	Drives   []fcDrive                  `json:"drives"`
-	Firmware map[string]string          `json:"firmware"`
-	Networks []nativeFCNetwork          `json:"network-interfaces"`
-	Security map[string]json.RawMessage `json:"security"`
-	Limits   struct {
+	Drives []fcDrive `json:"drives"`
+	// SharedFolders is sent only to a VMM that says it takes it.
+	SharedFolders []fcSharedFolder           `json:"shared-folders,omitempty"`
+	Firmware      map[string]string          `json:"firmware"`
+	Networks      []nativeFCNetwork          `json:"network-interfaces"`
+	Security      map[string]json.RawMessage `json:"security"`
+	Limits        struct {
 		Version  int   `json:"version"`
 		DiskBPS  int64 `json:"disk_bytes_per_second,omitempty"`
 		DiskIOPS int64 `json:"disk_operations_per_second,omitempty"`
@@ -576,6 +589,11 @@ func (m *FirecrackerManager) writeNativeFCConfig(id string, cfg Config, rootfs s
 		if vol.Label != "" && vol.GuestPath != "" {
 			mounts = append(mounts, vol.Label+":"+vol.GuestPath)
 		}
+	}
+	for i, share := range cfg.SharedFolders {
+		tag := "virtfs" + strconv.Itoa(i)
+		c.SharedFolders = append(c.SharedFolders, fcSharedFolder{Tag: tag, PathOnHost: share.HostPath, IsReadOnly: share.ReadOnly})
+		mounts = append(mounts, tag+":"+share.GuestPath)
 	}
 	netcfg := "10.0.2.15/24,10.0.2.2"
 	// A VM outside a Jerboa network talks through slirp, in the VMM. With

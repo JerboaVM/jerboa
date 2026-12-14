@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -36,27 +37,71 @@ type copyMount struct {
 }
 
 // resolveRunVolumes parses run's -v values: named volumes go to the daemon
-// as they are; host folders with :copy are listed here, before anything is
+// as they are; host folders shared live are made absolute and checked to be
+// directories; host folders with :copy are listed here, before anything is
 // created, so a folder that cannot be copied changes nothing.
-func resolveRunVolumes(specs []string) ([]api.VolumeMountSpec, []copyMount, error) {
+func resolveRunVolumes(specs []string) ([]api.VolumeMountSpec, []copyMount, []api.SharedFolderSpec, error) {
 	var named []api.VolumeMountSpec
 	var copies []copyMount
+	var shares []api.SharedFolderSpec
 	for _, spec := range specs {
 		v, err := api.ParseRunVolume(spec)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
-		if !v.Copy {
+		switch {
+		case !v.Host:
 			named = append(named, api.VolumeMountSpec{Name: v.Source, GuestPath: v.Guest, ReadOnly: v.ReadOnly})
-			continue
+		case v.Copy:
+			files, err := dirSeedFiles(v.Source+":"+v.Guest+":copy", v.Source)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			copies = append(copies, copyMount{dir: v.Source, guest: v.Guest, readOnly: v.ReadOnly, files: files})
+		default:
+			share, err := sharedFolder(spec, v)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			shares = append(shares, share)
 		}
-		files, err := dirSeedFiles(v.Source+":"+v.Guest+":copy", v.Source)
-		if err != nil {
-			return nil, nil, err
-		}
-		copies = append(copies, copyMount{dir: v.Source, guest: v.Guest, readOnly: v.ReadOnly, files: files})
 	}
-	return named, copies, nil
+	return named, copies, shares, nil
+}
+
+// sharedFolder makes a live host folder's path absolute, as the daemon,
+// which does not share the CLI's working directory, needs it.
+func sharedFolder(spec string, v api.RunVolume) (api.SharedFolderSpec, error) {
+	dir, err := filepath.Abs(v.Source)
+	if err != nil {
+		return api.SharedFolderSpec{}, fmt.Errorf("volume %q: %w", spec, err)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return api.SharedFolderSpec{}, fmt.Errorf("volume %q: %w", spec, err)
+	}
+	if !info.IsDir() {
+		return api.SharedFolderSpec{}, fmt.Errorf("volume %q: %s is not a directory", spec, v.Source)
+	}
+	return api.SharedFolderSpec{HostPath: dir, GuestPath: v.Guest, ReadOnly: v.ReadOnly}, nil
+}
+
+// requireSharedFolders refuses a run with live host folders before
+// anything is created when the daemon's VMM cannot share them: an older
+// daemon would otherwise run the VM without them.
+func requireSharedFolders(cmd *cobra.Command, client *api.Client, shares []api.SharedFolderSpec) error {
+	if len(shares) == 0 {
+		return nil
+	}
+	info, err := client.DaemonInfo(cmd.Context())
+	if err != nil {
+		return fmt.Errorf("daemon version: %w", err)
+	}
+	if !info.SharedFolders {
+		s := shares[0]
+		return fmt.Errorf("the daemon (%s) or its Spark does not share host folders live: update Jerboa, or copy the folder into the VM instead with -v %s:%s:copy (later changes on either side are not seen by the other)", info.Version, s.HostPath, s.GuestPath)
+	}
+	return nil
 }
 
 // copyVolumeSize is the size of a volume that holds files: their bytes, a

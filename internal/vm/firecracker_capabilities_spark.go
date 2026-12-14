@@ -31,6 +31,10 @@ type fcCapabilities struct {
 	// ("" elsewhere, where the VMM reports null). Spark snapshots only a
 	// GICv3.
 	GIC string `json:"gic"`
+	// SharedFolders reports that the VMM takes "shared-folders" (live host
+	// directories over virtio-9p), at most MaxSharedFolders of them.
+	SharedFolders    bool `json:"shared_folders"`
+	MaxSharedFolders int  `json:"max_shared_folders"`
 	// declared is false for a VMM too old to say: the bounds are then those
 	// every such build had, and whether it takes a direct VM-to-VM link is
 	// found by asking it about a config (preflightFCConfig).
@@ -68,4 +72,14 @@ func (m *FirecrackerManager) askFCCapabilities() fcCapabilities {
 	}
 	c.declared = true
 	return c
+}
+
+// MaxSharedFolders is how many host folders a VM may share live: 0 when
+// the VMM cannot share any.
+func (m *FirecrackerManager) MaxSharedFolders() int {
+	c := m.fcCapabilities()
+	if !c.SharedFolders || c.MaxSharedFolders < 0 {
+		return 0
+	}
+	return min(c.MaxSharedFolders, 64)
 }

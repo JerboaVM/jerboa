@@ -75,6 +75,13 @@ func validate(f File) error {
 			}
 		}
 		for _, vol := range svc.Volumes {
+			// A host folder, shared live: no volume to declare.
+			if v, err := api.ParseRunVolume(vol); err == nil && v.Host {
+				if _, err := api.ParseSharedFolder(vol); err != nil {
+					return fmt.Errorf("compose: service %q volumes: %w", name, err)
+				}
+				continue
+			}
 			if err := validateVolumeSpec(vol); err != nil {
 				return fmt.Errorf("compose: service %q volumes: %w", name, err)
 			}

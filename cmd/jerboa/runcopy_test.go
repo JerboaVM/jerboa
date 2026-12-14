@@ -26,7 +26,8 @@ func copyDir(t *testing.T) string {
 
 func TestResolveRunVolumes_Copy(t *testing.T) {
 	dir := copyDir(t)
-	named, copies, err := resolveRunVolumes([]string{"data:/data", dir + ":/srv:copy,ro"})
+	named, copies, shares, err := resolveRunVolumes([]string{"data:/data", dir + ":/srv:copy,ro"})
+	require.Empty(t, shares)
 	require.NoError(t, err)
 	require.Equal(t, []api.VolumeMountSpec{{Name: "data", GuestPath: "/data"}}, named)
 	require.Len(t, copies, 1)
@@ -37,12 +38,56 @@ func TestResolveRunVolumes_Copy(t *testing.T) {
 	require.Equal(t, int64(0), size%(1<<20))
 	require.GreaterOrEqual(t, size, int64(3<<20+copySlack))
 
-	_, _, err = resolveRunVolumes([]string{dir + ":/srv"})
-	require.ErrorContains(t, err, "not shared with a VM yet")
-	_, _, err = resolveRunVolumes([]string{filepath.Join(dir, "missing") + ":/srv:copy"})
+	_, _, _, err = resolveRunVolumes([]string{filepath.Join(dir, "missing") + ":/srv:copy"})
 	require.Error(t, err, "a folder that cannot be listed is refused before anything is made")
 	require.ErrorContains(t, err, ":/srv:copy", "the error names the -v value")
 	require.NotContains(t, err.Error(), "--from-dir")
+}
+
+func TestResolveRunVolumes_Shared(t *testing.T) {
+	dir := copyDir(t)
+	t.Chdir(dir)
+	named, copies, shares, err := resolveRunVolumes([]string{"./css:/srv:ro", dir + ":/data"})
+	require.NoError(t, err)
+	require.Empty(t, named)
+	require.Empty(t, copies, "a live folder is not read by the CLI")
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	require.Equal(t, []api.SharedFolderSpec{
+		{HostPath: filepath.Join(cwd, "css"), GuestPath: "/srv", ReadOnly: true},
+		{HostPath: dir, GuestPath: "/data"},
+	}, shares, "relative paths are made absolute for the daemon")
+
+	_, _, _, err = resolveRunVolumes([]string{"./index.html:/srv"})
+	require.ErrorContains(t, err, "not a directory")
+	_, _, _, err = resolveRunVolumes([]string{"./missing:/srv"})
+	require.ErrorContains(t, err, "./missing:/srv")
+}
+
+func TestRequireSharedFolders(t *testing.T) {
+	fdIsolate(t)
+	shares := []api.SharedFolderSpec{{HostPath: "/h/site", GuestPath: "/srv"}}
+	for _, tc := range []struct {
+		version map[string]string
+		err     string
+	}{
+		{map[string]string{"version": "0.1.1", "volume_copy": "1"}, "-v /h/site:/srv:copy"},
+		{map[string]string{"version": "0.2.0", "shared_folders": "1"}, ""},
+	} {
+		d := fdNew(t).on("Daemon.Version", fdOK(tc.version))
+		c, err := api.Dial(d.endpoint)
+		require.NoError(t, err)
+		cmd, _ := copyCmd(t)
+		err = requireSharedFolders(cmd, c, shares)
+		_ = c.Close()
+		if tc.err == "" {
+			require.NoError(t, err)
+		} else {
+			require.ErrorContains(t, err, tc.err)
+		}
+		cmd, _ = copyCmd(t)
+		require.NoError(t, requireSharedFolders(cmd, nil, nil), "no folder, no question")
+	}
 }
 
 func copyCmd(t *testing.T) (*cobra.Command, *bytes.Buffer) {
@@ -58,7 +103,7 @@ func copyCmd(t *testing.T) (*cobra.Command, *bytes.Buffer) {
 func TestMakeCopyVolumes(t *testing.T) {
 	fdIsolate(t)
 	dir := copyDir(t)
-	_, copies, err := resolveRunVolumes([]string{dir + ":/srv:copy"})
+	_, copies, _, err := resolveRunVolumes([]string{dir + ":/srv:copy"})
 	require.NoError(t, err)
 	dial := func(d *fdDaemon) *api.Client {
 		c, err := api.Dial(d.endpoint)

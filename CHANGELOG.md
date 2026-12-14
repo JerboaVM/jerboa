@@ -24,9 +24,15 @@ upgraded in place: their history is in the git history of this file.
 - **Host folders, copied: `jerboa run -v ./dir:/path:copy`.** The folder is
   copied into a volume of the VM's own when the VM is created, and the
   volume is removed with the VM. It is a copy, not a live folder: changes on
-  either side are not seen by the other. A host path without `:copy` is
-  refused with that explanation, and is kept for live shared folders once
-  Spark exposes them.
+  either side are not seen by the other.
+- **Host folders, live: `jerboa run -v ./dir:/path[:ro]`, and in compose.**
+  The folder is shared with the VM as a bind mount (virtio-9p): a change on
+  either side is seen by the other at once. The guest writes as the user the
+  daemon runs as, cannot leave the folder, and cannot change anything with
+  `:ro`. The daemon takes folders only from local clients, and only ones the
+  client's user owns. It needs a Spark that announces `shared_folders`;
+  with an older one the run is refused and points at `:copy`. A VM with
+  shared folders cannot be snapshotted.
 
 - **Configuration templates.** An image names configuration files as
   templates in `unikernel.toml` (`[templates] files`) and declares the

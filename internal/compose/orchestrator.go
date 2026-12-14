@@ -128,6 +128,7 @@ func (o *Orchestrator) Up(ctx context.Context, req UpRequest) (events []api.Comp
 		return nil, err
 	}
 	ResolveImages(&f, req.Dir)
+	ResolveHostFolders(&f, req.Dir)
 	order, err := TopologicalSort(f.Services)
 	if err != nil {
 		return nil, err

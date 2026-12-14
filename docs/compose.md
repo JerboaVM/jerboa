@@ -95,7 +95,9 @@ file the caller owns; see [`jerboa run`]({% link cli-reference.md %}#jerboa-run-
 - every service must define `image`
 - `depends_on` targets must exist
 - referenced networks must exist in the top-level `networks` map
-- every named volume a service mounts must be declared in the top-level `volumes` map
+- every named volume a service mounts must be declared in the top-level `volumes` map;
+  a host folder (`./dir:/path[:ro]`, `/abs/dir:/path`) is not a volume and is not declared
+- a host folder cannot be `:copy` in a compose file (only `jerboa run` copies folders)
 - network and volume names must be valid resource names
 
 ## Current Runtime Semantics
@@ -110,6 +112,9 @@ file the caller owns; see [`jerboa run`]({% link cli-reference.md %}#jerboa-run-
   with `external: true`; it keeps its own name, must already exist and is never
   created or removed by compose (an external volume takes no `size`, an external
   network no `subnet`)
+- a host folder in a service's `volumes` is shared live with its VM, as
+  `jerboa run -v DIR:/path[:ro]` does ([host folders]({% link build-concepts.md %}#host-folders));
+  a relative one is relative to the compose file's directory
 - `compose down --volumes` removes only volumes created by that stack
 - the daemon keeps every stack (`compose up` sends it the compose file; the
   daemon creates the volumes and networks, runs the services and records each

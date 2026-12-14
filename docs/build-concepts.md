@@ -549,8 +549,40 @@ jerboa run jerboa/nginx -v site:/etc/nginx/html:ro -p 8080:80
 
 ### Host folders
 
-`jerboa run` copies a folder of this machine into a volume of the VM's own
-with `:copy`:
+A folder of this machine reaches a VM in one of two ways.
+
+**Live, as a Docker bind mount: `-v DIR:/path[:ro]`.**
+
+```sh
+jerboa run jerboa/nginx -v ./site:/usr/share/nginx/html:ro -p 8080:80
+```
+
+- **Live.** Nothing is copied. Every file operation of the guest goes to the
+  folder on the host at the moment it is made (virtio-9p), so a file you
+  edit on the host is served at once, and what the VM writes is in the
+  folder at once. No restart.
+- **Who writes.** The guest sees the files as its root's. What it creates
+  belongs on the host to the user the daemon runs as (root, for a daemon
+  run as root), with that user's own read and write access kept. A file the daemon's user cannot read or write cannot
+  be read or written from the VM either.
+- **Permissions.** `ro` refuses every change from the VM. Without it the VM
+  may create, change and remove anything below the folder, and only there:
+  the VM cannot leave the folder by `..` or by a symbolic link, whoever made
+  the link. A link inside the folder is shown to the guest as a link, which
+  it resolves in its own view, never on the host. FIFOs, sockets and devices
+  in the folder are not opened.
+- **Whose folder.** `DIR` is absolute or relative to where you run `jerboa`,
+  and must be a directory. The daemon takes it only from a client on the
+  same machine (a Unix socket), and only a folder that client's user owns
+  (unless the client is root or the daemon's own user): it resolves links in
+  the path once and shares the directory they lead to.
+- **Needs** a Spark that shares folders (`"shared_folders": true` in `spark
+  --capabilities`). Against an older daemon or Spark the run is refused,
+  naming `:copy`, rather than started without the folder.
+- A VM that shares folders cannot be snapshotted: what the guest holds open
+  in the folder is the host's.
+
+**A copy, made once: `-v DIR:/path:copy[,ro]`.**
 
 ```sh
 jerboa run jerboa/nginx -v ./public:/etc/nginx/html:copy,ro -p 8080:80
@@ -570,12 +602,8 @@ jerboa run jerboa/nginx -v ./public:/etc/nginx/html:copy,ro -p 8080:80
   or a special file is refused, not followed. The volume is as large as the
   files plus 64 MiB.
 - `ro` mounts it read-only; without it the program may write to its copy.
-
-A host path without `:copy` is refused. Live host folders, where both sides
-see each other's changes, need shared folders (virtio-9p): the kernel has
-them, and Spark has them on its own command line but not yet in the
-configuration Jerboa starts it with. `DIR:/path` is kept for them, so
-`:copy` will not change meaning when they arrive.
+  Use a copy where the folder must not change, for a daemon on another
+  machine, or for a VM you will snapshot.
 
 ## Importing From Docker Images
 

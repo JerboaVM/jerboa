@@ -67,37 +67,39 @@ func ParseVolumeMount(s string) (name, guest string, readOnly bool, err error) {
 	return parts[0], parts[1], len(parts) == 3, nil
 }
 
-// RunVolume is one -v of jerboa run: a named volume, or a host directory
-// copied into a volume of the VM's own (Copy).
+// RunVolume is one -v of jerboa run: a named volume, a host directory
+// shared live with the VM (Host), or one copied into a volume of the VM's
+// own (Host and Copy).
 type RunVolume struct {
-	// Source is the volume's name, or the host directory when Copy is set.
+	// Source is the volume's name, or the host directory when Host is set.
 	Source   string
 	Guest    string
 	ReadOnly bool
-	Copy     bool
+	// Host is set when Source names a host directory.
+	Host bool
+	Copy bool
 }
 
-// isHostPath reports whether a -v source names a host directory rather
+// IsHostPath reports whether a -v source names a host directory rather
 // than a volume: volume names never hold a separator or start with a dot
 // or a tilde.
-func isHostPath(s string) bool {
+func IsHostPath(s string) bool {
 	return strings.HasPrefix(s, ".") || strings.HasPrefix(s, "~") || strings.ContainsAny(s, `/\`)
 }
 
 // ParseRunVolume parses -v SOURCE:/guest[:MODES], MODES a comma-separated
-// list of ro and copy. A SOURCE that is a host path needs copy: Jerboa does
-// not share host folders live yet, and a plain DIR:/path that copied would
-// mean something else once it can. A Windows drive letter (C:\dir) is part
-// of SOURCE.
+// list of ro and copy. A SOURCE that is a host path is shared with the VM
+// live, or copied into a volume of its own with copy. A Windows drive
+// letter (C:\dir) is part of SOURCE.
 func ParseRunVolume(s string) (RunVolume, error) {
 	parts := strings.Split(s, ":")
 	if len(parts) >= 3 && len(parts[0]) == 1 && isLetter(parts[0][0]) && (strings.HasPrefix(parts[1], `\`) || strings.HasPrefix(parts[1], "/")) {
 		parts = append([]string{parts[0] + ":" + parts[1]}, parts[2:]...)
 	}
 	if len(parts) < 2 || len(parts) > 3 || parts[0] == "" || !strings.HasPrefix(parts[1], "/") {
-		return RunVolume{}, fmt.Errorf("volume %q: expected name:/guestpath[:ro] or ./dir:/guestpath:copy", s)
+		return RunVolume{}, fmt.Errorf("volume %q: expected name:/guestpath[:ro], ./dir:/guestpath[:ro] or ./dir:/guestpath:copy", s)
 	}
-	v := RunVolume{Source: parts[0], Guest: parts[1]}
+	v := RunVolume{Source: parts[0], Guest: parts[1], Host: IsHostPath(parts[0])}
 	if len(parts) == 3 {
 		for _, m := range strings.Split(parts[2], ",") {
 			switch strings.ToLower(m) {
@@ -110,15 +112,27 @@ func ParseRunVolume(s string) (RunVolume, error) {
 			}
 		}
 	}
-	host := isHostPath(v.Source)
-	switch {
-	case host && !v.Copy:
-		return RunVolume{}, fmt.Errorf("volume %q: host folders are not shared with a VM yet; "+
-			"%s:%s:copy copies the folder into a volume of the VM's own when it is created (later changes on either side are not seen by the other), removed with the VM", s, v.Source, v.Guest)
-	case !host && v.Copy:
+	if !v.Host && v.Copy {
 		return RunVolume{}, fmt.Errorf("volume %q: copy takes a host folder (./dir, /abs/dir), not a volume name", s)
 	}
 	return v, nil
+}
+
+// ParseSharedFolder parses a host folder shared live, DIR:/guest[:ro], as
+// a compose file names one: no copy, and DIR as written (the caller makes
+// it absolute).
+func ParseSharedFolder(s string) (SharedFolderSpec, error) {
+	v, err := ParseRunVolume(s)
+	if err != nil {
+		return SharedFolderSpec{}, err
+	}
+	if !v.Host {
+		return SharedFolderSpec{}, fmt.Errorf("volume %q: not a host folder", s)
+	}
+	if v.Copy {
+		return SharedFolderSpec{}, fmt.Errorf("volume %q: copy is for jerboa run, which reads the folder; a compose file shares it live with DIR:/path[:ro]", s)
+	}
+	return SharedFolderSpec{HostPath: v.Source, GuestPath: v.Guest, ReadOnly: v.ReadOnly}, nil
 }
 
 func isLetter(c byte) bool { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }

@@ -93,7 +93,7 @@ func newRunCmd(socketPath *string) *cobra.Command {
 				return fmt.Errorf("run: %w", err)
 			}
 
-			volSpecs, copies, err := resolveRunVolumes(volumes)
+			volSpecs, copies, shares, err := resolveRunVolumes(volumes)
 			if err != nil {
 				return fmt.Errorf("run: %w", err)
 			}
@@ -143,6 +143,10 @@ func newRunCmd(socketPath *string) *cobra.Command {
 					fmt.Fprintf(cmd.ErrOrStderr(), "warning: close client: %v\n", closeErr)
 				}
 			}()
+			// Before an image is pulled for a run that cannot happen.
+			if err := requireSharedFolders(cmd, client, shares); err != nil {
+				return fmt.Errorf("run: %w", err)
+			}
 
 			// Leave Memory/CPUs unset unless the user passed the flag, so the
 			// daemon can inherit the image's baked [run] defaults. An explicit
@@ -158,17 +162,18 @@ func newRunCmd(socketPath *string) *cobra.Command {
 			}
 
 			params := api.RunParams{
-				EmulateX86:  emulateX86,
-				ImagePath:   imagePath,
-				Memory:      reqMemory,
-				CPUs:        reqCPUs,
-				NetworkName: network,
-				Env:         env,
-				Name:        name,
-				AutoRemove:  rm,
-				Volumes:     volSpecs,
-				Attach:      !detach,
-				IPAddress:   ipAddr,
+				EmulateX86:    emulateX86,
+				ImagePath:     imagePath,
+				Memory:        reqMemory,
+				CPUs:          reqCPUs,
+				NetworkName:   network,
+				Env:           env,
+				Name:          name,
+				AutoRemove:    rm,
+				Volumes:       volSpecs,
+				SharedFolders: shares,
+				Attach:        !detach,
+				IPAddress:     ipAddr,
 				// A user-supplied --ip is a static address the daemon must reserve
 				// and conflict-check. Dynamic addresses are allocated by the daemon.
 				StaticIP:   cmd.Flags().Changed("ip"),
@@ -292,7 +297,7 @@ func newRunCmd(socketPath *string) *cobra.Command {
 	cmd.Flags().StringVar(&envFile, "env-file", "", "read environment variables from file (one KEY=VALUE per line)")
 	cmd.Flags().StringVar(&name, "name", "", "assign a name to the VM instance")
 	cmd.Flags().BoolVar(&rm, "rm", false, "automatically remove the VM when it stops")
-	cmd.Flags().StringArrayVarP(&volumes, "volume", "v", nil, "mount a volume: name:/guestpath[:ro], or copy a host folder into a volume of the VM's own: ./dir:/guestpath:copy[,ro] (repeatable)")
+	cmd.Flags().StringArrayVarP(&volumes, "volume", "v", nil, "mount a volume: name:/guestpath[:ro]; share a host folder live: ./dir:/guestpath[:ro]; or copy one into a volume of the VM's own: ./dir:/guestpath:copy[,ro] (repeatable)")
 	cmd.Flags().BoolVar(&attach, "attach", false, "attach to VM serial console (blocks until VM stops)")
 	cmd.Flags().BoolVar(&raw, "raw", false, "print the serial console unfiltered, terminal control sequences included")
 	cmd.Flags().BoolVarP(&detach, "detach", "d", true, "run VM in the background")

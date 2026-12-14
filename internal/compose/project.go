@@ -94,6 +94,9 @@ func ScopeResources(f *File, project string) error {
 			}
 		}
 		for i, spec := range svc.Volumes {
+			if isHostFolder(spec) {
+				continue
+			}
 			name, rest, _ := strings.Cut(spec, ":")
 			if to, ok := volumes[name]; ok {
 				svc.Volumes[i] = to + ":" + rest
@@ -170,6 +173,32 @@ func ResolveImages(f *File, dir string) {
 	}
 }
 
+// isHostFolder reports whether a service's volume is a host folder shared
+// live (DIR:/path[:ro]) rather than a named volume.
+func isHostFolder(spec string) bool {
+	v, err := api.ParseRunVolume(spec)
+	return err == nil && v.Host
+}
+
+// ResolveHostFolders makes the host folders services share relative to the
+// compose file's directory, as ResolveImages does for image paths. Without
+// the directory a relative folder stays relative and is refused.
+func ResolveHostFolders(f *File, dir string) {
+	if dir == "" {
+		return
+	}
+	for key, svc := range f.Services {
+		for i, spec := range svc.Volumes {
+			v, err := api.ParseRunVolume(spec)
+			if err != nil || !v.Host || filepath.IsAbs(v.Source) || strings.HasPrefix(v.Source, "~") {
+				continue
+			}
+			svc.Volumes[i] = filepath.Join(dir, v.Source) + spec[len(v.Source):]
+		}
+		f.Services[key] = svc
+	}
+}
+
 // DefaultMemory is a service's memory when the compose file sets none.
 const DefaultMemory = "256M"
 
@@ -200,6 +229,17 @@ func ServiceRunParams(name string, svc Service) (api.RunParams, error) {
 		params.PortMaps = append(params.PortMaps, pm)
 	}
 	for _, spec := range svc.Volumes {
+		if isHostFolder(spec) {
+			share, err := api.ParseSharedFolder(spec)
+			if err != nil {
+				return api.RunParams{}, fmt.Errorf("volumes: %w", err)
+			}
+			if !filepath.IsAbs(share.HostPath) {
+				return api.RunParams{}, fmt.Errorf("volumes: host folder %q must be absolute, or relative to the compose file", share.HostPath)
+			}
+			params.SharedFolders = append(params.SharedFolders, share)
+			continue
+		}
 		volName, guest, ro, err := api.ParseVolumeMount(spec)
 		if err != nil {
 			return api.RunParams{}, fmt.Errorf("volumes: %w", err)
