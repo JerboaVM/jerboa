@@ -104,3 +104,34 @@ func TestCanonicalRegistry(t *testing.T) {
 		require.Error(t, err, bad)
 	}
 }
+
+// CanonicalRegistry decides which signing rule and remembered signer apply,
+// so it must agree with itself and with ParseImageReference on every input.
+func FuzzCanonicalRegistry(f *testing.F) {
+	for _, seed := range []string{
+		"registry.jerboa.dev", "REGISTRY.JERBOA.DEV", "registry.jerboa.dev.", "registry.jerboa.dev:443",
+		"registry.jerboa.dev.:443", "registry.jerboa.dev:443.", "registry.jerboa.dev:0443", "registry.jerboa.dev:443:443",
+		"registry.jerboa.dev..", "registry.jerboa.dev:", "registry.jerboa.dev:65536", "registry.jerboa.dev:+443",
+		"localhost:8788", "[::1]:8788", "[::1]:443", "[::1]", "[::1", "[::1].", "127.0.0.1:443",
+		"registry.jerboa.deK", "user@evil.example", "evil.example/x", "", ".", ":443",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, in string) {
+		got, err := CanonicalRegistry(in)
+		_, parseErr := ParseImageReference(in + "/a/b")
+		if (err == nil) != (parseErr == nil) {
+			t.Fatalf("CanonicalRegistry(%q) err=%v but ParseImageReference err=%v", in, err, parseErr)
+		}
+		if err != nil {
+			return
+		}
+		if !registryRE.MatchString(got) || len(got) > 253 {
+			t.Fatalf("CanonicalRegistry(%q) = %q, which is not a registry", in, got)
+		}
+		again, err := CanonicalRegistry(got)
+		if err != nil || again != got {
+			t.Fatalf("CanonicalRegistry(%q) = %q, and again = %q, %v", in, got, again, err)
+		}
+	})
+}

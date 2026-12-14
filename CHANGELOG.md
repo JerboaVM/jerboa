@@ -62,7 +62,12 @@ upgraded in place: their history is in the git history of this file.
   lowercase, without a trailing dot and without the `:443` port, so every
   spelling of a registry is held to the same signing rules and remembered
   signers. A port written with leading zeros, out of range or followed by
-  anything else is refused instead of read as another registry.
+  anything else is refused instead of read as another registry. **An
+  existing rule in `policy.json` with such a registry now makes the policy
+  fail to load**, and every pull and `jerboa registry verify` fails until it
+  is fixed; the error names the file and the rule. Write the registry as
+  `host` or `host:port` with the port in plain decimal (`localhost:8787`,
+  not `localhost:08787`).
 - **Remembered signers survive concurrent pulls.** `~/.jerboa/signers.json`
   is now read, changed and written under a lock (`signers.json.lock` beside
   it), so two pulls at once keep both of the signers they remember. Entries

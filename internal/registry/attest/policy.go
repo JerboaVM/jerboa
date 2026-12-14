@@ -53,7 +53,7 @@ func LoadPolicy(path string) (Policy, error) {
 		if r.Registry != "" {
 			host, err := naming.CanonicalRegistry(r.Registry)
 			if err != nil {
-				return Policy{}, fmt.Errorf("policy %s: %w", path, err)
+				return Policy{}, fmt.Errorf("policy %s: rule %d (namespace %q): %w; write the registry as host or host:port, with the port in plain decimal", path, i+1, r.Namespace, err)
 			}
 			p.Require[i].Registry = host
 		}

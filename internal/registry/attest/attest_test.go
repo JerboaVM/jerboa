@@ -399,9 +399,16 @@ func TestRegistrySpellingsFindTheSameRules(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, "acme/dev", got.String())
-	require.NoError(t, os.WriteFile(path, []byte(`{"require":[{"registry":"localhost:08787","namespace":"dev","identity":"acme/dev"}]}`), 0o600))
+	// A rule whose registry has no canonical spelling makes the whole file
+	// fail to load, and the error names the rule and what to write instead.
+	require.NoError(t, os.WriteFile(path, []byte(`{"require":[
+		{"namespace":"acme","identity":"acme/infra"},
+		{"registry":"localhost:08787","namespace":"dev","identity":"acme/dev"}]}`), 0o600))
 	_, err = LoadPolicy(path)
-	require.Error(t, err)
+	require.ErrorContains(t, err, path)
+	require.ErrorContains(t, err, `rule 2 (namespace "dev")`)
+	require.ErrorContains(t, err, `"localhost:08787"`)
+	require.ErrorContains(t, err, "host:port")
 }
 
 // A signers file that a version with a looser spelling of registries wrote
