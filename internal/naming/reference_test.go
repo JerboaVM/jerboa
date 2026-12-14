@@ -59,3 +59,48 @@ func TestImageReferenceNames(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "localhost:8788/acme/api", r.Name())
 }
+
+// Every spelling of a registry that reaches the same server has one
+// canonical form, and a spelling with no single canonical form is refused.
+func TestCanonicalRegistry(t *testing.T) {
+	same := map[string]string{
+		"registry.jerboa.dev":         DefaultRegistry,
+		"REGISTRY.JERBOA.DEV":         DefaultRegistry,
+		"registry.jerboa.dev.":        DefaultRegistry,
+		"registry.jerboa.dev:443":     DefaultRegistry,
+		"registry.jerboa.dev.:443":    DefaultRegistry,
+		"Registry.Jerboa.Dev.:443":    DefaultRegistry,
+		"registry.example:8443":       "registry.example:8443",
+		"registry.example.:8443":      "registry.example:8443",
+		"LOCALHOST:8788":              "localhost:8788",
+		"[::1]:8788":                  "[::1]:8788",
+		"[::1]:443":                   "[::1]",
+		"[::1]":                       "[::1]",
+		"127.0.0.1:443":               "127.0.0.1",
+		"registry.example:65535":      "registry.example:65535",
+		"registry.example:1":          "registry.example:1",
+		"registry.example.:80":        "registry.example:80",
+		"staging.registry.jerboa.dev": "staging.registry.jerboa.dev",
+	}
+	for in, want := range same {
+		got, err := CanonicalRegistry(in)
+		require.NoError(t, err, in)
+		require.Equal(t, want, got, in)
+		again, err := CanonicalRegistry(got)
+		require.NoError(t, err, in)
+		require.Equal(t, got, again, "canonical form of %q is stable", in)
+	}
+	for _, bad := range []string{
+		"registry.jerboa.dev:443.", "registry.jerboa.dev:0443", "registry.jerboa.dev:00443",
+		"registry.jerboa.dev:443:443", "registry.jerboa.dev..", "registry.jerboa.dev.:443.",
+		"registry.jerboa.dev:", "registry.jerboa.dev:0", "registry.jerboa.dev:65536",
+		"registry.jerboa.dev:+443", "registry.jerboa.dev: 443", "registry.jerboa.dev:4e2",
+		"[::1]:0443", "[::1].", "[::1]x", "[::1", "", ".", ":443",
+		"registry.jerboa.deK", "registry.jerboa.dev。",
+	} {
+		_, err := CanonicalRegistry(bad)
+		require.Error(t, err, bad)
+		_, err = ParseImageReference(bad + "/jerboa/web")
+		require.Error(t, err, bad)
+	}
+}

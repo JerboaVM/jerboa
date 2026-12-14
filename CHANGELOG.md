@@ -55,6 +55,20 @@ upgraded in place: their history is in the git history of this file.
   passwords are not in the VM's environment, `jerboa inspect`, the daemon's
   logs or any command line; PostgreSQL gets only a SCRAM-SHA-256 verifier.
 
+### Changed
+
+- **One spelling for each registry.** A registry in an image reference or a
+  rule of `~/.jerboa/policy.json` is read in a single canonical form:
+  lowercase, without a trailing dot and without the `:443` port, so every
+  spelling of a registry is held to the same signing rules and remembered
+  signers. A port written with leading zeros, out of range or followed by
+  anything else is refused instead of read as another registry.
+- **Remembered signers survive concurrent pulls.** `~/.jerboa/signers.json`
+  is now read, changed and written under a lock (`signers.json.lock` beside
+  it), so two pulls at once keep both of the signers they remember. Entries
+  written with another spelling of a registry are read under the canonical
+  one.
+
 ## [0.1.1] - 2026-12-13
 
 ### Added

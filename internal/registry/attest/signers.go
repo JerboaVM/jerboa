@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/AitorConS/jerboa/internal/durable"
 	"github.com/AitorConS/jerboa/internal/naming"
@@ -27,17 +28,44 @@ type signersFile struct {
 	Signers map[string]string `json:"signers"`
 }
 
-// SignerKey names a repository in the file: registry/namespace/repository.
+// SignerKey names a repository in the file: registry/namespace/repository,
+// with the registry in its canonical spelling (naming.CanonicalRegistry).
 func SignerKey(ref naming.ImageReference) string {
-	return ref.Registry + "/" + ref.Namespace + "/" + ref.Repository
+	return canonicalKey(ref.Registry + "/" + ref.Namespace + "/" + ref.Repository)
+}
+
+// canonicalKey respells the registry of key canonically. A key whose
+// registry has no canonical spelling is kept as it is: no reference parses
+// to it, so it is never looked up, and it can still be listed and forgotten.
+func canonicalKey(key string) string {
+	host, rest, ok := strings.Cut(key, "/")
+	if !ok {
+		return key
+	}
+	canon, err := naming.CanonicalRegistry(host)
+	if err != nil {
+		return key
+	}
+	return canon + "/" + rest
 }
 
 // LoadSigners reads the file at path; a missing file remembers nobody.
 func LoadSigners(path string) (*Signers, error) {
-	s := &Signers{path: path, m: map[string]string{}}
+	m, err := readSigners(path)
+	if err != nil {
+		return nil, err
+	}
+	return &Signers{path: path, m: m}, nil
+}
+
+// readSigners reads the file at path into a map by canonical key. A key that
+// was written in another spelling of a registry (by a version that kept it)
+// counts only when the canonical key is not in the file.
+func readSigners(path string) (map[string]string, error) {
+	m := map[string]string{}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return s, nil
+		return m, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("signers: %w", err)
@@ -46,13 +74,27 @@ func LoadSigners(path string) (*Signers, error) {
 	if err := json.Unmarshal(data, &f); err != nil {
 		return nil, fmt.Errorf("signers: %s: %w", path, err)
 	}
+	keys := make([]string, 0, len(f.Signers))
 	for k, v := range f.Signers {
 		if _, err := ParseIdentity(v); err != nil {
 			return nil, fmt.Errorf("signers: %s: %s: %w", path, k, err)
 		}
-		s.m[k] = v
+		keys = append(keys, k)
 	}
-	return s, nil
+	sort.Strings(keys)
+	for _, k := range keys {
+		if canonicalKey(k) == k {
+			m[k] = f.Signers[k]
+		}
+	}
+	for _, k := range keys {
+		if c := canonicalKey(k); c != k {
+			if _, ok := m[c]; !ok {
+				m[c] = f.Signers[k]
+			}
+		}
+	}
+	return m, nil
 }
 
 // Get returns the signer remembered for the repository ref names.
@@ -69,18 +111,54 @@ func (s *Signers) Get(ref naming.ImageReference) (Identity, bool) {
 // names, and saves the file.
 func (s *Signers) Remember(ref naming.ImageReference, id Identity) error {
 	id.Ref = ""
-	s.m[SignerKey(ref)] = id.String()
-	return s.save()
+	key, value := SignerKey(ref), id.String()
+	_, err := s.update(func(m map[string]string) bool {
+		m[key] = value
+		return true
+	})
+	return err
 }
 
 // Forget drops what is remembered for key (registry/namespace/repository),
 // and reports whether there was anything.
 func (s *Signers) Forget(key string) (bool, error) {
-	if _, ok := s.m[key]; !ok {
+	key = canonicalKey(key)
+	return s.update(func(m map[string]string) bool {
+		if _, ok := m[key]; !ok {
+			return false
+		}
+		delete(m, key)
+		return true
+	})
+}
+
+// update applies change to what the file holds now, not to the copy s read
+// earlier, and saves the result if change reports a change. The read, change
+// and write happen under the lock of signers.json.lock, so concurrent pulls,
+// each in its own process, never drop a signer another one remembered in the
+// meantime.
+func (s *Signers) update(change func(map[string]string) bool) (bool, error) {
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
+		return false, fmt.Errorf("signers: %w", err)
+	}
+	unlock, err := durable.Lock(s.path + ".lock")
+	if err != nil {
+		return false, fmt.Errorf("signers: %w", err)
+	}
+	defer unlock()
+	m, err := readSigners(s.path)
+	if err != nil {
+		return false, err
+	}
+	if !change(m) {
+		s.m = m
 		return false, nil
 	}
-	delete(s.m, key)
-	return true, s.save()
+	s.m = m
+	if err := save(s.path, m); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // List returns the remembered repositories and their signers, sorted.
@@ -93,18 +171,15 @@ func (s *Signers) List() [][2]string {
 	return out
 }
 
-func (s *Signers) save() error {
-	data, err := json.MarshalIndent(signersFile{Signers: s.m}, "", "  ")
+func save(path string, m map[string]string) error {
+	data, err := json.MarshalIndent(signersFile{Signers: m}, "", "  ")
 	if err != nil {
-		return fmt.Errorf("signers: %w", err)
-	}
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
 		return fmt.Errorf("signers: %w", err)
 	}
 	// The file is what makes a change of signer visible: it is replaced
 	// whole and flushed, so a crash or a power cut keeps every signer
 	// remembered so far.
-	if err := durable.WriteFile(s.path, append(data, '\n'), 0o600); err != nil {
+	if err := durable.WriteFile(path, append(data, '\n'), 0o600); err != nil {
 		return fmt.Errorf("signers: %w", err)
 	}
 	return nil

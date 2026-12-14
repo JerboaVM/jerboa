@@ -2,6 +2,7 @@ package attest
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -328,4 +329,156 @@ func TestSourceRepositoryClaim(t *testing.T) {
 			require.Error(t, cert.Verify(summary(source)), s+" from "+source)
 		}
 	}
+}
+
+// The official rule and the remembered signers look a registry up by the
+// same canonical name: every spelling of the default registry that parses
+// finds both, and a spelling that finds neither does not parse.
+func TestRegistrySpellingsFindTheSameRules(t *testing.T) {
+	dir := t.TempDir()
+	p, err := LoadPolicy(filepath.Join(dir, "policy.json"))
+	require.NoError(t, err)
+	signers, err := LoadSigners(filepath.Join(dir, "signers.json"))
+	require.NoError(t, err)
+	canonical, err := naming.ParseImageReference("registry.jerboa.dev/acme/web")
+	require.NoError(t, err)
+	id, err := ParseIdentity("acme/images/.github/workflows/publish.yml")
+	require.NoError(t, err)
+	require.NoError(t, signers.Remember(canonical, id))
+
+	cases := map[string]bool{ // spelling -> parses
+		"registry.jerboa.dev":       true,
+		"REGISTRY.jerboa.DEV":       true,
+		"registry.jerboa.dev.":      true,
+		"registry.jerboa.dev:443":   true,
+		"registry.jerboa.dev.:443":  true,
+		"Registry.Jerboa.Dev.:443":  true,
+		"registry.jerboa.dev:443.":  false,
+		"registry.jerboa.dev:0443":  false,
+		"registry.jerboa.dev:00443": false,
+		"registry.jerboa.dev.:0443": false,
+		"registry.jerboa.dev..":     false,
+		"registry.jerboa.dev:443:":  false,
+		"registry.jerboa.dev:+443":  false,
+	}
+	for host, parses := range cases {
+		for _, ns := range []string{"jerboa", "acme"} {
+			ref, err := naming.ParseImageReference(host + "/" + ns + "/web:v1")
+			if !parses {
+				require.Error(t, err, host)
+				continue
+			}
+			require.NoError(t, err, host)
+			require.Equal(t, naming.DefaultRegistry, ref.Registry, host)
+			official, ok, err := p.For(ref.Registry, ref.Namespace)
+			require.NoError(t, err, host)
+			if ns == "jerboa" {
+				require.True(t, ok, "%s: the official rule applies", host)
+				require.Equal(t, Official.Identity, official.String(), host)
+				continue
+			}
+			require.False(t, ok, host)
+			got, ok := signers.Get(ref)
+			require.True(t, ok, "%s: the remembered signer applies", host)
+			require.Equal(t, id, got, host)
+		}
+	}
+
+	// A caller or a rule that spells the registry another way is compared
+	// canonically too, and one with no canonical spelling is refused.
+	_, ok, err := p.For("REGISTRY.JERBOA.DEV.:443", "jerboa")
+	require.NoError(t, err)
+	require.True(t, ok)
+	_, _, err = p.For("registry.jerboa.dev:0443", "jerboa")
+	require.Error(t, err)
+	path := filepath.Join(dir, "policy.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"require":[{"registry":"Localhost.:8787","namespace":"dev","identity":"acme/dev"}]}`), 0o600))
+	p, err = LoadPolicy(path)
+	require.NoError(t, err)
+	got, ok, err := p.For("localhost:8787", "dev")
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, "acme/dev", got.String())
+	require.NoError(t, os.WriteFile(path, []byte(`{"require":[{"registry":"localhost:08787","namespace":"dev","identity":"acme/dev"}]}`), 0o600))
+	_, err = LoadPolicy(path)
+	require.Error(t, err)
+}
+
+// A signers file that a version with a looser spelling of registries wrote
+// is read by canonical key: the canonical entry wins, another spelling counts
+// only when the canonical one is missing, and saving respells it.
+func TestSignersFileKeysAreReadCanonically(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "signers.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"signers":{
+		"registry.jerboa.dev:443/acme/web": "evil/images",
+		"registry.jerboa.dev/acme/web": "acme/images",
+		"registry.jerboa.dev:443/acme/api": "acme/api",
+		"registry.jerboa.dev:0443/acme/odd": "acme/odd"}}`), 0o600))
+	s, err := LoadSigners(path)
+	require.NoError(t, err)
+	get := func(repo string) string {
+		ref, err := naming.ParseImageReference("acme/" + repo)
+		require.NoError(t, err)
+		id, ok := s.Get(ref)
+		if !ok {
+			return ""
+		}
+		return id.String()
+	}
+	require.Equal(t, "acme/images", get("web"))
+	require.Equal(t, "acme/api", get("api"))
+	require.Equal(t, [][2]string{
+		{"registry.jerboa.dev/acme/api", "acme/api"},
+		{"registry.jerboa.dev/acme/web", "acme/images"},
+		{"registry.jerboa.dev:0443/acme/odd", "acme/odd"},
+	}, s.List())
+	ok, err := s.Forget("registry.jerboa.dev:0443/acme/odd")
+	require.NoError(t, err)
+	require.True(t, ok, "a key with no canonical spelling can still be forgotten")
+	ok, err = s.Forget("REGISTRY.JERBOA.DEV:443/acme/api")
+	require.NoError(t, err)
+	require.True(t, ok)
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.NotContains(t, string(data), ":443")
+}
+
+// Pulls in separate processes each load the file, verify, then remember a
+// signer: each one remembered is in the file afterwards, though every copy
+// was read before any of them wrote.
+func TestSignersConcurrentRemembersKeepEveryEntry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "jerboa", "signers.json")
+	const n = 24
+	stale := make([]*Signers, n)
+	for i := range stale {
+		s, err := LoadSigners(path)
+		require.NoError(t, err)
+		stale[i] = s
+	}
+	id, err := ParseIdentity("acme/images/.github/workflows/publish.yml")
+	require.NoError(t, err)
+	errs := make(chan error, n)
+	start := make(chan struct{})
+	for i, s := range stale {
+		go func() {
+			<-start
+			ref := naming.ImageReference{Registry: naming.DefaultRegistry, Namespace: "acme", Repository: fmt.Sprintf("web%d", i)}
+			errs <- s.Remember(ref, id)
+		}()
+	}
+	close(start)
+	for range stale {
+		require.NoError(t, <-errs)
+	}
+	s, err := LoadSigners(path)
+	require.NoError(t, err)
+	require.Len(t, s.List(), n)
+
+	// A Forget from a stale copy drops only its own entry.
+	ok, err := stale[0].Forget("registry.jerboa.dev/acme/web1")
+	require.NoError(t, err)
+	require.True(t, ok)
+	s, err = LoadSigners(path)
+	require.NoError(t, err)
+	require.Len(t, s.List(), n-1)
 }
