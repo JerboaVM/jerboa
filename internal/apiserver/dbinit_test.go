@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/dbinit"
 	"github.com/AitorConS/jerboa/internal/imageconfig"
+	"github.com/AitorConS/jerboa/internal/netconst"
 	"github.com/AitorConS/jerboa/internal/vm"
 	"github.com/AitorConS/jerboa/internal/volume"
 )
@@ -125,6 +127,34 @@ func TestDBInit_PostgresFirstRun(t *testing.T) {
 	require.Len(t, *calls, 1)
 	require.Len(t, info.Notices, 1)
 	require.Contains(t, info.Notices[0], "POSTGRES_PASSWORD not applied: the database on volume data was initialized on")
+}
+
+// Where a VM publishes ports through a network (Linux), the initialization
+// boot takes an address on the default network, and the daemon still
+// reaches it through a port forwarded on 127.0.0.1: guest networks are
+// switches inside the daemon, and the guest's address is not reachable from
+// the host. The address and the network it created go with the boot.
+func TestDBInit_ReachedOnLoopbackWhereVMsHaveANetwork(t *testing.T) {
+	e, disk := dbEnv(t, imageconfig.EnginePostgres)
+	joinDefaultNetwork(t, true)
+	calls := recordInit(e, dbinit.Result{Applied: true}, nil)
+	info, rpcErr := e.run(api.RunParams{Name: "db", ImagePath: disk, Volumes: dataVolume(),
+		Env: []string{"POSTGRES_PASSWORD=" + dbSecret}})
+	require.Nil(t, rpcErr)
+	require.Len(t, *calls, 1)
+	c := (*calls)[0]
+	require.True(t, strings.HasPrefix(c.addr, "127.0.0.1:"), "the daemon dials %s, not a forward on the host's loopback", c.addr)
+	require.Len(t, c.vm.PortMaps, 1)
+	require.Equal(t, "127.0.0.1", c.vm.PortMaps[0].BindAddr)
+	require.Equal(t, uint16(5432), c.vm.PortMaps[0].GuestPort)
+	require.Equal(t, c.addr, "127.0.0.1:"+strconv.Itoa(int(c.vm.PortMaps[0].HostPort)))
+	require.Equal(t, netconst.DefaultNetwork, c.vm.NetworkName, "the forward leads to an address on the default network")
+	require.NotEmpty(t, c.vm.IPAddress)
+	// The run's VM publishes nothing, so nothing else uses the default
+	// network: it goes with the boot, and the boot's address with it.
+	require.Empty(t, e.vmByID(info.ID).Cfg.IPAddress)
+	_, err := e.nets.Get(netconst.DefaultNetwork)
+	require.Error(t, err, "the default network the boot created outlived it")
 }
 
 // A data directory initialized before (its first account no longer logs

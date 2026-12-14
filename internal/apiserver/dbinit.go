@@ -118,10 +118,18 @@ func (s *Server) firstInit(ctx context.Context, cfg vm.Config, t *runTemplates, 
 	defer s.removeConfigVolume(initVolume.DiskPath)
 	tmp.Volumes = append(tmp.Volumes, volumeMountsFromSpec([]api.VolumeMountSpec{*initVolume})...)
 
-	// The server is reached from this host only: where VMs have a network
-	// of their own (Linux), at the address it gets on the default network;
-	// elsewhere through a port forwarded on 127.0.0.1.
-	var addr string
+	// The server is reached from this host only, through a port of its own
+	// forwarded on 127.0.0.1. Guest networks are switches inside the daemon,
+	// with no address on the host: the guest's own address is not reachable
+	// from here. Where a VM publishes ports through a network (Linux), it
+	// takes an address on the default network for the forward to lead to.
+	port, err := freeLocalPort(ctx)
+	if err != nil {
+		return "", &api.RPCError{Code: -32000, Message: "initialization: " + err.Error()}
+	}
+	tmp.PortMaps = []vm.PortMap{{HostPort: port, GuestPort: uint16(plan.Init.Port), Protocol: vm.ProtocolTCP, BindAddr: "127.0.0.1"}} //nolint:gosec // G115: Init.Validate keeps the port in 1-65535.
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port)))
+	tmp.NetworkName = ""
 	if portsJoinDefaultNetwork {
 		created, rerr := s.ensureDefaultNetwork()
 		if rerr != nil {
@@ -145,15 +153,6 @@ func (s *Server) firstInit(ctx context.Context, cfg vm.Config, t *runTemplates, 
 		}()
 		tmp.NetworkName = netconst.DefaultNetwork
 		tmp.IPAddress, tmp.GatewayIP, tmp.SubnetMask = ip.String(), n.Gateway, maskFromCIDR(n.Subnet)
-		addr = net.JoinHostPort(ip.String(), strconv.Itoa(plan.Init.Port))
-	} else {
-		port, err := freeLocalPort(ctx)
-		if err != nil {
-			return "", &api.RPCError{Code: -32000, Message: "initialization: " + err.Error()}
-		}
-		tmp.NetworkName = ""
-		tmp.PortMaps = []vm.PortMap{{HostPort: port, GuestPort: uint16(plan.Init.Port), Protocol: vm.ProtocolTCP, BindAddr: "127.0.0.1"}} //nolint:gosec // G115: Init.Validate keeps the port in 1-65535.
-		addr = net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port)))
 	}
 
 	v, err := s.mgr.Create(ctx, tmp)
