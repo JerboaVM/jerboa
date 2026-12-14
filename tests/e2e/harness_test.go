@@ -750,17 +750,31 @@ func (g *guest) waitReady() {
 // get requires a 200 answer from the guest and returns the body.
 func (g *guest) get(path string) string {
 	g.e.t.Helper()
+	return g.getIn(g.e.t, path)
+}
+
+// getIn is get failing t, the test that asks: a subtest must not fail the
+// test that started the guest.
+func (g *guest) getIn(t *testing.T, path string) string {
+	t.Helper()
 	code, body, err := httpGet(g.url(path))
-	require.NoErrorf(g.e.t, err, "guest %s", g.id)
-	require.Equalf(g.e.t, http.StatusOK, code, "guest %s answered %s with %d: %s", g.id, path, code, body)
+	require.NoErrorf(t, err, "guest %s: GET %s (state %q)", g.id, path, g.e.vmState(g.name))
+	require.Equalf(t, http.StatusOK, code, "guest %s answered %s with %d: %s", g.id, path, code, body)
 	return body
 }
 
 // getJSON decodes the guest's answer to path into v.
 func (g *guest) getJSON(path string, v any) {
 	g.e.t.Helper()
-	body := g.get(path)
-	require.NoErrorf(g.e.t, json.Unmarshal([]byte(body), v), "guest %s answered %s with: %s", g.id, path, body)
+	g.getJSONIn(g.e.t, path, v)
+}
+
+// getJSONIn is getJSON failing t. It returns the answer as it came.
+func (g *guest) getJSONIn(t *testing.T, path string, v any) string {
+	t.Helper()
+	body := g.getIn(t, path)
+	require.NoErrorf(t, json.Unmarshal([]byte(body), v), "guest %s answered %s with: %s", g.id, path, body)
+	return body
 }
 
 type probeStatus struct {

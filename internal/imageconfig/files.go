@@ -69,7 +69,7 @@ func Stage(root string, s *Spec) ([]string, error) {
 		}
 		// Absolute: the guest resolves it from its own root, across the
 		// volume a run mounts on ConfigDir.
-		if err := os.Symlink(ConfigDir+f, src); err != nil {
+		if err := guestSymlink(ConfigDir+f, src); err != nil {
 			return nil, fmt.Errorf("templates: link %s: %w", f, err)
 		}
 	}

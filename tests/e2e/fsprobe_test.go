@@ -148,14 +148,15 @@ func (g *guest) ls(path string) fsResult {
 }
 
 // config returns the rendered template as the guest reads it, as a map.
-func (g *guest) config() map[string]string {
-	g.e.t.Helper()
+// It fails t, the test that asks.
+func (g *guest) config(t *testing.T) map[string]string {
+	t.Helper()
 	var r struct {
 		Config string `json:"config"`
 		Error  string `json:"error"`
 	}
-	g.getJSON("/", &r)
-	require.Emptyf(g.e.t, r.Error, "the guest cannot read its configuration file")
+	body := g.getJSONIn(t, "/", &r)
+	require.Emptyf(t, r.Error, "guest %s cannot read its configuration file: %s (it answered: %s)", g.name, r.Error, body)
 	out := map[string]string{}
 	for _, line := range strings.Split(strings.TrimSpace(r.Config), "\n") {
 		k, v, _ := strings.Cut(line, "=")
