@@ -23,6 +23,7 @@ import (
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/builder"
 	"github.com/AitorConS/jerboa/internal/image"
+	"github.com/AitorConS/jerboa/internal/imageconfig"
 	pkg "github.com/AitorConS/jerboa/internal/package"
 	"github.com/AitorConS/jerboa/internal/preflight"
 	"github.com/AitorConS/jerboa/internal/sbom"
@@ -268,6 +269,10 @@ project markers (go.mod, package.json, etc.).`,
 
 			var diskSize string
 			var runPorts []string
+			var templates *imageconfig.Spec
+			if cfg != nil {
+				templates = cfg.Templates.Spec()
+			}
 			var programCfg builder.ProgramConfig
 			if cfg != nil {
 				programCfg = cfg.Program
@@ -372,6 +377,10 @@ project markers (go.mod, package.json, etc.).`,
 				sp.Fail("Image assembly failed")
 				return err
 			}
+			if err := requireTemplates(cmd.Context(), client, templates); err != nil {
+				sp.Fail("Image assembly failed")
+				return err
+			}
 
 			program := pkg.File{HostPath: binaryPath}
 			if builtBinary {
@@ -404,6 +413,7 @@ project markers (go.mod, package.json, etc.).`,
 				User:        programCfg.User,
 				Cwd:         programCfg.Cwd,
 				Fork:        programCfg.Fork,
+				Templates:   templates,
 				Port:        port,
 				Ports:       runPorts,
 				DiskSize:    diskSize,
@@ -963,6 +973,23 @@ func requireBuildProcess(ctx context.Context, client *api.Client, program builde
 	}
 	if !info.BuildProcess {
 		return fmt.Errorf("build: the daemon (jerboad %s) does not apply [program] user, cwd and fork, which unikernel.toml sets: restart it from this release of Jerboa (jerboa daemon restart)", info.Version)
+	}
+	return nil
+}
+
+// requireTemplates refuses a build that has [templates] when the daemon does
+// not apply them: a daemon from before them would build the image with the
+// template files as they are, which run unrendered.
+func requireTemplates(ctx context.Context, client *api.Client, templates *imageconfig.Spec) error {
+	if templates == nil {
+		return nil
+	}
+	info, err := client.DaemonInfo(ctx)
+	if err != nil {
+		return fmt.Errorf("build: ask the daemon whether it applies [templates]: %w", err)
+	}
+	if !info.Templates {
+		return fmt.Errorf("build: the daemon (jerboad %s) does not apply [templates], which unikernel.toml sets: restart it from this release of Jerboa (jerboa daemon restart)", info.Version)
 	}
 	return nil
 }

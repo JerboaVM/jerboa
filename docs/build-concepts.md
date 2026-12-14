@@ -322,6 +322,63 @@ gets no `HOME`.
 `jerboa run -e KEY=VALUE` adds/overrides at run time, for programs that read
 their configuration from the environment. It does not change the program's
 arguments: those are the image's, and changing them means building again.
+For a program that reads a file instead, make the file a template (below).
+
+## Configuration Templates
+
+Most servers read a configuration file, not their environment. An image
+makes such a file a **template**, and each `jerboa run` renders it from its
+`-e` and `--env-file` values before the VM starts:
+
+```toml
+[templates]
+files = ["/etc/nginx/conf/nginx.conf"]
+
+[templates.vars.NGINX_PORT]
+default = "80"
+description = "Port nginx listens on, in the guest."
+
+[templates.vars.ADMIN_PASSWORD]
+required = true        # a run without it is refused
+secret = true          # never shown or kept; reaches the program only through the file
+```
+
+```nginx
+server {
+    listen ${NGINX_PORT};
+    ...
+}
+```
+
+```sh
+jerboa run my-nginx -e NGINX_PORT=8080 -p 8080:8080
+```
+
+- `${NAME}` is replaced by the value of a variable declared in
+  `[templates.vars]`. Anything else (`$host`, `${other}`) is left as it is,
+  so a file keeps the syntax of its program; `$${NAME}` writes `${NAME}`.
+  There are no conditionals: the file is the program's own file.
+- A variable has a `default`, or is `required`, or neither (the empty
+  string). `multiline = true` lets its value hold line breaks; otherwise a
+  value with one is refused, since in most configuration files a line break
+  starts a new directive.
+- A `secret` variable is removed from the VM's environment before the VM is
+  created: it is not in `jerboa inspect`, the daemon's state, its logs or
+  any error, and the program sees it only in the rendered file. The other
+  variables stay in the environment as well.
+- The image itself holds every template rendered with its defaults (when no
+  variable is required), so it runs as it is, also on an older Jerboa.
+
+How it works: the build moves each template `F` to `/.jerboa/templates/F`,
+writes `/.jerboa/config/F` rendered with the defaults, and makes `F` a link
+to `/.jerboa/config/F`; `/.jerboa/templates.json` lists the templates and
+variables. A run renders the templates into a small volume of the VM's own,
+mounted read-only on `/.jerboa/config`, so the links lead to the run's files;
+the rest of the image, and its digest, are unchanged. The volume is kept for
+the VM's life (restarts reuse it) and removed with it. `/.jerboa` is Jerboa's:
+an image may not have files there and a volume may not be mounted there.
+
+Limits: 64 templates of at most 256 KiB, 128 variables, 64 KiB per value.
 
 ## Files Every Image Gets
 
@@ -514,6 +571,15 @@ cwd = "/srv"             # any build: directory it starts in (default /; made
 
 [env]                    # environment baked into the image (highest priority)
 KEY = "value"
+
+[templates]              # configuration files a run renders from -e / --env-file
+files = ["/etc/app/app.conf"]  # absolute paths of regular files in the image
+
+[templates.vars.APP_PORT]      # one table per variable ${APP_PORT}
+default = "8080"         # value when the run gives none (or required = true)
+secret = false           # true: never shown or kept, not in the environment
+multiline = false        # true: the value may hold line breaks
+description = "Port the app listens on."
 
 [run]                    # defaults inherited by `jerboa run` (flag > [run] > built-in)
 memory = "512M"
