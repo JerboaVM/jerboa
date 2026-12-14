@@ -436,9 +436,10 @@ them; the passwords are secret (see [templates](#configuration-templates)).
   run's VM gets an empty file. A volume without Jerboa's record is
   initialized even when it was changed by hand.
 - **Exposure.** The initialization boot publishes the server's port only to
-  the daemon: on `127.0.0.1` with a port of its own on macOS and Windows, at
-  an address of its own on the default network on Linux. It runs while the
-  daemon holds its lock on runs, for at most three minutes.
+  the daemon, on `127.0.0.1` with a port of its own (on Linux the boot takes
+  an address on the default network for that port to lead to). It runs while
+  the daemon holds its lock on runs, for at most three minutes. A server
+  that asks for md5 authentication is refused at once.
 
 ## Files Every Image Gets
 

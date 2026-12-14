@@ -168,8 +168,9 @@ directory is not empty. MySQL has no such check (it would need the
 initialized.
 
 The run holds the daemon's lock on runs throughout, bounded to three
-minutes; on Linux the short-lived VM takes an address of its own on the
-default network instead of a forward.
+minutes. On Linux the short-lived VM also takes an address on the default
+network, for the forward to lead to: guest networks are switches inside the
+daemon, so the guest's own address is not reachable from the host.
 
 Alternatives: initializing on the real VM through its published port
 exposes the package's default password on that port until the hook runs;
