@@ -96,7 +96,9 @@ jobs:
     # the Windows Hypervisor Platform diagnosis, the daemon backend choice,
     # the snapshot and image stores, the API over a Unix socket, the network
     # switch the daemon runs for Jerboa networks). Of cmd/jerboa, whose other
-    # tests assume Unix, only the lock that starts and stops the daemon.
+    # tests assume Unix, only the lock that starts and stops the daemon. Of
+    # internal/imageconfig, the link a template becomes, which the guest
+    # reads with / whatever host built the image.
     - name: Run the native Windows daemon's unit tests
       # bash stops at the first failing command; pwsh would report only the
       # last one's status.
@@ -104,6 +106,7 @@ jobs:
       run: |-
         go test -count=1 ./internal/hypervisor ./internal/config ./internal/snapshot ./internal/volume ./internal/vm ./internal/apiserver ./cmd/jerboad ./internal/api ./internal/image ./internal/network
         go test -count=1 -run 'TestDaemonLifecycleLock|TestDaemonStop|TestWaitForAnswer|TestAwaitDaemonExit|TestHungDaemonHelper' ./cmd/jerboa
+        go test -count=1 -run 'TestStage_LinkTargetIsAGuestPath' ./internal/imageconfig
   lint:
     name: Lint
     runs-on: ubuntu-latest
