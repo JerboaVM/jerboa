@@ -12,6 +12,8 @@ permissions:
 concurrency:
   group: prod-e2e
   cancel-in-progress: false
+# The e2e job runs the client and the Go modules it links, so it holds no
+# secret: the Telegram token lives only in notify, which runs none of that code.
 jobs:
   e2e:
     name: Push, pull and delete on registry.jerboa.dev
@@ -22,8 +24,6 @@ jobs:
       contents: read
       # The OIDC token the registry exchanges for a push token.
       id-token: write
-      # Reading the previous run's result.
-      actions: read
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
@@ -31,18 +31,27 @@ jobs:
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
       with:
         go-version: 1.27.5
-        cache: true
+        cache: false
     - name: End to end
-      id: e2e
       env:
         JERBOA_REGISTRY_E2E_HOST: registry.jerboa.dev
         JERBOA_REGISTRY_E2E_NAMESPACE: jerboa-e2e
       run: go test -tags registry_e2e -count=1 -v -timeout 10m ./tests/registry/...
+  notify:
+    name: Tell Telegram when the result changes
+    needs:
+    - e2e
+    if: always() && github.repository_id == '1214983725' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      # Reading the previous run's result.
+      actions: read
+    steps:
     - name: Tell Telegram when the result changes
-      if: always()
       env:
         GH_TOKEN: ${{ github.token }}
-        OUTCOME: ${{ steps.e2e.outcome }}
+        OUTCOME: ${{ needs.e2e.result }}
         TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
         TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

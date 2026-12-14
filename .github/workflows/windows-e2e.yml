@@ -38,6 +38,24 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         persist-credentials: false
+    # What keeps other jobs off this machine is the job-started hook the
+    # runner's owner installed (scripts/release/whp-runner-guard.ps1). This
+    # step is only a reminder to reinstall it when it changes: it runs from
+    # the checkout, after the hook has let the job in.
+    - name: The installed runner guard is this revision's
+      shell: pwsh
+      run: |
+        $hook = $env:ACTIONS_RUNNER_HOOK_JOB_STARTED
+        if (-not $hook) {
+          "::warning::ACTIONS_RUNNER_HOOK_JOB_STARTED is not visible to this job; check on the runner that scripts/release/whp-runner-guard.ps1 is installed as its header says"
+          exit 0
+        }
+        $installed = (Get-FileHash -Algorithm SHA256 -LiteralPath $hook).Hash
+        $current = (Get-FileHash -Algorithm SHA256 -LiteralPath scripts/release/whp-runner-guard.ps1).Hash
+        if ($installed -ne $current) {
+          "::error::the WHP runner guard installed at $hook is not scripts/release/whp-runner-guard.ps1 of this revision; reinstall it from main as its header says and re-run this job"
+          exit 1
+        }
     # Everything the job writes lives under its temporary directory: the Go
     # toolchain's caches, the tests' homes (each daemon has its own, never
     # the runner user's ~/.jerboa) and what the guests leave. The runner
