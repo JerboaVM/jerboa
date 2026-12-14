@@ -4,13 +4,11 @@ import (
 	"bufio"
 	"context"
 	"crypto/hmac"
-	"crypto/md5" //nolint:gosec // G501: PostgreSQL's md5 authentication, for a server configured with it.
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -21,8 +19,9 @@ import (
 )
 
 // This is the part of PostgreSQL's frontend/backend protocol (version 3)
-// initialization needs: start a session with password, md5 or
-// SCRAM-SHA-256 authentication, run simple queries, and end. It replaces a
+// initialization needs: start a session with password or
+// SCRAM-SHA-256 authentication (md5, a weak hash of the password, is
+// refused), run simple queries, and end. It replaces a
 // driver: a few statements do not need one, and nothing else in Jerboa
 // talks to PostgreSQL.
 
@@ -169,14 +168,7 @@ func (p *pgConn) startup(user, password, database string) error {
 					return err
 				}
 			case 5: // md5
-				if len(data) < 4 {
-					return fmt.Errorf("startup: a short md5 salt")
-				}
-				inner := md5.Sum([]byte(password + user))                                   //nolint:gosec // G401: the protocol's.
-				outer := md5.Sum(append([]byte(hex.EncodeToString(inner[:])), data[:4]...)) //nolint:gosec // G401: the protocol's.
-				if err := p.send('p', cstrings("md5"+hex.EncodeToString(outer[:]))); err != nil {
-					return err
-				}
+				return fmt.Errorf("startup: the server asks for md5 authentication; use scram-sha-256 in pg_hba.conf")
 			case 10: // SASL
 				if !strings.Contains(string(data), "SCRAM-SHA-256\x00") {
 					return fmt.Errorf("startup: the server offers no SCRAM-SHA-256")
