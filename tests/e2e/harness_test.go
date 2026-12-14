@@ -758,7 +758,10 @@ func (g *guest) get(path string) string {
 func (g *guest) getIn(t *testing.T, path string) string {
 	t.Helper()
 	code, body, err := httpGet(g.url(path))
-	require.NoErrorf(t, err, "guest %s: GET %s (state %q)", g.id, path, g.e.vmState(g.name))
+	if err != nil {
+		// The state only on failure: looking it up runs the CLI.
+		require.FailNowf(t, "guest unreachable", "guest %s: GET %s: %v (state %q)", g.id, path, err, g.e.vmState(g.name))
+	}
 	require.Equalf(t, http.StatusOK, code, "guest %s answered %s with %d: %s", g.id, path, code, body)
 	return body
 }
