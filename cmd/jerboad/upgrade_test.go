@@ -239,7 +239,14 @@ func (u *upgraded) assertRecordedState(client *api.Client) {
 		got := byKey(images, "name", "tag")
 		for key, img := range byKey(want.Images, "name", "tag") {
 			require.Contains(t, got, key)
-			assertStillPrints(t, img, got[key], "image "+key)
+			// stored_size counts the blocks the sparse disk has allocated,
+			// which depends on the file system and on how the restore wrote
+			// the holes, not on the state: it only has to be measured.
+			assertStillPrints(t, img, got[key], "image "+key, "stored_size")
+			if _, recorded := img["stored_size"]; recorded {
+				size, _ := got[key]["stored_size"].(float64)
+				assert.Positive(t, size, "image %s: field %q", key, "stored_size")
+			}
 		}
 	}
 	u.cliJSON("", &volumes, "volume", "ls", "--output", "json")
