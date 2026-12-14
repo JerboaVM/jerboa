@@ -107,6 +107,10 @@ func FormatBurrow(ctx context.Context, diskPath, label string, format BurrowForm
 		_ = os.Remove(tmp)
 		return fmt.Errorf("format volume %s: %w", diskPath, err)
 	}
+	if err := clearInit(diskPath); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
 	if err := os.Rename(tmp, diskPath); err != nil {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("format volume %s: %w", diskPath, err)
@@ -150,6 +154,10 @@ func SeedBurrow(ctx context.Context, diskPath, label, from string, size int64, s
 	if err := os.Chmod(tmp, info.Mode().Perm()); err != nil {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("seed volume %s: %w", diskPath, err)
+	}
+	if err := clearInit(diskPath); err != nil {
+		_ = os.Remove(tmp)
+		return err
 	}
 	if err := os.Rename(tmp, diskPath); err != nil {
 		_ = os.Remove(tmp)

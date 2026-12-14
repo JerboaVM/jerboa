@@ -269,10 +269,7 @@ project markers (go.mod, package.json, etc.).`,
 
 			var diskSize string
 			var runPorts []string
-			var templates *imageconfig.Spec
-			if cfg != nil {
-				templates = cfg.Templates.Spec()
-			}
+			templates := cfg.ImageSpec()
 			var programCfg builder.ProgramConfig
 			if cfg != nil {
 				programCfg = cfg.Program

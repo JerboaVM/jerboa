@@ -120,16 +120,23 @@ The image declares the engine and where its data is:
 engine = "postgres"                 # or "mysql"
 data = "/var/lib/postgresql/data"   # the volume whose first use is the init
 port = 5432
+user = "postgres"                   # postgres: the bootstrap account
+password = "postgres"
+database = "postgres"
 ```
 
-and declares the variables (secret where they are passwords) in
-`[templates.vars]`, so they share the rules above. The daemon knows what
+The engine's variables are the image's whether `[templates.vars]` declares
+them or not (the build adds the missing ones; the passwords secret), so they
+share the rules above. The daemon knows what
 each engine's variables mean (as the official images' scripts do) and makes
 the SQL itself, with proper quoting: a template language able to quote SQL
 would be a programming language.
 
-**When.** The first run that mounts a volume on `data` without the daemon's
-initialization record for it (a file beside the volume's disk). A run with
+**When.** The first run that gives one of the engine's variables and mounts a
+writable volume on `data` without the daemon's initialization record for it
+(`jerboa-init.json` beside the volume's disk, written with `durable`;
+seeding, formatting or restoring the volume removes it first, so a crash in
+between leaves no record rather than a stale one). A run with
 the variables and no volume there is refused: without a volume the data, and
 the initialization, are gone at the next start, and a restart would come up
 with the package's default password.
@@ -140,12 +147,15 @@ volume boots twice:
 1. a short-lived VM with the same image and volume, publishing nothing but a
    private forward on `127.0.0.1` and an ephemeral port;
 2. PostgreSQL: the daemon connects through it with the package's
-   bootstrap account and runs the statements (`pgx`), sending the password
+   bootstrap account and runs the statements (a minimal client of the
+protocol in `internal/dbinit`, standard library only), sending the password
    as a SCRAM-SHA-256 verifier computed on the host, so the plain password
    never reaches the guest, its logs or its catalogs. MySQL: the statements
-   go in an `init_file` on the short-lived VM's configuration volume, which
-   `mysqld` runs before it listens; the daemon waits for the server and
-   checks the new root password with the protocol's handshake;
+   go in `/.jerboa/config/.init.sql` on the short-lived VM's configuration
+   volume, which the image runs with `mysqld --init-file=...` (an argument,
+   not a `conf.d` file, which a volume on `conf.d` would hide) before it
+   listens; the daemon waits for the protocol's handshake. The real VM's
+   file is empty;
 3. the short-lived VM is stopped cleanly, its configuration volume (with the
    MySQL statements) is removed, the volume is recorded as initialized, and
    the real VM starts with the ports the user asked for.
@@ -153,7 +163,13 @@ volume boots twice:
 If the bootstrap account no longer works (a volume initialized by hand
 before this existed), nothing is changed, the volume is recorded, and the
 run says the variables were not applied, as Docker's images do when the data
-directory is not empty.
+directory is not empty. MySQL has no such check (it would need the
+`caching_sha2_password` exchange): a volume without the record is
+initialized.
+
+The run holds the daemon's lock on runs throughout, bounded to three
+minutes; on Linux the short-lived VM takes an address of its own on the
+default network instead of a forward.
 
 Alternatives: initializing on the real VM through its published port
 exposes the package's default password on that port until the hook runs;
