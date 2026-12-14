@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/AitorConS/jerboa/internal/httpauth"
+	"github.com/AitorConS/jerboa/internal/peercred"
 	"github.com/AitorConS/jerboa/internal/vm"
 )
 
@@ -335,12 +336,12 @@ func NewServer(addr, token string, mgr vm.Manager, version string, opts ...Optio
 		// A bearer token is a guess until it matches: a source that keeps
 		// guessing wrong is refused before its next one is checked.
 		if r.Header.Get("Authorization") != "" {
-			if !limiter.Take(r) {
+			right := false
+			if !limiter.Attempt(r, func() bool { right = httpauth.Authorized(token, r); return right }) {
 				httpauth.Refuse(w)
 				return
 			}
-			if httpauth.Authorized(token, r) {
-				limiter.Refund(r)
+			if right {
 				h.ServeHTTP(w, r)
 				return
 			}
@@ -394,13 +395,13 @@ func loginHandler(token string, s *sessions, limiter *httpauth.FailureLimiter) h
 		if r.Method == http.MethodPost {
 			r.Body = http.MaxBytesReader(w, r.Body, 4096)
 			got := r.PostFormValue("token")
-			if !limiter.Take(r) {
+			probe := &http.Request{Header: http.Header{"Authorization": {"Bearer " + got}}}
+			right := false
+			if !limiter.Attempt(r, func() bool { right = httpauth.Authorized(token, probe); return right }) {
 				httpauth.Refuse(w)
 				return
 			}
-			probe := &http.Request{Header: http.Header{"Authorization": {"Bearer " + got}}}
-			if httpauth.Authorized(token, probe) {
-				limiter.Refund(r)
+			if right {
 				s.issue(w, r)
 				http.Redirect(w, r, "/ui", http.StatusSeeOther)
 				return
@@ -448,8 +449,10 @@ func maskEnv(env []string) []string {
 // token preserves the previous unauthenticated behavior.
 func Serve(ctx context.Context, addr, token string, mgr vm.Manager, version string, opts ...Option) error {
 	srv := &http.Server{
-		Addr:              addr,
-		Handler:           NewServer(addr, token, mgr, version, opts...),
+		Addr:    addr,
+		Handler: NewServer(addr, token, mgr, version, opts...),
+		// Loopback socket owners are looked up once per connection.
+		ConnContext:       peercred.ConnContext,
 		ReadHeaderTimeout: 30 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/AitorConS/jerboa/internal/httpauth"
+	"github.com/AitorConS/jerboa/internal/peercred"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
@@ -179,8 +180,10 @@ func Serve(ctx context.Context, addr, token string, c *Collectors) error {
 	})
 
 	srv := &http.Server{
-		Addr:              addr,
-		Handler:           httpauth.LoopbackHost(addr, mux),
+		Addr:    addr,
+		Handler: httpauth.LoopbackHost(addr, mux),
+		// Loopback socket owners are looked up once per connection.
+		ConnContext:       peercred.ConnContext,
 		ReadHeaderTimeout: 30 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,

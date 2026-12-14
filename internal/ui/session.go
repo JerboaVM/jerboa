@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/AitorConS/jerboa/internal/peercred"
 )
 
 // sessionTTL is how long a dashboard sign-in lasts.
@@ -62,12 +64,22 @@ func (s *sessions) sign(name string, expires int64, client string) string {
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
+// loopbackOwner names the local user behind a loopback request; tests swap it.
+var loopbackOwner = peercred.HTTPLoopbackOwner
+
 // clientOf is the address a session is bound to: the connection's source
 // address, never a forwarded header, which the client writes itself. Every
 // loopback address is one client, so a browser that reaches "localhost" over
-// ::1 one time and 127.0.0.1 the next keeps its sign-in; anything able to
-// connect from loopback is on this host already.
+// ::1 one time and 127.0.0.1 the next keeps its sign-in. Where the platform
+// can tell who owns a loopback socket (Linux), the session is bound to that
+// user instead, so a cookie that reached another local user's listener is
+// refused when that user replays it. A loopback request whose owner cannot
+// be found is the shared loopback client, as everywhere else; a session bound
+// to a user does not match it, so its browser signs in again.
 func clientOf(r *http.Request) string {
+	if owner := loopbackOwner(r); owner != "" {
+		return owner
+	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
@@ -87,13 +99,14 @@ func clientOf(r *http.Request) string {
 
 // issue sets a fresh sign-in cookie on w.
 func (s *sessions) issue(w http.ResponseWriter, r *http.Request) {
+	client := clientOf(r)
 	name := s.cookieName(r)
 	expires := s.now().Add(sessionTTL).Unix()
 	// Secure only over TLS: the dashboard is usually served over plain HTTP
 	// on loopback, where a Secure cookie is never sent.
 	http.SetCookie(w, &http.Cookie{ //nolint:gosec // see above
 		Name:     name,
-		Value:    strconv.FormatInt(expires, 10) + "." + s.sign(name, expires, clientOf(r)),
+		Value:    strconv.FormatInt(expires, 10) + "." + s.sign(name, expires, client),
 		Path:     "/",
 		MaxAge:   int(sessionTTL / time.Second),
 		HttpOnly: true,
