@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -89,7 +88,7 @@ func TestValidateConfigSharedFolders(t *testing.T) {
 		c.SharedFolders = []SharedFolder{bad}
 		err := validateVMConfig(c)
 		require.Error(t, err, "%+v", bad)
-		require.True(t, strings.Contains(err.Error(), "SharedFolders[0]"), err.Error())
+		require.Contains(t, err.Error(), "SharedFolders[0]")
 	}
 }
 
