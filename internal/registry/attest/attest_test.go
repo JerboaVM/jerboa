@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/AitorConS/jerboa/internal/naming"
@@ -488,4 +489,56 @@ func TestSignersConcurrentRemembersKeepEveryEntry(t *testing.T) {
 	s, err = LoadSigners(path)
 	require.NoError(t, err)
 	require.Len(t, s.List(), n-1)
+}
+
+// Two first pulls of one repository, signed by different workflows, both
+// try to remember their signer from copies read before either wrote: one is
+// remembered, the other is refused and changes nothing, and remembering the
+// signer already there again is no change.
+func TestSignersConcurrentRemembersOfOneRepositoryKeepTheFirst(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "jerboa", "signers.json")
+	ref := naming.ImageReference{Registry: naming.DefaultRegistry, Namespace: "acme", Repository: "web"}
+	ids := make([]Identity, 2)
+	stale := make([]*Signers, 2)
+	for i, wf := range []string{"acme/images/.github/workflows/publish.yml", "evil/images/.github/workflows/publish.yml"} {
+		id, err := ParseIdentity(wf)
+		require.NoError(t, err)
+		ids[i] = id
+		s, err := LoadSigners(path)
+		require.NoError(t, err)
+		stale[i] = s
+	}
+	errs := make([]error, 2)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := range stale {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			errs[i] = stale[i].Remember(ref, ids[i])
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	s, err := LoadSigners(path)
+	require.NoError(t, err)
+	got, ok := s.Get(ref)
+	require.True(t, ok)
+	winner := 0
+	if got == ids[1] {
+		winner = 1
+	}
+	require.Equal(t, ids[winner], got)
+	require.NoError(t, errs[winner])
+	require.ErrorIs(t, errs[1-winner], ErrSignerRemembered)
+	require.ErrorContains(t, errs[1-winner], "jerboa registry signers forget registry.jerboa.dev/acme/web")
+
+	require.NoError(t, stale[1-winner].Remember(ref, ids[winner]), "remembering the same signer again is no change")
+	require.ErrorIs(t, stale[winner].Remember(ref, ids[1-winner]), ErrSignerRemembered)
+	ok, err = s.Forget("registry.jerboa.dev/acme/web")
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.NoError(t, stale[1-winner].Remember(ref, ids[1-winner]), "after forget, another signer can be remembered")
 }

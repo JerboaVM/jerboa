@@ -70,7 +70,10 @@ upgraded in place: their history is in the git history of this file.
   not `localhost:08787`).
 - **Remembered signers survive concurrent pulls.** `~/.jerboa/signers.json`
   is now read, changed and written under a lock (`signers.json.lock` beside
-  it), so two pulls at once keep both of the signers they remember. Entries
+  it), so two pulls at once keep both of the signers they remember. When
+  two first pulls of one repository are signed by different workflows, the
+  first to finish is remembered and the other pull fails, pointing at
+  `jerboa registry signers forget`. Entries
   written with another spelling of a registry are read under the canonical
   one.
 

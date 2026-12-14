@@ -109,15 +109,36 @@ func (s *Signers) Get(ref naming.ImageReference) (Identity, bool) {
 
 // Remember records id, without its ref, as the signer of the repository ref
 // names, and saves the file.
+//
+// A repository whose file entry already names another signer is not
+// changed: another pull remembered that one first, and replacing it would
+// let whichever pull finished last choose the signer. The error is
+// ErrSignerRemembered; a publisher that changed on purpose is forgotten
+// first (Forget). Remembering the signer already there changes nothing.
 func (s *Signers) Remember(ref naming.ImageReference, id Identity) error {
 	id.Ref = ""
 	key, value := SignerKey(ref), id.String()
+	var held string
 	_, err := s.update(func(m map[string]string) bool {
+		if cur, ok := m[key]; ok {
+			held = cur
+			return false
+		}
 		m[key] = value
 		return true
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	if held != "" && held != value {
+		return fmt.Errorf("%w: %s is remembered as signed by %s, not %s; if its publisher changed on purpose, run: jerboa registry signers forget %s", ErrSignerRemembered, key, held, value, key)
+	}
+	return nil
 }
+
+// ErrSignerRemembered is the error of remembering a signer for a repository
+// that already has another one remembered.
+var ErrSignerRemembered = errors.New("another signer is remembered")
 
 // Forget drops what is remembered for key (registry/namespace/repository),
 // and reports whether there was anything.
