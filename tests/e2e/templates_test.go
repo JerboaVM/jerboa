@@ -65,7 +65,7 @@ func TestTemplates(t *testing.T) {
 	var dflt, set, file *guest
 	t.Run("defaults", func(t *testing.T) {
 		dflt = e.startGuest(guestOpts{name: "dflt", image: "cfg", network: netName, env: []string{"API_KEY=" + secret}})
-		cfg := dflt.config()
+		cfg := dflt.config(t)
 		require.Equal(t, "hello", cfg["greeting"])
 		require.Equal(t, "blue", cfg["color"])
 		require.Equal(t, secret, cfg["api_key"], "the secret reaches the program through its file")
@@ -75,7 +75,7 @@ func TestTemplates(t *testing.T) {
 
 	t.Run("-e overrides a default", func(t *testing.T) {
 		set = e.startGuest(guestOpts{name: "set", image: "cfg", network: netName, env: []string{"GREETING=hola", "API_KEY=" + secret}})
-		cfg := set.config()
+		cfg := set.config(t)
 		require.Equal(t, "hola", cfg["greeting"])
 		require.Equal(t, "blue", cfg["color"], "a variable the run does not set keeps its default")
 		require.Contains(t, set.guestEnv(), "GREETING=hola", "a variable that is not secret stays in the environment")
@@ -85,7 +85,7 @@ func TestTemplates(t *testing.T) {
 		envFile := filepath.Join(e.root, "cfg.env")
 		require.NoError(t, os.WriteFile(envFile, []byte("GREETING=from-file\nCOLOR=green\nAPI_KEY="+secret+"\n"), 0o600))
 		file = e.startGuest(guestOpts{name: "file", image: "cfg", network: netName, args: []string{"--env-file", envFile}})
-		cfg := file.config()
+		cfg := file.config(t)
 		require.Equal(t, "from-file", cfg["greeting"])
 		require.Equal(t, "green", cfg["color"])
 		require.Equal(t, secret, cfg["api_key"])
@@ -138,7 +138,7 @@ func TestTemplates(t *testing.T) {
 		want := map[string]string{"greeting": "kept", "color": "blue", "api_key": secret}
 		check := func(g *guest, when string) {
 			t.Helper()
-			cfg := g.config()
+			cfg := g.config(t)
 			for k, v := range want {
 				require.Equalf(t, v, cfg[k], "%s %s", k, when)
 			}

@@ -201,6 +201,25 @@ func TestStage(t *testing.T) {
 	require.Equal(t, s.Files, got.Files)
 }
 
+// The link a template becomes is read by the guest, which knows only /:
+// its target must keep the guest's separators on every host, Windows
+// included, as burrow copies it into the image byte for byte.
+func TestStage_LinkTargetIsAGuestPath(t *testing.T) {
+	s := &Spec{Version: SpecVersion, Files: []string{"/etc/fsprobe/app.conf", "/srv/a/b/c.ini"}}
+	root := stageTree(t, map[string]string{"/etc/fsprobe/app.conf": "x", "/srv/a/b/c.ini": "y"})
+	_, err := Stage(root, s)
+	require.NoError(t, err)
+	for _, f := range s.Files {
+		info, err := os.Lstat(hostPath(root, f))
+		require.NoError(t, err)
+		require.NotZero(t, info.Mode()&os.ModeSymlink, "%s is a link", f)
+		link, err := os.Readlink(hostPath(root, f))
+		require.NoError(t, err)
+		require.Equal(t, ConfigDir+f, link, "%s links to its rendered file by its guest path", f)
+		require.NotContains(t, link, `\`)
+	}
+}
+
 func TestStage_Required(t *testing.T) {
 	s := &Spec{Version: SpecVersion, Files: []string{"/a"}, Vars: map[string]Var{"P": {Required: true}}}
 	root := stageTree(t, map[string]string{"/a": "${P}"})
