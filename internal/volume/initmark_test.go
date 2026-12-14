@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -24,7 +25,9 @@ func TestInitRecord(t *testing.T) {
 	require.Equal(t, InitRecord{Engine: "postgres", Applied: true, At: at}, rec)
 	info, err := os.Stat(filepath.Join(filepath.Dir(p), initFile))
 	require.NoError(t, err)
-	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	if runtime.GOOS != "windows" { // Windows has no Unix permission bits
+		require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	}
 
 	// A record that does not parse is an error, not "never initialized".
 	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(p), initFile), []byte("{"), 0o600))
