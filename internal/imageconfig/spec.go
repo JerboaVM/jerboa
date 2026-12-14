@@ -87,6 +87,66 @@ type Spec struct {
 	Files []string `json:"files"`
 	// Vars are the variables, by name.
 	Vars map[string]Var `json:"vars,omitempty"`
+	// Init is how the image's database is initialized from its variables
+	// the first time a volume holds its data; nil for an image without.
+	Init *Init `json:"init,omitempty"`
+}
+
+// The database engines whose initialization Jerboa knows, as the official
+// Docker images' entry points do.
+const (
+	EnginePostgres = "postgres"
+	EngineMySQL    = "mysql"
+)
+
+// InitSQLFile is, under ConfigDir, the file of SQL statements a MySQL image
+// runs at start (its init_file): empty except on the first start of its
+// data volume.
+const InitSQLFile = "/.init.sql"
+
+// Init says how the database of an image is initialized.
+type Init struct {
+	// Engine is EnginePostgres or EngineMySQL.
+	Engine string `json:"engine"`
+	// Data is where the data directory's volume is mounted.
+	Data string `json:"data"`
+	// Port is the port the server listens on, in the guest.
+	Port int `json:"port"`
+	// User, Password and Database are the account the image's data
+	// directory was made with, which initialization logs in as
+	// (PostgreSQL). They are the package's published defaults, not
+	// secrets.
+	User     string `json:"user,omitempty"`
+	Password string `json:"password,omitempty"`
+	Database string `json:"database,omitempty"`
+}
+
+// Validate checks i names an engine Jerboa knows, a clean data path and a
+// port.
+func (i *Init) Validate() error {
+	switch i.Engine {
+	case EnginePostgres, EngineMySQL:
+	default:
+		return fmt.Errorf("init: unknown engine %q: postgres or mysql", i.Engine)
+	}
+	if !strings.HasPrefix(i.Data, "/") || path.Clean(i.Data) != i.Data || i.Data == "/" {
+		return fmt.Errorf("init: data %q is not a clean absolute path of a directory", i.Data)
+	}
+	if i.Data == Dir || strings.HasPrefix(i.Data, Dir+"/") {
+		return fmt.Errorf("init: data %s is under %s, which Jerboa keeps", i.Data, Dir)
+	}
+	if i.Port < 1 || i.Port > 65535 {
+		return fmt.Errorf("init: port %d is not 1 to 65535", i.Port)
+	}
+	for _, f := range []string{i.User, i.Password, i.Database} {
+		if len(f) > MaxNameLen || strings.ContainsAny(f, "\x00\r\n") {
+			return fmt.Errorf("init: user, password and database are at most %d bytes, on one line", MaxNameLen)
+		}
+	}
+	if i.Engine == EnginePostgres && (i.User == "" || i.Database == "") {
+		return fmt.Errorf("init: a postgres image names the account its data directory was made with (user, password, database)")
+	}
+	return nil
 }
 
 // Validate checks s is a Spec this package can render: bounded, with clean
@@ -95,8 +155,13 @@ func (s *Spec) Validate() error {
 	if s.Version != SpecVersion {
 		return fmt.Errorf("templates: unsupported version %d", s.Version)
 	}
-	if len(s.Files) == 0 {
+	if len(s.Files) == 0 && s.Init == nil {
 		return fmt.Errorf("templates: no files")
+	}
+	if s.Init != nil {
+		if err := s.Init.Validate(); err != nil {
+			return err
+		}
 	}
 	if len(s.Files) > MaxFiles {
 		return fmt.Errorf("templates: %d files, more than %d", len(s.Files), MaxFiles)
@@ -111,6 +176,9 @@ func (s *Spec) Validate() error {
 		}
 		if seen[f] {
 			return fmt.Errorf("templates: %s is listed twice", f)
+		}
+		if f == InitSQLFile {
+			return fmt.Errorf("templates: %s is Jerboa's", f)
 		}
 		seen[f] = true
 	}

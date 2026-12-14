@@ -560,3 +560,48 @@ func TestLoadConfigTemplatesRefused(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadConfigInit(t *testing.T) {
+	dir := t.TempDir()
+	content := `[build]
+lang = "raw"
+
+[init]
+engine = "postgres"
+data = "/var/lib/postgresql/data"
+port = 5432
+user = "postgres"
+password = "postgres"
+database = "postgres"
+
+[templates.vars.POSTGRES_USER]
+default = "postgres"
+description = "The superuser."
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ConfigFileName), []byte(content), 0o644))
+	cfg, err := LoadConfig(dir)
+	require.NoError(t, err)
+	spec := cfg.ImageSpec()
+	require.NotNil(t, spec)
+	require.Empty(t, spec.Files, "[init] needs no template")
+	require.Equal(t, "postgres", spec.Init.Engine)
+	require.Equal(t, 5432, spec.Init.Port)
+	require.Equal(t, "The superuser.", spec.Vars["POSTGRES_USER"].Description, "a declared variable is kept")
+	require.True(t, spec.Vars["POSTGRES_PASSWORD"].Secret, "an undeclared password is secret")
+	require.False(t, spec.Vars["POSTGRES_DB"].Secret)
+
+	for name, content := range map[string]string{
+		"engine":  "[init]\nengine = \"oracle\"\ndata = \"/d\"\nport = 1\n",
+		"data":    "[init]\nengine = \"mysql\"\ndata = \"d\"\nport = 3306\n",
+		"port":    "[init]\nengine = \"mysql\"\ndata = \"/d\"\nport = 70000\n",
+		"no user": "[init]\nengine = \"postgres\"\ndata = \"/d\"\nport = 5432\n",
+		"ours":    "[init]\nengine = \"mysql\"\ndata = \"/.jerboa/d\"\nport = 3306\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, ConfigFileName), []byte(content), 0o644))
+			_, err := LoadConfig(dir)
+			require.ErrorContains(t, err, "init")
+		})
+	}
+}

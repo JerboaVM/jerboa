@@ -380,6 +380,65 @@ an image may not have files there and a volume may not be mounted there.
 
 Limits: 64 templates of at most 256 KiB, 128 variables, 64 KiB per value.
 
+## Database Initialization
+
+The official PostgreSQL and MySQL container images create a user, a password
+and a database from `POSTGRES_PASSWORD` or `MYSQL_ROOT_PASSWORD` the first
+time they start on an empty volume, with a shell script. A unikernel has no
+shell; an image with `[init]` gets the same variables from the daemon:
+
+```toml
+[init]
+engine = "postgres"                 # postgres | mysql
+data = "/var/lib/postgresql/data"   # where the data volume is mounted
+port = 5432                         # the port the server listens on
+user = "postgres"                   # postgres: the account the data directory
+password = "postgres"               # was made with, and its database
+database = "postgres"
+```
+
+```sh
+jerboa volume create pgdata --size 2G \
+  --seed-pkg postgresql:18.7 --pkg-source jerboa --src /var/lib/postgresql/data
+jerboa run my-postgres -v pgdata:/var/lib/postgresql/data -p 127.0.0.1:5432:5432 \
+  -e POSTGRES_PASSWORD=... -e POSTGRES_USER=app -e POSTGRES_DB=shop
+```
+
+| Engine | Variables |
+| --- | --- |
+| `postgres` | `POSTGRES_PASSWORD` (required to initialize), `POSTGRES_USER` (default: `[init] user`), `POSTGRES_DB` (default: the user) |
+| `mysql` | `MYSQL_ROOT_PASSWORD` (required to initialize), `MYSQL_DATABASE`, `MYSQL_USER` with `MYSQL_PASSWORD` |
+
+The variables are the image's even when `[templates.vars]` does not declare
+them; the passwords are secret (see [templates](#configuration-templates)).
+
+- **Once per volume.** The first run that gives one of the variables, with a
+  writable volume on `data` that has no record of an initialization, boots
+  the image once on its own, initializes the server, stops it gracefully and
+  records it beside the volume's disk (`jerboa-init.json`). Then the run's VM
+  starts. Later runs on the volume ignore the variables, with a notice.
+  Seeding, formatting or restoring the volume's content removes the record.
+  A run without a volume on `data` that gives the variables is refused: the
+  initialization would be lost with the VM.
+- **PostgreSQL.** The daemon logs in with the `[init]` account and runs
+  `ALTER ROLE` or `CREATE ROLE ... SUPERUSER`, `CREATE DATABASE`, checks
+  that the new account logs in, and, when the user is another one, takes the
+  first account's password away. The password is sent as a SCRAM-SHA-256
+  verifier made by the daemon: it never reaches the server, its log or its
+  statement statistics. When the `[init]` account no longer logs in, the
+  data directory was initialized before (by hand, or with another password)
+  and is left as it was.
+- **MySQL.** The statements (`ALTER USER root`, `CREATE DATABASE`,
+  `CREATE USER`, `GRANT`) are written to `/.jerboa/config/.init.sql` on the
+  initialization boot's own configuration volume, and the image runs them
+  with `mysqld --init-file=/.jerboa/config/.init.sql` before it listens. The
+  run's VM gets an empty file. A volume without Jerboa's record is
+  initialized even when it was changed by hand.
+- **Exposure.** The initialization boot publishes the server's port only to
+  the daemon: on `127.0.0.1` with a port of its own on macOS and Windows, at
+  an address of its own on the default network on Linux. It runs while the
+  daemon holds its lock on runs, for at most three minutes.
+
 ## Files Every Image Gets
 
 Jerboa adds three files to an image when no package or project file is
@@ -580,6 +639,14 @@ default = "8080"         # value when the run gives none (or required = true)
 secret = false           # true: never shown or kept, not in the environment
 multiline = false        # true: the value may hold line breaks
 description = "Port the app listens on."
+
+[init]                   # database initialization from the run's variables, once per volume
+engine = "postgres"      # postgres | mysql
+data = "/var/lib/postgresql/data"  # mount point of the data volume
+port = 5432              # the server's port, in the guest
+user = "postgres"        # postgres: the account the data directory was made with
+password = "postgres"
+database = "postgres"
 
 [run]                    # defaults inherited by `jerboa run` (flag > [run] > built-in)
 memory = "512M"

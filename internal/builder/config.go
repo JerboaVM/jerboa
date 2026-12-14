@@ -23,6 +23,49 @@ type Config struct {
 	// Templates are the configuration files a run renders from its
 	// environment (see internal/imageconfig).
 	Templates TemplatesConfig `toml:"templates"`
+	// Init is how the image's database is initialized from the environment
+	// the first time a volume holds its data.
+	Init *InitConfig `toml:"init"`
+}
+
+// InitConfig is [init].
+type InitConfig struct {
+	Engine   string `toml:"engine"`
+	Data     string `toml:"data"`
+	Port     int    `toml:"port"`
+	User     string `toml:"user"`
+	Password string `toml:"password"`
+	Database string `toml:"database"`
+}
+
+// ImageSpec is what the image says of its templates and initialization, as
+// imageconfig reads it; nil when it has neither.
+func (c *Config) ImageSpec() *imageconfig.Spec {
+	if c == nil {
+		return nil
+	}
+	s := c.Templates.Spec()
+	if c.Init == nil {
+		return s
+	}
+	if s == nil {
+		s = &imageconfig.Spec{Version: imageconfig.SpecVersion}
+	}
+	i := *c.Init
+	s.Init = &imageconfig.Init{Engine: i.Engine, Data: i.Data, Port: i.Port, User: i.User, Password: i.Password, Database: i.Database}
+	// The engine's variables are the image's whether [templates.vars]
+	// declares them or not; its passwords are secret, so they never stay in
+	// the program's environment.
+	for _, n := range imageconfig.EngineVars(s.Init) {
+		if _, ok := s.Vars[n]; ok {
+			continue
+		}
+		if s.Vars == nil {
+			s.Vars = map[string]imageconfig.Var{}
+		}
+		s.Vars[n] = imageconfig.Var{Secret: strings.HasSuffix(n, "_PASSWORD")}
+	}
+	return s
 }
 
 // TemplatesConfig is [templates]: which files of the image are templates
@@ -216,7 +259,7 @@ func validateConfig(cfg *Config) error {
 		return err
 	}
 
-	if spec := cfg.Templates.Spec(); spec != nil {
+	if spec := cfg.ImageSpec(); spec != nil {
 		if err := spec.Validate(); err != nil {
 			return err
 		}

@@ -73,6 +73,16 @@ func Stage(root string, s *Spec) ([]string, error) {
 			return nil, fmt.Errorf("templates: link %s: %w", f, err)
 		}
 	}
+	// A MySQL image's init_file names this file, which must be there when
+	// nothing is to be initialized.
+	if s.Init != nil && s.Init.Engine == EngineMySQL {
+		if err := writeFile(hostPath(root, ConfigDir+InitSQLFile), nil, 0o644); err != nil {
+			return nil, err
+		}
+	}
+	for _, n := range EngineVars(s.Init) {
+		used[n] = true
+	}
 	spec, err := s.Marshal()
 	if err != nil {
 		return nil, err
@@ -145,9 +155,21 @@ func Load(ctx context.Context, read ReadFunc) (*Image, error) {
 
 // WriteTree renders every template of img with values into root, the
 // directory a volume mounted on ConfigDir is made from: template F at
-// root/F. It returns the bytes written. root must be empty.
-func (img *Image) WriteTree(root string, values Values) (int64, error) {
+// root/F. A MySQL image also gets InitSQLFile, holding initSQL (empty
+// except on the first start of its data). It returns the bytes written.
+// root is made, empty, even when there is nothing to write in it.
+func (img *Image) WriteTree(root string, values Values, initSQL []byte) (int64, error) {
+	if err := os.Mkdir(root, 0o700); err != nil {
+		return 0, fmt.Errorf("templates: %w", err)
+	}
 	var total int64
+	if img.Spec.Init != nil && img.Spec.Init.Engine == EngineMySQL {
+		// Read by root only: it may hold passwords; mysqld runs as root.
+		if err := writeFile(hostPath(root, InitSQLFile), initSQL, 0o600); err != nil {
+			return 0, err
+		}
+		total += int64(len(initSQL))
+	}
 	for _, f := range img.Spec.Files {
 		out, err := Render(img.Sources[f], values)
 		if err != nil {
@@ -229,3 +251,18 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 }
 
 func (b *limitedBuffer) String() string { return b.buf.String() }
+
+// EngineVars are the variables an engine's initialization reads, as the
+// official Docker images name them; none for a nil Init.
+func EngineVars(i *Init) []string {
+	if i == nil {
+		return nil
+	}
+	switch i.Engine {
+	case EnginePostgres:
+		return []string{"POSTGRES_PASSWORD", "POSTGRES_USER", "POSTGRES_DB"}
+	case EngineMySQL:
+		return []string{"MYSQL_ROOT_PASSWORD", "MYSQL_DATABASE", "MYSQL_USER", "MYSQL_PASSWORD"}
+	}
+	return nil
+}
