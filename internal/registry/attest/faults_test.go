@@ -426,7 +426,13 @@ func TestFaults_SignersSaveFailsAtEveryStep(t *testing.T) {
 				if !f.Crash() {
 					entries, err := os.ReadDir(filepath.Dir(path))
 					require.NoError(t, err)
-					assert.Len(t, entries, 1, "a failed save left a temporary file")
+					var names []string
+					for _, e := range entries {
+						if e.Name() != "signers.json.lock" {
+							names = append(names, e.Name())
+						}
+					}
+					assert.Equal(t, []string{"signers.json"}, names, "a failed save left a temporary file")
 				}
 				// The operation can be repeated on what was loaded.
 				require.NoError(t, op(after))

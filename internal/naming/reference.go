@@ -3,6 +3,7 @@ package naming
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -30,21 +31,71 @@ type ImageReference struct {
 	Digest     string
 }
 
-// normalizeRegistry gives the one spelling of a registry host: lowercase,
-// without the root's trailing dot and without the HTTPS default port. The
-// signing rules and the remembered signers are looked up by this name, so
-// "REGISTRY.JERBOA.DEV", "registry.jerboa.dev." and "registry.jerboa.dev:443"
-// must not name a registry other than "registry.jerboa.dev".
-func normalizeRegistry(host string) string {
-	host = strings.ToLower(host)
-	host = strings.TrimSuffix(host, ":443")
-	return strings.TrimSuffix(host, ".")
+// CanonicalRegistry returns the one spelling of a registry, host[:port]:
+// lowercase, without the root's trailing dot on the host, without the HTTPS
+// default port, and with the port in plain decimal. The signing rules and the
+// remembered signers are looked up by this name, so every spelling that
+// reaches the same server ("REGISTRY.JERBOA.DEV", "registry.jerboa.dev.",
+// "registry.jerboa.dev.:443") must give "registry.jerboa.dev". A spelling
+// that has no single canonical form (a port with leading zeros, out of range,
+// or followed by anything; characters outside ASCII) is refused rather than
+// guessed at.
+func CanonicalRegistry(s string) (string, error) {
+	bad := fmt.Errorf("invalid registry %q (want host[:port])", s)
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return "", bad
+		}
+	}
+	s = strings.ToLower(s)
+	host, port, hasPort := s, "", false
+	if strings.HasPrefix(s, "[") {
+		end := strings.IndexByte(s, ']')
+		if end < 0 {
+			return "", bad
+		}
+		host = s[:end+1]
+		if rest := s[end+1:]; rest != "" {
+			if rest[0] != ':' {
+				return "", bad
+			}
+			port, hasPort = rest[1:], true
+		}
+	} else {
+		if strings.Count(s, ":") > 1 {
+			return "", bad
+		}
+		if i := strings.IndexByte(s, ':'); i >= 0 {
+			host, port, hasPort = s[:i], s[i+1:], true
+		}
+		host = strings.TrimSuffix(host, ".")
+	}
+	if hasPort {
+		if port == "" || len(port) > 5 || (len(port) > 1 && port[0] == '0') {
+			return "", bad
+		}
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port {
+			return "", bad
+		}
+		if n == 443 {
+			hasPort = false
+		}
+	}
+	out := host
+	if hasPort {
+		out += ":" + port
+	}
+	if len(out) > 253 || !registryRE.MatchString(out) {
+		return "", bad
+	}
+	return out, nil
 }
 
 // ParseImageReference parses s. The first component is a registry when it
 // contains a dot or a colon or is "localhost", as with Docker; otherwise the
 // registry is DefaultRegistry. Without a tag or digest the tag is "latest".
-// The registry is returned in its normalized spelling.
+// The registry is returned in its canonical spelling (CanonicalRegistry).
 func ParseImageReference(s string) (ImageReference, error) {
 	var r ImageReference
 	rest := s
@@ -57,10 +108,11 @@ func ParseImageReference(s string) (ImageReference, error) {
 	}
 	parts := strings.Split(rest, "/")
 	if len(parts) == 3 || (len(parts) > 1 && (strings.ContainsAny(parts[0], ".:") || parts[0] == "localhost")) {
-		r.Registry, parts = normalizeRegistry(parts[0]), parts[1:]
-		if len(r.Registry) > 253 || !registryRE.MatchString(r.Registry) {
+		reg, err := CanonicalRegistry(parts[0])
+		if err != nil {
 			return r, fmt.Errorf("image reference %q: invalid registry (want host[:port])", s)
 		}
+		r.Registry, parts = reg, parts[1:]
 	} else {
 		r.Registry = DefaultRegistry
 	}

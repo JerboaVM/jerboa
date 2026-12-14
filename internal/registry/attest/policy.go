@@ -49,7 +49,14 @@ func LoadPolicy(path string) (Policy, error) {
 	if err := dec.Decode(&p); err != nil {
 		return Policy{}, fmt.Errorf("policy %s: %w", path, err)
 	}
-	for _, r := range p.Require {
+	for i, r := range p.Require {
+		if r.Registry != "" {
+			host, err := naming.CanonicalRegistry(r.Registry)
+			if err != nil {
+				return Policy{}, fmt.Errorf("policy %s: rule %d (namespace %q): %w; write the registry as host or host:port, with the port in plain decimal", path, i+1, r.Namespace, err)
+			}
+			p.Require[i].Registry = host
+		}
 		if r.Namespace == "" {
 			return Policy{}, fmt.Errorf("policy %s: a rule names no namespace", path)
 		}
@@ -62,12 +69,19 @@ func LoadPolicy(path string) (Policy, error) {
 
 // For returns the identity the images of namespace on registry must be
 // signed by, if a rule requires one. Official comes first, so no policy file
-// can loosen it.
+// can loosen it. Registries are compared in their canonical spelling
+// (naming.CanonicalRegistry), whatever spelling the caller or a rule uses.
 func (p Policy) For(registry, namespace string) (Identity, bool, error) {
+	registry, err := naming.CanonicalRegistry(registry)
+	if err != nil {
+		return Identity{}, false, err
+	}
 	for _, r := range append([]Rule{Official}, p.Require...) {
-		host := r.Registry
-		if host == "" {
-			host = naming.DefaultRegistry
+		host := naming.DefaultRegistry
+		if r.Registry != "" {
+			if host, err = naming.CanonicalRegistry(r.Registry); err != nil {
+				return Identity{}, false, err
+			}
 		}
 		if host == registry && r.Namespace == namespace {
 			id, err := ParseIdentity(r.Identity)
