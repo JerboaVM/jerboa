@@ -76,6 +76,26 @@ class WorkflowContracts(unittest.TestCase):
    self.assertEqual(scope.classify([path]),(True,True),path)
   self.assertEqual(scope.classify(['.github/workflows/release.yml']),(True,True))
   self.assertEqual(scope.classify(['scripts/install.sh']),(True,True))
+ def test_pull_requests_that_change_the_runner_rules_skip_kvm_jobs(self):
+  # The KVM runner's hook refuses the jobs of a pull request that changes
+  # the workflow files or the runner guards; such a pull request skips its
+  # KVM job instead of failing it, and main runs it after the merge.
+  spec=importlib.util.spec_from_file_location('scope',Path(__file__).with_name('ci-select.py'))
+  scope=importlib.util.module_from_spec(spec);spec.loader.exec_module(scope)
+  for paths,touches in [(['.github/workflows/validate.yml'],True),(['scripts/release/kvm-runner-guard.py'],True),
+                        (['scripts/release/whp-runner-guard.ps1'],True),(['internal/vm/x.go'],False),
+                        (['.github/actions/a/action.yml','scripts/release/candidate.py'],False)]:
+   self.assertEqual(scope.touches_runner_paths(paths),touches,paths)
+  source=(ROOT/'scripts/release/ci-select.py').read_text()
+  self.assertIn("if event in ('push','workflow_dispatch'):full,kvm=True,True",source)
+  self.assertIn("enabled,full,kvm=True,True,True",source)
+  main=(ROOT/'.github/workflows/main.yml').read_text()
+  self.assertIn("      kvm: ${{ steps.select.outputs.kvm }}\n",main)
+  self.assertIn("      kvm: ${{ needs.changes.outputs.kvm != 'false' }}\n",main)
+  validate=(ROOT/'.github/workflows/validate.yml').read_text()
+  self.assertIn('      kvm:\n        type: boolean\n        default: true\n',validate.split('\njobs:\n',1)[0])
+  e2e=validate.split('  e2e-tests:',1)[1].split('  release-tests:',1)[0]
+  self.assertIn('    if: inputs.full && inputs.kvm && ',e2e)
  def test_release_candidates_run_full_validation(self):
   # A release candidate runs the same validation in full before anything
   # is built for it. (The upgrade-from-stable test is gone with the reset to

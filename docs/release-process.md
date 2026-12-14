@@ -49,9 +49,19 @@ enforces it is outside the pull request's reach:
   dispatch can name any branch. Test a branch on the runner through its pull
   request, whose jobs wait for the `kvm` review. A pull request of this
   repository supplies its workflow files too, so the hook does not take
-  `environment: kvm` on trust: it asks GitHub's API (unauthenticated, read
-  only) whether the run holds an approved deployment to the `kvm`
-  environment, and refuses the job when it does not or cannot tell. The check only takes effect
+  `environment: kvm` on trust. It asks GitHub's API, and admits a pull
+  request job only when the pull request changes neither the workflow files
+  nor the runner guards (so its KVM jobs are main's, each behind the review)
+  and the run holds an approved deployment to the `kvm` environment. It
+  refuses the job when either does not hold or it cannot tell. A pull request
+  that changes those files skips its KVM job (`ci-select.py` sets `kvm=false`)
+  and the job runs on main after the merge. The approval covers the whole
+  run: the `kvm` reviewer reads the full diff of the revision before
+  approving. Without a token the API allows 60 requests an hour per address;
+  runners that share one address can set `JERBOA_KVM_GITHUB_TOKEN` in their
+  `.env` to a fine-grained token with no permissions beyond reading public
+  repositories (jobs on the runner can read it, so it must grant nothing
+  else). The check only takes effect
   once the guard is reinstalled on the runner. Reinstall it from main when it
   changes: a candidate's run of the E2E job compares the installed copy with the
   revision being released (`kvm-runner-guard.py check-installed`) and fails with

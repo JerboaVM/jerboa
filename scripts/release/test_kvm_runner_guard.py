@@ -5,8 +5,11 @@ HERE=Path(__file__).resolve().parent
 spec=importlib.util.spec_from_file_location('guard',HERE/'kvm-runner-guard.py')
 g=importlib.util.module_from_spec(spec);spec.loader.exec_module(g)
 REPO='JerboaVM/jerboa'
+BASE,HEAD='a'*40,'b'*40
 def approved(repo,run_id):
     return [{'state':'approved','environments':[{'name':'kvm'}]}]
+def nothing(repo,base,head):
+    return ['internal/vm/firecracker.go','docs/x.md']
 
 class GuardTests(unittest.TestCase):
     def setUp(self):
@@ -21,10 +24,10 @@ class GuardTests(unittest.TestCase):
                 'GITHUB_RUN_ID':'42',**extra}
 
     def pr(self,head):
-        return {'pull_request':{'head':{'repo':{'full_name':head} if head else None},'base':{'repo':{'full_name':REPO}}}}
+        return {'pull_request':{'head':{'repo':{'full_name':head} if head else None,'sha':HEAD},'base':{'repo':{'full_name':REPO},'sha':BASE}}}
 
     def test_same_repository_jobs_run(self):
-        self.assertIsNone(g.refusal(self.env(event=self.pr(REPO)),approved))
+        self.assertIsNone(g.refusal(self.env(event=self.pr(REPO)),approved,changed_files=nothing))
         for event_name,workflow in [('push','main.yml'),('workflow_dispatch','release.yml'),('schedule','nightly.yml')]:
             with self.subTest(event=event_name):
                 self.assertIsNone(g.refusal(self.env(event_name,{},workflow)))
@@ -44,7 +47,7 @@ class GuardTests(unittest.TestCase):
         self.assertRegex(g.refusal(env),'only on refs/heads/main')
         # Pull requests of this repository keep running from their own ref:
         # their jobs wait for the kvm environment's review.
-        self.assertIsNone(g.refusal(self.env(event=self.pr(REPO),ref='refs/pull/7/merge'),approved))
+        self.assertIsNone(g.refusal(self.env(event=self.pr(REPO),ref='refs/pull/7/merge'),approved,changed_files=nothing))
 
     def test_same_repository_pull_requests_need_the_recorded_review(self):
         # The pull request's own workflow files may lack `environment: kvm`:
@@ -52,22 +55,22 @@ class GuardTests(unittest.TestCase):
         asked=[]
         def approvals(repo,run_id):
             asked.append((repo,run_id));return []
-        self.assertRegex(g.refusal(self.env(event=self.pr(REPO)),approvals),"no approved deployment to the 'kvm'")
+        self.assertRegex(g.refusal(self.env(event=self.pr(REPO)),approvals,changed_files=nothing),"no approved deployment to the 'kvm'")
         self.assertEqual(asked,[(REPO,'42')])
         for found in [[{'state':'rejected','environments':[{'name':'kvm'}]}],
                       [{'state':'approved','environments':[{'name':'release'}]}],
                       [{'state':'approved','environments':[]}],[None],[{}]]:
             with self.subTest(found=found):
-                self.assertRegex(g.refusal(self.env(event=self.pr(REPO)),lambda r,i,f=found:f),'no approved deployment')
+                self.assertRegex(g.refusal(self.env(event=self.pr(REPO)),lambda r,i,f=found:f,changed_files=nothing),'no approved deployment')
         # Asking fails closed.
         def broken(repo,run_id):raise OSError('network is unreachable')
-        self.assertRegex(g.refusal(self.env(event=self.pr(REPO)),broken),'cannot read the environment approvals')
-        self.assertRegex(g.refusal(self.env(event=self.pr(REPO),GITHUB_RUN_ID=''),approved),'GITHUB_RUN_ID')
-        self.assertRegex(g.refusal(self.env(event=self.pr(REPO),GITHUB_RUN_ID='1/../2'),approved),'GITHUB_RUN_ID')
+        self.assertRegex(g.refusal(self.env(event=self.pr(REPO)),broken,changed_files=nothing),'cannot read the environment approvals')
+        self.assertRegex(g.refusal(self.env(event=self.pr(REPO),GITHUB_RUN_ID=''),approved,changed_files=nothing),'GITHUB_RUN_ID')
+        self.assertRegex(g.refusal(self.env(event=self.pr(REPO),GITHUB_RUN_ID='1/../2'),approved,changed_files=nothing),'GITHUB_RUN_ID')
         # The environment can be named on the runner.
         other=lambda r,i:[{'state':'approved','environments':[{'name':'kvm-review'}]}]
-        self.assertIsNone(g.refusal(self.env(event=self.pr(REPO),JERBOA_KVM_ENVIRONMENT='kvm-review'),other))
-        self.assertRegex(g.refusal(self.env(event=self.pr(REPO)),other),'no approved deployment')
+        self.assertIsNone(g.refusal(self.env(event=self.pr(REPO),JERBOA_KVM_ENVIRONMENT='kvm-review'),other,changed_files=nothing))
+        self.assertRegex(g.refusal(self.env(event=self.pr(REPO)),other,changed_files=nothing),'no approved deployment')
         # Jobs that are not pull requests never ask.
         self.assertIsNone(g.refusal(self.env('push',{}),broken))
 
@@ -79,7 +82,7 @@ class GuardTests(unittest.TestCase):
         self.assertRegex(g.refusal(self.env('pull_request_review',self.pr('someone/jerboa'),JERBOA_KVM_EVENTS='pull_request_review')),'pull request from')
 
     def test_unlisted_workflows_events_and_repositories_are_refused(self):
-        self.assertRegex(g.refusal(self.env(event=self.pr(REPO),workflow='added-by-pr.yml')),'workflow')
+        self.assertRegex(g.refusal(self.env(event=self.pr(REPO),workflow='added-by-pr.yml'),changed_files=nothing),'workflow')
         env=self.env(event=self.pr(REPO));env['GITHUB_WORKFLOW_REF']='someone/jerboa/.github/workflows/main.yml@refs/heads/x'
         self.assertRegex(g.refusal(env),'workflow')
         for event_name in ['pull_request_target','issue_comment','workflow_run']:
@@ -87,6 +90,73 @@ class GuardTests(unittest.TestCase):
                 self.assertRegex(g.refusal(self.env(event_name,{})),'event')
         self.assertRegex(g.refusal(self.env(GITHUB_REPOSITORY='someone/jerboa')),'repository')
         self.assertRegex(g.refusal(self.env(JERBOA_KVM_REPOSITORY='')),'not configured')
+
+    def test_pull_requests_that_change_the_runner_rules_are_refused(self):
+        # An approval is for the run, not for one job: a branch could add a
+        # job that only asks for it and make its real KVM job wait for that
+        # one. So a pull request that changes the workflow files or the
+        # guards never runs here, approved or not.
+        asked=[]
+        for changed in (['.github/workflows/validate.yml'],['.github/workflows/new.yml','internal/x.go'],
+                        ['scripts/release/kvm-runner-guard.py'],['scripts/release/kvm-runner-guard.sh'],
+                        ['scripts/release/whp-runner-guard.ps1']):
+            def files(repo,base,head,c=changed):
+                asked.append((repo,base,head));return c
+            with self.subTest(changed=changed):
+                self.assertRegex(g.refusal(self.env(event=self.pr(REPO)),approved,changed_files=files),
+                                 'which decide who runs here; its KVM jobs run on main after the merge')
+        self.assertEqual(set(asked),{(REPO,BASE,HEAD)})
+        # Other changes under .github/ or scripts/release/ are tested here.
+        for changed in (['.github/actions/x/action.yml'],['scripts/release/candidate.py'],['.github/CODEOWNERS']):
+            with self.subTest(changed=changed):
+                self.assertIsNone(g.refusal(self.env(event=self.pr(REPO)),approved,changed_files=lambda r,b,h,c=changed:c))
+        # Asking fails closed, and so does an event without both commits.
+        def broken(repo,base,head):raise OSError('network is unreachable')
+        self.assertRegex(g.refusal(self.env(event=self.pr(REPO)),approved,changed_files=broken),'cannot read the changes')
+        for side in ('base','head'):
+            event=self.pr(REPO);event['pull_request'][side]['sha']='main'
+            with self.subTest(side=side):
+                self.assertRegex(g.refusal(self.env(event=event),approved,changed_files=nothing),'no base and head commit')
+
+    def test_changed_files_come_from_the_comparison_of_the_event_commits(self):
+        asked=[]
+        def get(path):
+            asked.append(path)
+            return {'files':[{'filename':'internal/a.go'},{'filename':'b.yml','previous_filename':'.github/workflows/b.yml'},'junk',{}]}
+        self.assertEqual(g.fetch_changed_files(REPO,BASE,HEAD,get),['internal/a.go','b.yml','.github/workflows/b.yml'])
+        self.assertEqual(asked,[f'/repos/{REPO}/compare/{BASE}...{HEAD}'])
+        # A list GitHub may have cut, or an answer that is not a comparison, is no answer.
+        with self.assertRaisesRegex(ValueError,'more than GitHub lists'):
+            g.fetch_changed_files(REPO,BASE,HEAD,lambda p:{'files':[{'filename':f'f{i}'} for i in range(g.COMPARE_FILE_LIMIT)]})
+        for answer in ({'message':'Not Found'},[],{'files':None}):
+            with self.subTest(answer=answer),self.assertRaisesRegex(ValueError,'unexpected comparison'):
+                g.fetch_changed_files(REPO,BASE,HEAD,lambda p,a=answer:a)
+
+    def test_runner_token_is_sent_and_never_shown(self):
+        import io,os
+        from unittest import mock
+        seen=[]
+        def urlopen(req,timeout):
+            seen.append(req.get_header('Authorization'));return io.BytesIO(b'[]')
+        secret='github_pat_'+'x'*20
+        with mock.patch.object(g.urllib.request,'urlopen',urlopen):
+            with mock.patch.dict(os.environ,{'JERBOA_KVM_GITHUB_TOKEN':secret}):
+                g.github_get('/x')
+            with mock.patch.dict(os.environ,{'JERBOA_KVM_GITHUB_TOKEN':''}):
+                g.github_get('/x')
+        self.assertEqual(seen,[f'Bearer {secret}',None])
+        # A failed call reports the error without the token.
+        def fail(req,timeout):
+            raise g.urllib.error.HTTPError(req.full_url,401,'Unauthorized',{},None)
+        with mock.patch.object(g.urllib.request,'urlopen',fail),mock.patch.dict(os.environ,{'JERBOA_KVM_GITHUB_TOKEN':secret}):
+            reason=g.refusal(self.env(event=self.pr(REPO)))
+        self.assertRegex(reason,'cannot read the changes of the pull request: HTTP Error 401')
+        self.assertNotIn(secret,reason)
+
+    def test_runner_paths_match_the_scope_selection(self):
+        spec=importlib.util.spec_from_file_location('scope',HERE/'ci-select.py')
+        scope=importlib.util.module_from_spec(spec);spec.loader.exec_module(scope)
+        self.assertEqual(scope.RUNNER_PATHS,g.RUNNER_PATHS)
 
     def test_approvals_are_asked_of_the_run_and_retried_while_empty(self):
         import io
@@ -100,7 +170,7 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(urls,[f'https://api.github.com/repos/{REPO}/actions/runs/42/approvals']*3)
         # An answer that is not a list (an API error) is no approval.
         with mock.patch.object(g.urllib.request,'urlopen',lambda req,timeout:io.BytesIO(b'{"message":"API rate limit exceeded"}')):
-            self.assertRegex(g.refusal(self.env(event=self.pr(REPO))),'cannot read the environment approvals')
+            self.assertRegex(g.refusal(self.env(event=self.pr(REPO)),changed_files=nothing),'cannot read the environment approvals')
 
     def test_unreadable_payload_fails_closed(self):
         env=self.env(event=self.pr(REPO));Path(env['GITHUB_EVENT_PATH']).write_text('{')

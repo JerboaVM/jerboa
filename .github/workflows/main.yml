@@ -19,6 +19,7 @@ jobs:
     outputs:
       enabled: ${{ steps.select.outputs.enabled }}
       full: ${{ steps.select.outputs.full }}
+      kvm: ${{ steps.select.outputs.kvm }}
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
@@ -35,6 +36,7 @@ jobs:
     uses: ./.github/workflows/validate.yml
     with:
       full: ${{ needs.changes.outputs.full == 'true' }}
+      kvm: ${{ needs.changes.outputs.kvm != 'false' }}
     needs:
     - changes
     if: needs.changes.outputs.enabled == 'true'

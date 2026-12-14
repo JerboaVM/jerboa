@@ -5,6 +5,12 @@ name: Validate
       full:
         type: boolean
         default: false
+      # False for a pull request that changes what decides who reaches the KVM
+      # runner: the runner refuses its KVM jobs, which run on main after the
+      # merge instead (ci-select.py).
+      kvm:
+        type: boolean
+        default: true
 permissions:
   contents: read
 jobs:
@@ -276,7 +282,7 @@ jobs:
     # workflow changes it would run. A maintainer pushes such a branch here.
     # A fork can edit these lines, so the runner job-started hook
     # (scripts/release/kvm-runner-guard.py) is what enforces it.
-    if: inputs.full && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: inputs.full && inputs.kvm && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     needs:
     - lint
     - unit-tests
