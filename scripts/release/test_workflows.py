@@ -96,6 +96,28 @@ class WorkflowContracts(unittest.TestCase):
   self.assertIn('      kvm:\n        type: boolean\n        default: true\n',validate.split('\njobs:\n',1)[0])
   e2e=validate.split('  e2e-tests:',1)[1].split('  release-tests:',1)[0]
   self.assertIn('    if: inputs.full && inputs.kvm && ',e2e)
+ def test_validation_result_lets_the_kvm_job_be_skipped_only_when_not_required(self):
+  # The gate the required check waits for: the KVM job may be skipped when
+  # the run is not full, or when the pull request changes the runner rules
+  # (kvm false); every other job, and the KVM job of a full run, must pass.
+  validate=(ROOT/'.github/workflows/validate.yml').read_text()
+  result=validate.split('\n  result:\n',1)[1]
+  script=result.split("python3 - <<'CHECK'\n",1)[1].split('\n        CHECK\n',1)[0]
+  script='\n'.join(l[8:] for l in script.split('\n'))
+  self.assertIn('        KVM: ${{ inputs.kvm }}\n',result)
+  self.assertIn('        FULL: ${{ inputs.full }}\n',result)
+  def gate(full,kvm,e2e,other='success'):
+   jobs={'lint':{'result':other},'unit-tests':{'result':'success'},'e2e-tests':{'result':e2e}}
+   env={'JOBS':json.dumps(jobs),'FULL':full,'KVM':kvm,'FORK':'false','PATH':os.environ.get('PATH','')}
+   return subprocess.run([sys.executable,'-c',script],env=env,capture_output=True,text=True).returncode
+  for full,kvm,e2e,ok in [('true','true','success',True),('true','true','skipped',False),('true','true','failure',False),
+                          ('true','false','skipped',True),('true','false','success',True),('true','false','failure',False),
+                          ('false','true','skipped',True),('false','false','skipped',True),('false','true','failure',False)]:
+   with self.subTest(full=full,kvm=kvm,e2e=e2e):
+    self.assertEqual(gate(full,kvm,e2e)==0,ok)
+  # Only the KVM job may be missing.
+  self.assertNotEqual(gate('true','false','skipped',other='skipped'),0)
+  self.assertNotEqual(gate('false','false','skipped',other='skipped'),0)
  def test_release_candidates_run_full_validation(self):
   # A release candidate runs the same validation in full before anything
   # is built for it. (The upgrade-from-stable test is gone with the reset to
