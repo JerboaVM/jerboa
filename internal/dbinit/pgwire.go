@@ -39,9 +39,13 @@ type PgError struct {
 	Message string
 }
 
+const invalidPassword = "28P01"
+
 func (e *PgError) Error() string { return e.Message + " (SQLSTATE " + e.Code + ")" }
 
 // Is makes an invalid authorization (class 28) match ErrAuth.
+// invalidPassword (28P01) is the one that says the account exists, or might,
+// and its password is another.
 func (e *PgError) Is(target error) bool {
 	return target == ErrAuth && strings.HasPrefix(e.Code, "28")
 }
@@ -340,12 +344,22 @@ func scramVerifier(password string, salt []byte, iter int) (string, error) {
 	return "SCRAM-SHA-256$" + strconv.Itoa(iter) + ":" + enc(salt) + "$" + enc(stored[:]) + ":" + enc(server), nil
 }
 
+// attemptTimeout bounds one connection attempt to a starting server.
+var attemptTimeout = 10 * time.Second
+
+// bound gives the session ctx's deadline, or none: the deadline of the
+// attempt that opened it was for the attempt only.
+func (p *pgConn) bound(ctx context.Context) {
+	dl, _ := ctx.Deadline()
+	_ = p.c.SetDeadline(dl) // a closed connection fails at its next use
+}
+
 // dialRetry calls try until it succeeds, ctx ends or alive says the server
 // is gone, waiting a moment between tries: the server is starting.
 func dialRetry(ctx context.Context, alive func() bool, try func(context.Context) error) error {
 	var last error
 	for {
-		attempt, cancel := context.WithTimeout(ctx, 10*time.Second)
+		attempt, cancel := context.WithTimeout(ctx, attemptTimeout)
 		err := try(attempt)
 		cancel()
 		if err == nil || errors.Is(err, ErrAuth) {

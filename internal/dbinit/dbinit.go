@@ -154,13 +154,19 @@ func (p *Plan) runPostgres(ctx context.Context, addr string, alive func() bool) 
 		conn = c
 		return nil
 	})
-	if errors.Is(err, ErrAuth) {
+	// A rejected password for the account the data directory was made with
+	// means someone changed it: initialized before. Any other refusal (no
+	// pg_hba.conf entry, say) is the image's [init] not matching its data,
+	// and nothing to record.
+	var pe *PgError
+	if errors.As(err, &pe) && pe.Code == invalidPassword {
 		return Result{}, nil
 	}
 	if err != nil {
-		return Result{}, fmt.Errorf("postgres: %w", err)
+		return Result{}, fmt.Errorf("postgres: log in as %s, the account [init] names: %w", p.Init.User, err)
 	}
 	defer func() { _ = conn.Close() }()
+	conn.bound(ctx)
 	verifier, err := ScramVerifier(p.password)
 	if err != nil {
 		return Result{}, err
@@ -171,7 +177,6 @@ func (p *Plan) runPostgres(ctx context.Context, addr string, alive func() bool) 
 		}
 	} else {
 		err := conn.Exec("CREATE ROLE " + pgIdent(p.user) + " WITH LOGIN SUPERUSER PASSWORD " + pgString(verifier))
-		var pe *PgError
 		if errors.As(err, &pe) && pe.Code == "42710" { // duplicate_object: the role is there
 			err = conn.Exec("ALTER ROLE " + pgIdent(p.user) + " WITH LOGIN SUPERUSER PASSWORD " + pgString(verifier))
 		}
@@ -181,7 +186,6 @@ func (p *Plan) runPostgres(ctx context.Context, addr string, alive func() bool) 
 	}
 	if p.database != p.Init.Database {
 		err := conn.Exec("CREATE DATABASE " + pgIdent(p.database) + " OWNER " + pgIdent(p.user))
-		var pe *PgError
 		if err != nil && (!errors.As(err, &pe) || pe.Code != "42P04") { // duplicate_database
 			return Result{}, fmt.Errorf("postgres: create the database %s: %w", p.database, err)
 		}
