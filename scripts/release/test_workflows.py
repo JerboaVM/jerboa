@@ -565,6 +565,58 @@ class WorkflowContracts(unittest.TestCase):
   self.assertIn('electron-builder --win',step)
   for command in ['npm ci','npm install','npm run','node ']:
    self.assertNotIn(command,step)
+ def test_signing_job_runs_no_dependency_code_before_packaging(self):
+  # The job that holds the code-signing certificate installs the Desktop
+  # dependencies without their install scripts and runs none of the build:
+  # that happens in the job before it, which never sees the certificate.
+  text=(ROOT/'.github/workflows/release.yml').read_text()
+  build=text.split('  windows:\n',1)[1].split('  windows-sign:\n',1)[0]
+  sign=text.split('  windows-sign:\n',1)[1].split('  assemble:\n',1)[0]
+  self.assertNotIn('CSC_',build)
+  self.assertIn('npm ci\n',build)
+  self.assertIn('npm run build',build)
+  for secret in ['secrets.CSC_LINK','secrets.CSC_KEY_PASSWORD']:
+   self.assertIn(secret,sign)
+  runs='\n'.join(l for l in sign.split('\n') if not l.lstrip().startswith('#'))
+  self.assertEqual(re.findall(r'npm ci[^\n]*',runs),['npm ci --ignore-scripts'])
+  for command in ['npm install','npm run','node ','npm exec','npm rebuild','yarn','pnpm']:
+   self.assertNotIn(command,runs)
+  self.assertEqual(re.findall(r'npx [^\n]*',runs),['npx --no-install electron-builder --win --publish never'])
+  # What the build job produced is checked against its recorded digest and
+  # put only where the packager reads data, never code, after the install.
+  self.assertIn('desktop_windows_app_sha256: ${{ steps.digest.outputs.desktop_windows_app_sha256 }}',build)
+  self.assertIn('APP: ${{ needs.windows.outputs.desktop_windows_app_sha256 }}',sign)
+  verify=sign.index('artifact-digest.py verify "$APP" "$A"')
+  copies=re.findall(r'artifact-digest\.py copy (\S+) (\S+)',sign)
+  self.assertEqual(copies,[('"$A/out"','desktop/out'),('"$A/vendor/cli"','desktop/vendor/cli'),('"$A/vendor/notices"','desktop/vendor/notices')])
+  install=sign.index('npm ci --ignore-scripts')
+  first_copy=sign.index('artifact-digest.py copy')
+  self.assertLess(install,verify);self.assertLess(verify,first_copy)
+  self.assertLess(first_copy,sign.index('electron-builder --win'))
+  # The release records the installer the signing job made.
+  self.assertIn('DESKTOP_WINDOWS: ${{ needs.windows-sign.outputs.desktop_windows_sha256 }}',text)
+  self.assertIn('record desktop_windows_sha256',sign)
+ def test_prod_e2e_keeps_the_alert_token_away_from_the_tests(self):
+  # The end-to-end job runs the Go modules the client links; the Telegram
+  # token reaches only the job that reads the result and runs none of it.
+  text=(ROOT/'.github/workflows/prod-e2e.yml').read_text()
+  jobs={j.split(':',1)[0]:j for j in re.split(r'\n  (?=[\w-]+:\n)','\n'+text.split('\njobs:\n',1)[1]) if j.strip()}
+  self.assertEqual(set(jobs),{'e2e','notify'})
+  e2e,notify=jobs['e2e'],jobs['notify']
+  self.assertNotIn('secrets.',e2e)
+  self.assertIn('go test',e2e)
+  self.assertIn('cache: false',e2e)
+  self.assertIn('secrets.TELEGRAM_BOT_TOKEN',notify)
+  for code in ['actions/checkout','setup-go','go test','go run','id-token']:
+   self.assertNotIn(code,notify)
+  self.assertIn('needs:\n    - e2e\n',notify)
+  self.assertIn('OUTCOME: ${{ needs.e2e.result }}',notify)
+ def test_windows_e2e_checks_the_installed_runner_guard(self):
+  text=(ROOT/'.github/workflows/windows-e2e.yml').read_text()
+  step=text.split('- name: The installed runner guard is this revision\'s\n',1)[1].split('    - ',1)[0]
+  self.assertIn('scripts/release/whp-runner-guard.ps1',step)
+  self.assertIn('exit 1',step)
+  self.assertLess(text.index('The installed runner guard is this revision'),text.index('actions/setup-go'))
  def test_release_reaches_no_cloud_runner(self):
   # The per-run Windows runner (and its cloud role) left with WSL: no job of
   # a release asks for an OIDC token or the environment that held the role.

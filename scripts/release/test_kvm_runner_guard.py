@@ -5,6 +5,8 @@ HERE=Path(__file__).resolve().parent
 spec=importlib.util.spec_from_file_location('guard',HERE/'kvm-runner-guard.py')
 g=importlib.util.module_from_spec(spec);spec.loader.exec_module(g)
 REPO='JerboaVM/jerboa'
+def approved(repo,run_id):
+    return [{'state':'approved','environments':[{'name':'kvm'}]}]
 
 class GuardTests(unittest.TestCase):
     def setUp(self):
@@ -15,13 +17,14 @@ class GuardTests(unittest.TestCase):
         path.write_text(json.dumps(event if event is not None else {}))
         if ref is None:ref='refs/pull/1/merge' if event_name.startswith('pull_request') else 'refs/heads/main'
         return {'JERBOA_KVM_REPOSITORY':REPO,'GITHUB_REPOSITORY':REPO,'GITHUB_EVENT_NAME':event_name,'GITHUB_REF':ref,
-                'GITHUB_WORKFLOW_REF':f'{REPO}/.github/workflows/{workflow}@{ref}','GITHUB_EVENT_PATH':str(path),**extra}
+                'GITHUB_WORKFLOW_REF':f'{REPO}/.github/workflows/{workflow}@{ref}','GITHUB_EVENT_PATH':str(path),
+                'GITHUB_RUN_ID':'42',**extra}
 
     def pr(self,head):
         return {'pull_request':{'head':{'repo':{'full_name':head} if head else None},'base':{'repo':{'full_name':REPO}}}}
 
     def test_same_repository_jobs_run(self):
-        self.assertIsNone(g.refusal(self.env(event=self.pr(REPO))))
+        self.assertIsNone(g.refusal(self.env(event=self.pr(REPO)),approved))
         for event_name,workflow in [('push','main.yml'),('workflow_dispatch','release.yml'),('schedule','nightly.yml')]:
             with self.subTest(event=event_name):
                 self.assertIsNone(g.refusal(self.env(event_name,{},workflow)))
@@ -41,7 +44,32 @@ class GuardTests(unittest.TestCase):
         self.assertRegex(g.refusal(env),'only on refs/heads/main')
         # Pull requests of this repository keep running from their own ref:
         # their jobs wait for the kvm environment's review.
-        self.assertIsNone(g.refusal(self.env(event=self.pr(REPO),ref='refs/pull/7/merge')))
+        self.assertIsNone(g.refusal(self.env(event=self.pr(REPO),ref='refs/pull/7/merge'),approved))
+
+    def test_same_repository_pull_requests_need_the_recorded_review(self):
+        # The pull request's own workflow files may lack `environment: kvm`:
+        # what counts is the approval GitHub holds for the run.
+        asked=[]
+        def approvals(repo,run_id):
+            asked.append((repo,run_id));return []
+        self.assertRegex(g.refusal(self.env(event=self.pr(REPO)),approvals),"no approved deployment to the 'kvm'")
+        self.assertEqual(asked,[(REPO,'42')])
+        for found in [[{'state':'rejected','environments':[{'name':'kvm'}]}],
+                      [{'state':'approved','environments':[{'name':'release'}]}],
+                      [{'state':'approved','environments':[]}],[None],[{}]]:
+            with self.subTest(found=found):
+                self.assertRegex(g.refusal(self.env(event=self.pr(REPO)),lambda r,i,f=found:f),'no approved deployment')
+        # Asking fails closed.
+        def broken(repo,run_id):raise OSError('network is unreachable')
+        self.assertRegex(g.refusal(self.env(event=self.pr(REPO)),broken),'cannot read the environment approvals')
+        self.assertRegex(g.refusal(self.env(event=self.pr(REPO),GITHUB_RUN_ID=''),approved),'GITHUB_RUN_ID')
+        self.assertRegex(g.refusal(self.env(event=self.pr(REPO),GITHUB_RUN_ID='1/../2'),approved),'GITHUB_RUN_ID')
+        # The environment can be named on the runner.
+        other=lambda r,i:[{'state':'approved','environments':[{'name':'kvm-review'}]}]
+        self.assertIsNone(g.refusal(self.env(event=self.pr(REPO),JERBOA_KVM_ENVIRONMENT='kvm-review'),other))
+        self.assertRegex(g.refusal(self.env(event=self.pr(REPO)),other),'no approved deployment')
+        # Jobs that are not pull requests never ask.
+        self.assertIsNone(g.refusal(self.env('push',{}),broken))
 
     def test_fork_pull_requests_are_refused(self):
         for head in ['someone/jerboa',None]:
@@ -59,6 +87,20 @@ class GuardTests(unittest.TestCase):
                 self.assertRegex(g.refusal(self.env(event_name,{})),'event')
         self.assertRegex(g.refusal(self.env(GITHUB_REPOSITORY='someone/jerboa')),'repository')
         self.assertRegex(g.refusal(self.env(JERBOA_KVM_REPOSITORY='')),'not configured')
+
+    def test_approvals_are_asked_of_the_run_and_retried_while_empty(self):
+        import io
+        from unittest import mock
+        answers=[b'[]',b'[]',b'[{"state":"approved","environments":[{"name":"kvm"}]}]']
+        urls=[]
+        def urlopen(req,timeout):
+            urls.append(req.full_url);return io.BytesIO(answers[len(urls)-1])
+        with mock.patch.object(g.urllib.request,'urlopen',urlopen),mock.patch.object(g.time,'sleep'):
+            self.assertEqual(g.fetch_approvals(REPO,'42'),[{'state':'approved','environments':[{'name':'kvm'}]}])
+        self.assertEqual(urls,[f'https://api.github.com/repos/{REPO}/actions/runs/42/approvals']*3)
+        # An answer that is not a list (an API error) is no approval.
+        with mock.patch.object(g.urllib.request,'urlopen',lambda req,timeout:io.BytesIO(b'{"message":"API rate limit exceeded"}')):
+            self.assertRegex(g.refusal(self.env(event=self.pr(REPO))),'cannot read the environment approvals')
 
     def test_unreadable_payload_fails_closed(self):
         env=self.env(event=self.pr(REPO));Path(env['GITHUB_EVENT_PATH']).write_text('{')

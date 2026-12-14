@@ -137,7 +137,7 @@ class WorkflowBindsArtifacts(unittest.TestCase):
     def test_producers_export_the_digest_of_what_they_upload(self):
         text=(ROOT/'.github/workflows/release.yml').read_text()
         j=jobs(text)
-        for name in ['inputs','build-release','build-macos','windows']:
+        for name in ['inputs','build-release','build-macos','windows','windows-sign']:
             with self.subTest(job=name):
                 self.assertIn('artifact-digest.py record',j[name])
                 self.assertRegex(j[name],r'\n    outputs:\n(      .*\n)*      \w+: \$\{\{ steps\.digest\.outputs\.')

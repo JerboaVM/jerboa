@@ -47,7 +47,11 @@ enforces it is outside the pull request's reach:
   `refs/heads/main`: they wait for no review (the nightly KVM jobs carry no
   `environment: kvm`, so the scheduled run never waits for a person), and a
   dispatch can name any branch. Test a branch on the runner through its pull
-  request, whose jobs wait for the `kvm` review. The check only takes effect
+  request, whose jobs wait for the `kvm` review. A pull request of this
+  repository supplies its workflow files too, so the hook does not take
+  `environment: kvm` on trust: it asks GitHub's API (unauthenticated, read
+  only) whether the run holds an approved deployment to the `kvm`
+  environment, and refuses the job when it does not or cannot tell. The check only takes effect
   once the guard is reinstalled on the runner. Reinstall it from main when it
   changes: a candidate's run of the E2E job compares the installed copy with the
   revision being released (`kvm-runner-guard.py check-installed`) and fails with
@@ -69,7 +73,14 @@ Spark, Rust kernel and `burrow` that `spark.lock` and `rust-kernel.lock` pin
 its own end-to-end suite on the Windows Hypervisor Platform, `windows-e2e.yml`,
 on a self-hosted WHP runner behind the `whp` environment: it runs on pushes to
 main, nightly and on dispatch, never for a pull request, and a candidate does
-not run it. Native Mac validation remains manual (see
+not run it. As on the KVM runner, those lines are the workflow's own; what
+enforces them is the job-started hook `scripts/release/whp-runner-guard.ps1`
+installed on the machine (see its header), which lets in only the listed
+workflows (this repository's `windows-e2e.yml` and Spark's `hardware.yml`)
+when both the ref and the workflow file are `refs/heads/main`. The Windows
+E2E job fails when the installed copy differs from its checkout's. The
+organisation runner group of the machine should also be limited to those
+workflows at `refs/heads/main`. Native Mac validation remains manual (see
 [Prepare a candidate](#prepare-a-candidate), step 7).
 
 ### Upgrade tests
@@ -154,10 +165,14 @@ before that is upgraded in place.
      builds the Desktop DMG and the app ZIP (`macos-app`) with all of them in
      `Resources/bin`;
    - **windows**: stages the run's Windows CLI and daemon (with their
-     version/hash manifests), Spark, `burrow.exe` and the x86_64 kernel into the
-     Desktop installer, signs it when `CSC_LINK` is configured, and checks every
-     file the installer carries. It never fetches stable to decide what to
-     package;
+     version/hash manifests), Spark, `burrow.exe` and the x86_64 kernel for the
+     Desktop installer and builds the app. It never fetches stable to decide
+     what to package, and it never sees the code-signing certificate;
+   - **windows-sign**: installs the Desktop dependencies from the lockfile
+     without running their install scripts, puts the app the windows job built
+     in place after checking it against that job's digest, packages the
+     installer, signs it when `CSC_LINK` is configured, and checks every file
+     the installer carries;
    - **assemble**: checks every artifact against the digest its producing job
      recorded, fetches the pinned runtime (`candidate.py runtime`), and signs
      the candidate manifest and inventory (`candidate.py assemble`).

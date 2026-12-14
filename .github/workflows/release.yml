@@ -280,8 +280,13 @@ jobs:
         path: desktop/dist/jerboa-desktop-*-macos-arm64.zip
         if-no-files-found: error
         retention-days: 30
+  # The Windows installer is built in two jobs. This one installs the
+  # Desktop dependencies and builds the app, running their install scripts
+  # and build-time code; it never sees the code-signing certificate. The
+  # next one packages and signs what this one built, from a fresh checkout
+  # whose dependencies are installed without running any install script.
   windows:
-    name: Package Windows candidate
+    name: Build Windows candidate app
     environment: release
     runs-on: windows-latest
     needs:
@@ -291,7 +296,7 @@ jobs:
       run:
         shell: bash
     outputs:
-      desktop_windows_sha256: ${{ steps.digest.outputs.desktop_windows_sha256 }}
+      desktop_windows_app_sha256: ${{ steps.digest.outputs.desktop_windows_app_sha256 }}
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
@@ -345,9 +350,83 @@ jobs:
         npm run build
       env:
         VERSION: ${{ needs.inputs.outputs.version }}
-    # Only packaging sees the code-signing certificate: dependency install
-    # scripts and the build above run without it (npmRebuild is off in
-    # electron-builder.yml, so packaging runs no install scripts).
+    # What packaging takes from this job: the built app (out/), the engine
+    # staged for the installer (vendor/cli/) and the generated license
+    # notices (vendor/notices/). Everything else comes from the signing job's
+    # own checkout. upload-artifact leaves out hidden files, which the digest
+    # would count: there must be none.
+    - name: Collect the built app for packaging
+      id: digest
+      run: |-
+        set -euo pipefail
+        S="$RUNNER_TEMP/desktop-windows-app"
+        mkdir -p "$S/vendor"
+        cp -R desktop/out "$S/out"
+        cp -R desktop/vendor/cli desktop/vendor/notices "$S/vendor/"
+        rm -f "$S/vendor/cli/.gitkeep"
+        if [ -n "$(find "$S" -name '.*' -print -quit)" ]; then
+          echo "the built app holds hidden files:" >&2; find "$S" -name '.*' >&2; exit 1
+        fi
+        python scripts/release/artifact-digest.py record desktop_windows_app_sha256 "$S"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: desktop-windows-app
+        path: ${{ runner.temp }}/desktop-windows-app
+        if-no-files-found: error
+        retention-days: 1
+  windows-sign:
+    name: Package and sign Windows candidate
+    environment: release
+    runs-on: windows-latest
+    needs:
+    - inputs
+    - windows
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      desktop_windows_sha256: ${{ steps.digest.outputs.desktop_windows_sha256 }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: JerboaVM/JerboaDesktop
+        ref: ${{ needs.inputs.outputs.desktop_sha }}
+        token: ${{ secrets.DESKTOP_REPO_TOKEN }}
+        persist-credentials: false
+        path: desktop
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: '22'
+    # The packager and what it loads, from the lockfile, with no install
+    # script run: nothing of the dependencies runs before packaging, and
+    # npmRebuild is off in electron-builder.yml, so packaging runs none.
+    - name: Install the packager without install scripts
+      working-directory: desktop
+      run: npm ci --ignore-scripts
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: desktop-windows-app
+        path: ${{ runner.temp }}/artifacts/desktop-windows-app
+    # Only out/ and vendor/{cli,notices}/ go into place, after the
+    # dependencies are installed and without overwriting a file: nothing the
+    # build job produced lands where the packager loads code from.
+    - name: Check the built app against its producing job and put it in place
+      run: |-
+        set -euo pipefail
+        A="$RUNNER_TEMP/artifacts/desktop-windows-app"
+        python scripts/release/artifact-digest.py verify "$APP" "$A"
+        test "$(ls -A "$A" | tr '\n' ' ')" = "out vendor "
+        test "$(ls -A "$A/vendor" | tr '\n' ' ')" = "cli notices "
+        python scripts/release/artifact-digest.py copy "$A/out" desktop/out
+        python scripts/release/artifact-digest.py copy "$A/vendor/cli" desktop/vendor/cli
+        python scripts/release/artifact-digest.py copy "$A/vendor/notices" desktop/vendor/notices
+      env:
+        APP: ${{ needs.windows.outputs.desktop_windows_app_sha256 }}
+    # Only packaging sees the code-signing certificate: no install script and
+    # none of the build ran in this job.
     - name: Package and sign the Windows installer
       working-directory: desktop
       run: npx --no-install electron-builder --win --publish never
@@ -388,7 +467,7 @@ jobs:
     - validate
     - build-release
     - build-macos
-    - windows
+    - windows-sign
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
@@ -462,7 +541,7 @@ jobs:
         BINARIES_LINUX_ARM64: ${{ needs.build-release.outputs.binaries_linux_arm64 }}
         BINARIES_WINDOWS_AMD64: ${{ needs.build-release.outputs.binaries_windows_amd64 }}
         BINARIES_MACOS: ${{ needs.build-macos.outputs.binaries_macos_sha256 }}
-        DESKTOP_WINDOWS: ${{ needs.windows.outputs.desktop_windows_sha256 }}
+        DESKTOP_WINDOWS: ${{ needs.windows-sign.outputs.desktop_windows_sha256 }}
         DESKTOP_MACOS: ${{ needs.build-macos.outputs.desktop_macos_sha256 }}
         MACOS_APP: ${{ needs.build-macos.outputs.macos_app_sha256 }}
     # Spark, the Rust kernel and burrow of the locks, published beside the
