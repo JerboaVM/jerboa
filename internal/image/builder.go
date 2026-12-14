@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AitorConS/jerboa/internal/imageconfig"
 	"github.com/AitorConS/jerboa/internal/netconst"
 	pkg "github.com/AitorConS/jerboa/internal/package"
 )
@@ -91,6 +92,9 @@ type BuildConfig struct {
 	Created time.Time
 	// BurrowRun runs the burrow tool that makes the image. Required.
 	BurrowRun BurrowFunc
+	// Templates are the configuration files a run renders from its
+	// environment; nil for none (see internal/imageconfig).
+	Templates *imageconfig.Spec
 }
 
 // Builder produces unikernel images from ELF binaries and stores them.
@@ -141,6 +145,11 @@ func (b *Builder) Build(ctx context.Context, cfg BuildConfig) (Manifest, error) 
 	}
 	if err := cfg.Process.Validate(); err != nil {
 		return Manifest{}, fmt.Errorf("build: %w", err)
+	}
+	if cfg.Templates != nil {
+		if err := cfg.Templates.Validate(); err != nil {
+			return Manifest{}, fmt.Errorf("build: %w", err)
+		}
 	}
 	// What a run would refuse is not stored: jerboa run checks the image's
 	// defaults the same way.
@@ -543,6 +552,14 @@ func ContentUUID(cfg BuildConfig) (string, error) {
 	// an image that sets none keeps its UUID.
 	if args := cfg.Process.burrowArgs(); len(args) > 0 {
 		text += "\nprocess " + strings.Join(args, " ")
+	}
+	// The templates move files and add the spec to the disk.
+	if cfg.Templates != nil {
+		spec, err := cfg.Templates.Marshal()
+		if err != nil {
+			return "", fmt.Errorf("content uuid: %w", err)
+		}
+		text += "\ntemplates " + string(spec)
 	}
 	sum := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(sum[:16]), nil

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AitorConS/jerboa/internal/imageconfig"
 	pkg "github.com/AitorConS/jerboa/internal/package"
 	"github.com/stretchr/testify/require"
 )
@@ -343,4 +344,40 @@ func TestBuild_RecordsAnImageOfTheRustKernel(t *testing.T) {
 	stored, _, err := store.Get(m.Ref())
 	require.NoError(t, err)
 	require.Equal(t, m.Recipe, stored.Recipe, "the recipe is remembered with the tag")
+}
+
+// An image with templates holds each template's source, its rendering with
+// the defaults where the template was a link to it, and the spec; and it is
+// another disk than the same files without templates.
+func TestBuild_ForTheRustKernelTemplates(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symbolic links")
+	}
+	f := &fakeBurrow{}
+	cfg := burrowConfig(t, f)
+	plain, err := ContentUUID(cfg)
+	require.NoError(t, err)
+	port := "8080"
+	cfg.Templates = &imageconfig.Spec{
+		Version: imageconfig.SpecVersion,
+		Files:   []string{"/app.js"},
+		Vars:    map[string]imageconfig.Var{"PORT": {Default: &port}},
+	}
+	templated, err := ContentUUID(cfg)
+	require.NoError(t, err)
+	require.NotEqual(t, plain, templated, "the templates are part of what the disk is")
+
+	var warnings []string
+	cfg.Warn = func(w string) { warnings = append(warnings, w) }
+	_, err = NewBuilder(makeStore(t)).Build(context.Background(), cfg)
+	require.NoError(t, err)
+	require.Equal(t, os.ModeSymlink, f.tree["app.js"]&os.ModeSymlink, "the template is a link")
+	require.Equal(t, "js", f.bytes[".jerboa/templates/app.js"])
+	require.Equal(t, "js", f.bytes[".jerboa/config/app.js"])
+	require.Contains(t, f.bytes[".jerboa/templates.json"], `"files":["/app.js"]`)
+	require.Equal(t, []string{"templates: no template uses ${PORT}"}, warnings)
+
+	cfg.Templates.Files = []string{"/missing"}
+	_, err = NewBuilder(makeStore(t)).Build(context.Background(), cfg)
+	require.ErrorContains(t, err, "/missing is not in the image")
 }

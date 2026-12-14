@@ -9,6 +9,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 
 	"github.com/AitorConS/jerboa/internal/image"
+	"github.com/AitorConS/jerboa/internal/imageconfig"
 )
 
 const ConfigFileName = "unikernel.toml"
@@ -19,6 +20,41 @@ type Config struct {
 	Env     EnvConfig     `toml:"env"`
 	Program ProgramConfig `toml:"program"`
 	Stages  []StageConfig `toml:"stages"`
+	// Templates are the configuration files a run renders from its
+	// environment (see internal/imageconfig).
+	Templates TemplatesConfig `toml:"templates"`
+}
+
+// TemplatesConfig is [templates]: which files of the image are templates
+// and the variables they take, [templates.vars.NAME].
+type TemplatesConfig struct {
+	Files []string               `toml:"files"`
+	Vars  map[string]TemplateVar `toml:"vars"`
+}
+
+// TemplateVar is one [templates.vars.NAME] table.
+type TemplateVar struct {
+	Default     *string `toml:"default"`
+	Required    bool    `toml:"required"`
+	Secret      bool    `toml:"secret"`
+	Multiline   bool    `toml:"multiline"`
+	Description string  `toml:"description"`
+}
+
+// Spec is the templates of the image as imageconfig reads them; nil when
+// [templates] lists no file.
+func (t TemplatesConfig) Spec() *imageconfig.Spec {
+	if len(t.Files) == 0 && len(t.Vars) == 0 {
+		return nil
+	}
+	s := &imageconfig.Spec{Version: imageconfig.SpecVersion, Files: append([]string(nil), t.Files...)}
+	if len(t.Vars) > 0 {
+		s.Vars = map[string]imageconfig.Var{}
+		for name, v := range t.Vars {
+			s.Vars[name] = imageconfig.Var{Default: v.Default, Required: v.Required, Secret: v.Secret, Multiline: v.Multiline, Description: v.Description}
+		}
+	}
+	return s
 }
 
 type BuildConfig struct {
@@ -178,6 +214,12 @@ func validateConfig(cfg *Config) error {
 
 	if err := (image.Process{User: cfg.Program.User, Cwd: cfg.Program.Cwd, Fork: cfg.Program.Fork}).Validate(); err != nil {
 		return err
+	}
+
+	if spec := cfg.Templates.Spec(); spec != nil {
+		if err := spec.Validate(); err != nil {
+			return err
+		}
 	}
 
 	if cfg.Build.PkgSource != "" {

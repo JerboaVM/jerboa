@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strconv"
 
+	"github.com/AitorConS/jerboa/internal/imageconfig"
 	pkg "github.com/AitorConS/jerboa/internal/package"
 )
 
@@ -222,6 +223,9 @@ type DaemonInfo struct {
 	// BuildProcess is true when Image.Build applies BuildParams' User, Cwd
 	// and Fork. A daemon from before them ignores the fields.
 	BuildProcess bool
+	// Templates is true when Image.Build applies BuildParams' Templates and
+	// a run renders them.
+	Templates bool
 }
 
 // ProtoVersion is the wire protocol version this build speaks. Client and daemon
@@ -344,7 +348,11 @@ type BuildParams struct {
 	User string `json:"user,omitempty"`
 	Cwd  string `json:"cwd,omitempty"`
 	Fork int    `json:"fork,omitempty"`
-	Port int    `json:"port,omitempty"`
+	// Templates are the configuration files a run renders from its
+	// environment ([templates] in unikernel.toml). A daemon that predates
+	// them ignores them: the CLI asks first (DaemonInfo.Templates).
+	Templates *imageconfig.Spec `json:"templates,omitempty"`
+	Port      int               `json:"port,omitempty"`
 	// Ports holds default host:guest port-publish specs (from [run] ports in
 	// unikernel.toml), baked into the image manifest for run-time inheritance.
 	Ports []string `json:"ports,omitempty"`
