@@ -5,7 +5,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
@@ -39,6 +41,8 @@ func TestResolveRunVolumes_Copy(t *testing.T) {
 	require.ErrorContains(t, err, "not shared with a VM yet")
 	_, _, err = resolveRunVolumes([]string{filepath.Join(dir, "missing") + ":/srv:copy"})
 	require.Error(t, err, "a folder that cannot be listed is refused before anything is made")
+	require.ErrorContains(t, err, ":/srv:copy", "the error names the -v value")
+	require.NotContains(t, err.Error(), "--from-dir")
 }
 
 func copyCmd(t *testing.T) (*cobra.Command, *bytes.Buffer) {
@@ -108,4 +112,32 @@ func TestMakeCopyVolumes(t *testing.T) {
 	require.Empty(t, out.String())
 	drop()
 	require.Equal(t, 1, ok.count("Volume.Remove"), "a run the daemon refuses removes the volume")
+}
+
+// Ctrl-C while a run copies folders ends the run's context, not the
+// process, so the run can remove what it made; afterwards the command's
+// own context is back.
+func TestCopyInterruptible(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a process cannot send itself an interrupt on Windows")
+	}
+	cmd, _ := copyCmd(t)
+	orig := cmd.Context()
+	ctx, stop := copyInterruptible(cmd, true)
+	require.Equal(t, ctx, cmd.Context())
+	self, err := os.FindProcess(os.Getpid())
+	require.NoError(t, err)
+	require.NoError(t, self.Signal(os.Interrupt))
+	select {
+	case <-ctx.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("the interrupt did not end the run's context")
+	}
+	stop()
+	require.Equal(t, orig, cmd.Context())
+	require.NoError(t, orig.Err())
+
+	same, stop := copyInterruptible(cmd, false)
+	stop()
+	require.Equal(t, orig, same, "a run without copies keeps the process's handling")
 }

@@ -124,7 +124,7 @@ survives recreating the VM.
 				if len(pkgs) > 0 {
 					return fmt.Errorf("volume seed: --from-dir and --pkg are two sources: give one")
 				}
-				files, err := dirSeedFiles(fromDir)
+				files, err := dirSeedFiles("--from-dir", fromDir)
 				if err != nil {
 					return fmt.Errorf("volume seed: %w", err)
 				}
@@ -229,13 +229,13 @@ func seedVolume(cmd *cobra.Command, endpoint *string, verbose *bool, name, what 
 }
 
 // dirSeedFiles lists the tree under dir as files for a volume, with paths
-// relative to dir: regular files and directories, empty ones included. A
+// relative to dir (errors start with what: the flag or form that named it): regular files and directories, empty ones included. A
 // symbolic link or a special file is refused rather than followed: what is
 // written to the volume is what the directory holds, nothing outside it.
-func dirSeedFiles(dir string) ([]pkg.File, error) {
+func dirSeedFiles(what, dir string) ([]pkg.File, error) {
 	root, err := filepath.Abs(dir)
 	if err != nil {
-		return nil, fmt.Errorf("--from-dir: %w", err)
+		return nil, fmt.Errorf("%s: %w", what, err)
 	}
 	// The directory named may itself be reached through a link (/tmp on
 	// macOS, a link to a project's data): the walk does not enter a link at
@@ -243,14 +243,14 @@ func dirSeedFiles(dir string) ([]pkg.File, error) {
 	// are still refused.
 	root, err = filepath.EvalSymlinks(root)
 	if err != nil {
-		return nil, fmt.Errorf("--from-dir: %w", err)
+		return nil, fmt.Errorf("%s: %w", what, err)
 	}
 	info, err := os.Stat(root)
 	if err != nil {
-		return nil, fmt.Errorf("--from-dir: %w", err)
+		return nil, fmt.Errorf("%s: %w", what, err)
 	}
 	if !info.IsDir() {
-		return nil, fmt.Errorf("--from-dir: %s is not a directory", dir)
+		return nil, fmt.Errorf("%s: %s is not a directory", what, dir)
 	}
 	var files []pkg.File
 	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
@@ -262,7 +262,7 @@ func dirSeedFiles(dir string) ([]pkg.File, error) {
 		}
 		rel, err := filepath.Rel(root, p)
 		if err != nil {
-			return fmt.Errorf("--from-dir %s: %w", p, err)
+			return fmt.Errorf("%s %s: %w", what, p, err)
 		}
 		rel = filepath.ToSlash(rel)
 		switch {
@@ -274,7 +274,7 @@ func dirSeedFiles(dir string) ([]pkg.File, error) {
 			// link to a secret after this walk is refused, not copied.
 			info, err := d.Info()
 			if err != nil {
-				return fmt.Errorf("--from-dir %s: %w", p, err)
+				return fmt.Errorf("%s %s: %w", what, p, err)
 			}
 			files = append(files, pkg.File{HostPath: p, GuestPath: rel, Walked: info})
 		default:
@@ -283,10 +283,10 @@ func dirSeedFiles(dir string) ([]pkg.File, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("--from-dir: %w", err)
+		return nil, fmt.Errorf("%s: %w", what, err)
 	}
 	if len(files) == 0 {
-		return nil, fmt.Errorf("--from-dir: %s is empty", dir)
+		return nil, fmt.Errorf("%s: %s is empty", what, dir)
 	}
 	return files, nil
 }
@@ -361,7 +361,7 @@ files a program reads (configuration, routes, a site):
 			// must not leave an empty volume that the retry collides with.
 			var dirFiles []pkg.File
 			if fromDir != "" {
-				if dirFiles, err = dirSeedFiles(fromDir); err != nil {
+				if dirFiles, err = dirSeedFiles("--from-dir", fromDir); err != nil {
 					return fmt.Errorf("volume create: %w", err)
 				}
 			}

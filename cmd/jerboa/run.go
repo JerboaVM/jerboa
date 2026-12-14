@@ -247,15 +247,19 @@ func newRunCmd(socketPath *string) *cobra.Command {
 			params.ExpectedDigest = expectedDigest
 
 			// Host folders are copied last, when nothing local is left to
-			// refuse the run; a run the daemon refuses removes them.
+			// refuse the run; a run the daemon refuses, or one interrupted
+			// before its VM is registered, removes them.
+			runCtx, stopSignals := copyInterruptible(cmd, len(copies) > 0)
 			copied, dropCopies, err := makeCopyVolumes(cmd, socketPath, client, copies)
 			if err != nil {
+				stopSignals()
 				return fmt.Errorf("run: %w", err)
 			}
 			params.Volumes = append(params.Volumes, copied...)
 
 			startTime := time.Now()
-			info, err := client.Run(cmd.Context(), params)
+			info, err := client.Run(runCtx, params)
+			stopSignals()
 			if err != nil {
 				dropCopies()
 				return fmt.Errorf("run: %w", err)

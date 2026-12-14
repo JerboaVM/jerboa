@@ -5,6 +5,10 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -15,6 +19,9 @@ import (
 // copyVolumePrefix starts the name of each volume a run copies a host
 // folder into (-v DIR:/path:copy).
 const copyVolumePrefix = "copy-"
+
+// copyCleanupTimeout bounds the removal of a failed run's copied volumes.
+const copyCleanupTimeout = 30 * time.Second
 
 // copySlack is the room a copied folder's volume has beyond its files:
 // Burrow's own structures, and some to write in.
@@ -43,9 +50,9 @@ func resolveRunVolumes(specs []string) ([]api.VolumeMountSpec, []copyMount, erro
 			named = append(named, api.VolumeMountSpec{Name: v.Source, GuestPath: v.Guest, ReadOnly: v.ReadOnly})
 			continue
 		}
-		files, err := dirSeedFiles(v.Source)
+		files, err := dirSeedFiles(v.Source+":"+v.Guest+":copy", v.Source)
 		if err != nil {
-			return nil, nil, fmt.Errorf("volume %q: %w", spec, err)
+			return nil, nil, err
 		}
 		copies = append(copies, copyMount{dir: v.Source, guest: v.Guest, readOnly: v.ReadOnly, files: files})
 	}
@@ -84,10 +91,23 @@ func makeCopyVolumes(cmd *cobra.Command, socketPath *string, client *api.Client,
 	type made struct{ name, disk string }
 	var created []made
 	cleanup := func() {
-		// The run's own context may be what ended: removal gets its own.
-		ctx := context.WithoutCancel(cmd.Context())
+		if len(created) == 0 {
+			return
+		}
+		// An interrupt ends the run's context and closes its connection:
+		// removal gets its own of both.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(cmd.Context()), copyCleanupTimeout)
+		defer cancel()
+		rm, err := api.Dial(*socketPath)
+		if err != nil {
+			fmt.Fprintf(cmd.ErrOrStderr(), "warning: remove volumes %v: %v\n", created, err)
+			return
+		}
+		defer func() { _ = rm.Close() }()
 		for _, m := range created {
-			if err := client.VolumeRemove(ctx, m.name, m.disk); err != nil {
+			// A VM that was registered after all mounts it: the daemon
+			// refuses, and removes the volume with that VM.
+			if err := rm.VolumeRemove(ctx, m.name, m.disk); err != nil {
 				fmt.Fprintf(cmd.ErrOrStderr(), "warning: remove volume %s: %v\n", m.name, err)
 			}
 		}
@@ -114,4 +134,22 @@ func makeCopyVolumes(cmd *cobra.Command, socketPath *string, client *api.Client,
 		mounts = append(mounts, api.VolumeMountSpec{Name: name, GuestPath: c.guest, ReadOnly: c.readOnly})
 	}
 	return mounts, cleanup, nil
+}
+
+// copyInterruptible makes an interrupt (Ctrl-C) or SIGTERM end cmd's context
+// instead of the process while a run copies host folders and asks for its
+// VM, so the run removes what it made. The returned function restores the
+// process's handling and cmd's own context: attaching to the VM afterwards
+// treats Ctrl-C as it always has.
+func copyInterruptible(cmd *cobra.Command, on bool) (context.Context, func()) {
+	orig := cmd.Context()
+	if !on {
+		return orig, func() {}
+	}
+	ctx, stop := signal.NotifyContext(orig, os.Interrupt, syscall.SIGTERM)
+	cmd.SetContext(ctx)
+	return ctx, func() {
+		stop()
+		cmd.SetContext(orig)
+	}
 }
