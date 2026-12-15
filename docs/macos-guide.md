@@ -200,8 +200,10 @@ Things to know:
 
 By default a VM reaches the **public internet** and resolves
 external DNS names, but **not your Mac nor your local network**: private,
-shared and link-local addresses are refused, and so is the Mac itself through
-the VM's gateway. Traffic inside a named network and published ports always
+shared, link-local and other special-purpose addresses are refused, and so is
+the Mac itself through the VM's gateway. On a named network the daemon also
+refuses every address of the Mac's own interfaces; a VM on no named network
+follows Spark's own policy. Traffic inside a named network and published ports always
 work.
 
 To decide yourself, write a policy file. It replaces the default entirely, so

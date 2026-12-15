@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/AitorConS/jerboa/internal/network"
 )
@@ -22,16 +23,27 @@ type nativeNetworkGroup struct {
 	members       map[string]bool
 }
 
+// nonPublicEgress lists the IPv4 ranges that are not the public Internet:
+// this network, private, shared, loopback and link-local space, the IANA
+// special-purpose blocks (IETF protocol assignments, documentation,
+// benchmarking, the retired 6to4 relay), multicast, the reserved 240/4 and
+// the limited broadcast address.
 var nonPublicEgress = func() []*net.IPNet {
 	var out []*net.IPNet
-	for _, c := range []string{"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/3"} {
+	for _, c := range []string{
+		"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
+		"192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "192.168.0.0/16", "198.18.0.0/15",
+		"198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/3",
+	} {
 		_, n, _ := net.ParseCIDR(c)
 		out = append(out, n)
 	}
 	return out
 }()
 
-// publicEgressAddress reports whether address is a public IPv4 address.
+// publicEgressAddress reports whether address is a public IPv4 address that
+// is not one of the host's own: an address assigned to a host interface, or
+// the broadcast address of its subnet, reaches the host itself.
 func publicEgressAddress(address string) bool {
 	ip := net.ParseIP(address).To4()
 	if ip == nil {
@@ -42,7 +54,77 @@ func publicEgressAddress(address string) bool {
 			return false
 		}
 	}
-	return true
+	return !hostAddresses.contains(ip)
+}
+
+// hostAddrTTL bounds how long the host's interface addresses are reused
+// before they are listed again, so an address the host gains is refused
+// within that time without listing the interfaces on every connection.
+const hostAddrTTL = time.Second
+
+// interfaceAddrs lists the host's interface addresses; tests swap it.
+var interfaceAddrs = net.InterfaceAddrs
+
+type hostAddrCache struct {
+	mu    sync.Mutex
+	at    time.Time
+	addrs map[[4]byte]bool
+	ok    bool
+}
+
+var hostAddresses hostAddrCache
+
+// contains reports whether ip is assigned to a host interface or is the
+// broadcast address of one of its IPv4 subnets. When the interfaces cannot
+// be listed every address counts as the host's, so egress fails closed; a
+// failed listing is reused for hostAddrTTL like a successful one.
+func (c *hostAddrCache) contains(ip net.IP) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if now := time.Now(); c.at.IsZero() || now.Sub(c.at) >= hostAddrTTL || now.Before(c.at) {
+		c.refreshLocked(now)
+	}
+	if !c.ok {
+		return true
+	}
+	return c.addrs[[4]byte(ip.To4())]
+}
+
+func (c *hostAddrCache) refreshLocked(now time.Time) {
+	addrs, err := interfaceAddrs()
+	if err != nil {
+		c.addrs, c.at, c.ok = nil, now, false
+		return
+	}
+	set := map[[4]byte]bool{}
+	for _, a := range addrs {
+		var ip net.IP
+		var mask net.IPMask
+		switch v := a.(type) {
+		case *net.IPNet:
+			ip, mask = v.IP, v.Mask
+		case *net.IPAddr:
+			ip = v.IP
+		default:
+			continue
+		}
+		ip4 := ip.To4()
+		if ip4 == nil {
+			continue
+		}
+		set[[4]byte(ip4)] = true
+		if len(mask) == net.IPv6len {
+			mask = mask[12:]
+		}
+		if ones, bits := mask.Size(); bits == 32 && ones < 31 {
+			var b [4]byte
+			for i := range b {
+				b[i] = ip4[i] | ^mask[i]
+			}
+			set[b] = true
+		}
+	}
+	c.addrs, c.at, c.ok = set, now, true
 }
 
 func (m *nativeNetworkHost) prepareHostVM(v *VM) (func(), error) {
