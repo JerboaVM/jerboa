@@ -31,9 +31,19 @@ func handshakePeer(conn net.Conn) string {
 			}
 			return unattributedPeer
 		}
-		return "ip:" + remote.IP.String()
+		return remotePeer(remote.IP)
 	}
 	return ""
+}
+
+// remotePeer names a remote host. An IPv6 host is named by its /64, the
+// block one site or interface is usually given, so one host cannot count as
+// many peers by rotating through the addresses of its own prefix.
+func remotePeer(ip net.IP) string {
+	if ip4 := ip.To4(); ip4 != nil {
+		return "ip:" + ip4.String()
+	}
+	return "ip6:" + ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
 }
 
 func itoa(n uint32) string {

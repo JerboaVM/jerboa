@@ -508,7 +508,9 @@ and restart the daemon.
 The daemon holds a limited number of connections that have not yet proved
 they have the token: 64 in total and 8 from one peer, each with 5 seconds to
 finish. A new connection from a peer that already has 8 closes the oldest of
-them instead, so this message means all 64 are taken. Many commands started
+them instead. When all 64 are taken, a new peer takes the slot of the oldest
+connection of the peer holding the most, if that peer holds at least two more,
+so this message means no peer holds two more than the one connecting (IPv6 peers count by their /64). Many commands started
 at the same moment from different peers, or clients with the wrong token
 retrying, fill it. `jerboa` retries a few times within about two seconds
 before showing the message.

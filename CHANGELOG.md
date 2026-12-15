@@ -140,6 +140,35 @@ upgraded in place: their history is in the git history of this file.
   `pkg from-docker` print clean.** VM names, image references, daemon
   messages and a Docker image's Entrypoint and Cmd lose terminal control
   sequences and line breaks before they are printed, as in `jerboa ps`.
+- **Fairer connection limits per client.** A published port's TCP
+  connections count against the remote client address as well (an IPv6
+  client by its /64): one address holds at most 128 across the network's
+  published ports, so it cannot use up the per-network budget of 1024. UDP
+  flows and loopback clients keep only the per-VM and per-network limits.
+  When the daemon's 64 handshake slots are all taken, a new peer now takes
+  the oldest slot of the peer holding the most (when it holds at least two
+  more) instead of being answered
+  `daemon busy`, and IPv6 peers count by their /64.
+
+- **One spelling for each registry.** A registry in an image reference or a
+  rule of `~/.jerboa/policy.json` is read in a single canonical form:
+  lowercase, without a trailing dot and without the `:443` port, so every
+  spelling of a registry is held to the same signing rules and remembered
+  signers. A port written with leading zeros, out of range or followed by
+  anything else is refused instead of read as another registry. **An
+  existing rule in `policy.json` with such a registry now makes the policy
+  fail to load**, and every pull and `jerboa registry verify` fails until it
+  is fixed; the error names the file and the rule. Write the registry as
+  `host` or `host:port` with the port in plain decimal (`localhost:8787`,
+  not `localhost:08787`).
+- **Remembered signers survive concurrent pulls.** `~/.jerboa/signers.json`
+  is now read, changed and written under a lock (`signers.json.lock` beside
+  it), so two pulls at once keep both of the signers they remember. When
+  two first pulls of one repository are signed by different workflows, the
+  first to finish is remembered and the other pull fails, pointing at
+  `jerboa registry signers forget`. Entries
+  written with another spelling of a registry are read under the canonical
+  one.
 
 ## [0.1.1] - 2026-12-13
 
