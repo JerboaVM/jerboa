@@ -128,3 +128,50 @@ func TestHashFileMatchesFullRead(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, fmt.Sprintf("sha256:%x", sha256.Sum256(make([]byte, 3<<20+5))), got)
 }
+
+// CloneFile copies the file the caller holds open, even after its name has
+// been pointed at another file.
+func TestCloneFile_CopiesTheOpenFile(t *testing.T) {
+	for _, name := range []string{"clone", "sparse-copy"} {
+		t.Run(name, func(t *testing.T) {
+			if name == "sparse-copy" {
+				prev := tryCloneFile
+				tryCloneFile = func(string, *os.File) bool { return false }
+				t.Cleanup(func() { tryCloneFile = prev })
+			}
+			dir := t.TempDir()
+			src := filepath.Join(dir, "disk.img")
+			require.NoError(t, os.WriteFile(src, []byte("checked image"), 0o600))
+			f, err := os.Open(src)
+			require.NoError(t, err)
+			defer f.Close()
+			other := filepath.Join(dir, "other.img")
+			require.NoError(t, os.WriteFile(other, []byte("another file"), 0o600))
+			require.NoError(t, os.Remove(src))
+			require.NoError(t, os.Symlink(other, src))
+
+			dst := filepath.Join(dir, "boot.img")
+			_, err = CloneFile(dst, f)
+			require.NoError(t, err)
+			got, err := os.ReadFile(dst)
+			require.NoError(t, err)
+			require.Equal(t, "checked image", string(got))
+			st, err := os.Stat(dst)
+			require.NoError(t, err)
+			require.Equal(t, os.FileMode(0o600), st.Mode().Perm())
+		})
+	}
+}
+
+func TestCloneFile_RefusesItself(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "disk.img")
+	require.NoError(t, os.WriteFile(src, []byte("image"), 0o600))
+	f, err := os.Open(src)
+	require.NoError(t, err)
+	defer f.Close()
+	_, err = CloneFile(src, f)
+	require.ErrorContains(t, err, "source itself")
+	got, err := os.ReadFile(src)
+	require.NoError(t, err)
+	require.Equal(t, "image", string(got))
+}

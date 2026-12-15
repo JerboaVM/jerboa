@@ -6,6 +6,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"encoding/json"
 	"net"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/AitorConS/jerboa/internal/api"
+	"github.com/AitorConS/jerboa/internal/vm"
 )
 
 // localCaller returns a context whose caller is this process over a Unix socket.
@@ -57,6 +59,34 @@ func TestCheckHostImagePath(t *testing.T) {
 	uid, ok := callerUID(ctx)
 	require.True(t, ok)
 	require.Equal(t, uint32(os.Getuid()), uid) //nolint:gosec // test uid
+}
+
+// Only a caller that is neither root nor the daemon's own user has its image
+// owner recorded; such a VM's image is checked again on every start.
+func TestHostImageOwner(t *testing.T) {
+	require.Nil(t, hostImageOwner(context.Background()), "a remote caller")
+	require.Nil(t, hostImageOwner(localCaller(t)), "the daemon's own user may boot any file")
+
+	// Another local user: its uid is returned, and handleRun records it in
+	// the VM's config so every start checks the image again.
+	other := uint32(os.Getuid()) + 4242 //nolint:gosec // uids fit in 32 bits
+	prev := callerUIDOf
+	callerUIDOf = func(context.Context) (uint32, bool) { return other, true }
+	t.Cleanup(func() { callerUIDOf = prev })
+	got := hostImageOwner(context.Background())
+	require.NotNil(t, got)
+	require.Equal(t, other, *got)
+
+	mgr := vm.NewMockManager()
+	s := &Server{mgr: mgr}
+	params, err := json.Marshal(api.RunParams{ImagePath: "/tmp/a.img", Memory: "256M", Name: "owned"})
+	require.NoError(t, err)
+	_, rpcErr := s.handleRun(context.Background(), params)
+	require.Nil(t, rpcErr)
+	vms := mgr.List()
+	require.Len(t, vms, 1)
+	require.NotNil(t, vms[0].Cfg.ImageOwner)
+	require.Equal(t, other, *vms[0].Cfg.ImageOwner)
 }
 
 func TestResolveNamedVolumesRejectsRawPaths(t *testing.T) {
