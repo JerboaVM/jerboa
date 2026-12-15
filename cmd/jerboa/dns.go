@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
@@ -41,10 +42,7 @@ func newDNSResolveCmd(socketPath, outputFmt *string) *cobra.Command {
 				return printJSON(cmd.OutOrStdout(), rec)
 			}
 
-			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-			fmt.Fprintln(w, "NAME\tNETWORK\tIP\tVM")
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", rec.Name, rec.Network, rec.IP, rec.VMID)
-			return w.Flush()
+			return printDNSRecords(cmd.OutOrStdout(), []api.DNSRecord{rec})
 		},
 	}
 	cmd.Flags().StringVar(&network, "network", "", "network scope for resolution")
@@ -73,12 +71,7 @@ func newDNSListCmd(socketPath, outputFmt *string) *cobra.Command {
 				return printJSON(cmd.OutOrStdout(), recs)
 			}
 
-			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-			fmt.Fprintln(w, "NAME\tNETWORK\tIP\tVM")
-			for _, rec := range recs {
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", rec.Name, rec.Network, rec.IP, rec.VMID)
-			}
-			return w.Flush()
+			return printDNSRecords(cmd.OutOrStdout(), recs)
 		},
 	}
 	cmd.Flags().StringVar(&network, "network", "", "filter by network")
@@ -108,14 +101,23 @@ func newDNSResolveAllCmd(socketPath, outputFmt *string) *cobra.Command {
 				return printJSON(cmd.OutOrStdout(), recs)
 			}
 
-			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-			fmt.Fprintln(w, "NAME\tNETWORK\tIP\tVM")
-			for _, rec := range recs {
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", rec.Name, rec.Network, rec.IP, rec.VMID)
-			}
-			return w.Flush()
+			return printDNSRecords(cmd.OutOrStdout(), recs)
 		},
 	}
 	cmd.Flags().StringVar(&network, "network", "", "network scope for resolution")
 	return cmd
+}
+
+// printDNSRecords writes records as a table. Names, networks and VM IDs come
+// from the daemon, which stores VM names as their clients gave them.
+func printDNSRecords(out io.Writer, recs []api.DNSRecord) error {
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "NAME\tNETWORK\tIP\tVM")
+	for _, rec := range recs {
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", termField(rec.Name), termField(rec.Network), termField(rec.IP), termField(rec.VMID))
+	}
+	if err := w.Flush(); err != nil {
+		return fmt.Errorf("write dns records: %w", err)
+	}
+	return nil
 }

@@ -72,7 +72,7 @@ func renderDF(out io.Writer, df api.SystemDF) error {
 	for _, u := range df.Usage {
 		label := usageLabels[u.Kind]
 		if label == "" {
-			label = u.Kind
+			label = termField(u.Kind)
 		}
 		fmt.Fprintf(w, "%s\t%d\t%d\t%s\t%s\n", label, u.Count, u.Active, formatSize(u.Bytes), reclaimableCell(u.Reclaimable, u.Bytes))
 		size += u.Bytes
@@ -83,7 +83,7 @@ func renderDF(out io.Writer, df api.SystemDF) error {
 	}
 	fmt.Fprintf(out, "\nTotal: %s, of which %s can be reclaimed with `jerboa system prune`.\n", formatSize(size), formatSize(reclaimable))
 	if df.Total > 0 {
-		fmt.Fprintf(out, "Disk:  %s free of %s (%s)\n", formatSize(df.Free), formatSize(df.Total), df.DataDir)
+		fmt.Fprintf(out, "Disk:  %s free of %s (%s)\n", formatSize(df.Free), formatSize(df.Total), termField(df.DataDir))
 	}
 	return nil
 }
@@ -208,16 +208,18 @@ func renderPrune(out io.Writer, res api.SystemPruneResult) {
 		}
 		label := pruneLabels[it.Kind]
 		if label == "" {
-			label = it.Kind
+			label = termField(it.Kind)
 		}
-		fmt.Fprintf(w, "  %s\t%s\t%s\n", label, it.Name, formatSize(it.Bytes))
+		// Names are the daemon's, built from VM names and image references
+		// as their clients gave them.
+		fmt.Fprintf(w, "  %s\t%s\t%s\n", label, termField(it.Name), formatSize(it.Bytes))
 	}
 	if cacheCount > 0 {
 		fmt.Fprintf(w, "  %s\t%s\t%s\n", pruneLabels["build-cache"], fmt.Sprintf("%d unused blobs", cacheCount), formatSize(cacheBytes))
 	}
 	_ = w.Flush()
 	for _, e := range res.Errors {
-		fmt.Fprintln(out, "  could not remove "+strings.TrimSpace(e))
+		fmt.Fprintln(out, "  could not remove "+termField(strings.TrimSpace(e)))
 	}
 	fmt.Fprintf(out, "%s: %s\n", total, formatSize(res.Reclaimed))
 }

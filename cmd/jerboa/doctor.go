@@ -180,19 +180,21 @@ func countSeverity(findings []api.SystemFinding, severity string) int {
 	return n
 }
 
+// renderDoctor prints the report. The daemon's findings quote names and
+// errors it stores or receives, so every field is printed as one clean line.
 func renderDoctor(out io.Writer, findings []api.SystemFinding) {
 	width := 0
 	for _, f := range findings {
-		width = max(width, len(f.Check))
+		width = max(width, len(termField(f.Check)))
 	}
 	for _, f := range findings {
 		mark := doctorMarks[f.Severity]
 		if mark == "" {
-			mark = "[" + f.Severity + "]"
+			mark = "[" + termField(f.Severity) + "]"
 		}
-		fmt.Fprintf(out, "%s %-*s  %s\n", mark, width, f.Check, f.Message)
+		fmt.Fprintf(out, "%s %-*s  %s\n", mark, width, termField(f.Check), termField(f.Message))
 		if f.Hint != "" {
-			fmt.Fprintf(out, "       %-*s  -> %s\n", width, "", f.Hint)
+			fmt.Fprintf(out, "       %-*s  -> %s\n", width, "", termField(f.Hint))
 		}
 	}
 	errs, warns := countSeverity(findings, api.SeverityError), countSeverity(findings, api.SeverityWarning)
