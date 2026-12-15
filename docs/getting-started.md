@@ -538,7 +538,9 @@ How it works:
   variable set empty to forward nothing, for a host without internet access. A guest can have a limited number of
   forwarded questions outstanding; beyond that its further forwarded questions
   are dropped (DNS clients retry), while names of its network are still
-  answered
+  answered. When every guest together has the daemon's whole number of
+  questions outstanding, a guest with fewer of them gets the slot of the
+  oldest question of the guest with the most
 - the same mechanism powers `compose` — services connect to each other by
   service name (see [Compose]({% link compose.md %}))
 
