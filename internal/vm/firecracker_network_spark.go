@@ -22,8 +22,9 @@ type fcHostPolicy struct {
 	Listeners []nativeFCListener `json:"listeners,omitempty"`
 	DNS       *fcResolver        `json:"dns,omitempty"`
 	// PublicEgress grants TCP and UDP to every public IPv4 address beside the
-	// exact Egress rules: the Internet, but not the host's loopback nor
-	// private, shared or link-local networks.
+	// exact Egress rules: the Internet, but not the host's loopback or its
+	// own interface addresses, nor private, shared, link-local or other
+	// special-purpose networks (publicEgressAddress).
 	PublicEgress bool `json:"public_egress,omitempty"`
 }
 
