@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 	"time"
@@ -12,14 +13,19 @@ import (
 	"github.com/AitorConS/jerboa/internal/image"
 	"github.com/AitorConS/jerboa/internal/naming"
 	pkg "github.com/AitorConS/jerboa/internal/package"
+	"github.com/AitorConS/jerboa/internal/registry/attest"
 	"github.com/AitorConS/jerboa/internal/registry/client"
 	"github.com/AitorConS/jerboa/internal/registry/transfer"
 )
 
 // EnableRegistry turns on Image.Push and Image.Pull. They need the image
-// store and the recipe store (EnableRecipes) as well.
-func (s *Server) EnableRegistry() {
+// store and the recipe store (EnableRecipes) as well. signing is where the
+// policy and the remembered signers are kept: Image.Pull checks every
+// image's signatures against them before it stores anything, as the CLI
+// does, so no client can put an image in the store without that check.
+func (s *Server) EnableRegistry(signing attest.Store) {
 	s.registry = true
+	s.signing = signing
 }
 
 func (s *Server) registryEnabled() *api.RPCError {
@@ -122,6 +128,30 @@ func (s *Server) handleImagePull(ctx context.Context, params json.RawMessage) (_
 	if err != nil {
 		return nil, rpcErr(fmt.Errorf("pull: the daemon's environment: %w", err))
 	}
+	// The recipe is checked before anything is fetched, and the recipe that
+	// verified is the one pulled, not what the tag names a moment later.
+	subject := p.Recipe
+	if subject == "" {
+		if subject, err = attest.ResolveSubject(ctx, ref, p.Platform); err != nil {
+			return nil, rpcErr(err)
+		}
+	}
+	// The caller's identity and verify can only add to the policy and the
+	// remembered signer, never replace them.
+	checks, err := s.signing.PullVerifications(ref, p.Identity, p.Verify)
+	if err != nil {
+		return nil, rpcErr(err)
+	}
+	for _, v := range checks {
+		_, remembered, err := s.signing.VerifySubject(ctx, ref, subject, v)
+		if err != nil {
+			return nil, rpcErr(fmt.Errorf("%w; nothing was pulled", err))
+		}
+		if remembered != nil {
+			// Later pulls of the repository, from any client, require this signer.
+			slog.Info("image pull: remembering the signer of a repository", "repository", attest.SubjectName(ref), "signer", remembered.String())
+		}
+	}
 	out, err := s.imgStore.TempFile(".pull-*.img")
 	if err != nil {
 		return nil, rpcErr(err)
@@ -129,7 +159,7 @@ func (s *Server) handleImagePull(ctx context.Context, params json.RawMessage) (_
 	defer func() { _ = os.Remove(out) }()
 	res, err := transfer.Pull(ctx, transfer.PullOptions{
 		Client: client.New(ref.Registry), Ref: ref, Store: s.recipes, Out: out,
-		NoCount: p.NoCount || transfer.DoNotTrack(), Platform: p.Platform, Recipe: p.Recipe,
+		NoCount: p.NoCount || transfer.DoNotTrack(), Platform: p.Platform, Recipe: subject,
 		Have: s.imgStore.Has, Limits: limits,
 	})
 	if err != nil {

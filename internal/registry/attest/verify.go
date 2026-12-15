@@ -82,6 +82,10 @@ var requireSourceRepository = true
 // repository that calls it as a reusable workflow is certified under the
 // same SAN, with its own repository as the source, so both must match.
 func (id Identity) certificate() (verify.CertificateIdentity, error) {
+	return id.certificateFor(requireSourceRepository)
+}
+
+func (id Identity) certificateFor(sourceRepository bool) (verify.CertificateIdentity, error) {
 	prefix := "https://github.com/" + id.Repository + "/"
 	var san string
 	switch {
@@ -101,7 +105,7 @@ func (id Identity) certificate() (verify.CertificateIdentity, error) {
 		return verify.CertificateIdentity{}, fmt.Errorf("attest: %w", err)
 	}
 	var ext certificate.Extensions
-	if requireSourceRepository {
+	if sourceRepository {
 		ext.SourceRepositoryURI = "https://github.com/" + id.Repository
 	}
 	c, err := verify.NewCertificateIdentity(sanMatcher, issuer, ext)
@@ -156,15 +160,42 @@ type Result struct {
 // attestation passed: the others may be from someone else, so they only add
 // to the error.
 func Verify(trusted root.TrustedMaterial, name, subject string, id Identity, entities []verify.SignedEntity) ([]Result, error) {
+	return publicGood().verify(trusted, name, subject, id, entities)
+}
+
+// Checks are what a signature must carry besides a valid signature by the
+// identity: VerifierOptions are given to sigstore-go's verifier, and
+// SourceRepository requires the certificate's source repository claim to
+// name the identity's repository. Public-good Sigstore gives every signature
+// all of them, and a nil *Checks means those (see verifierOptions). Only a
+// private Sigstore instance that issues less, such as sigstore-go's test
+// instance, needs other Checks.
+type Checks struct {
+	VerifierOptions  []verify.VerifierOption
+	SourceRepository bool
+}
+
+func publicGood() Checks {
+	return Checks{VerifierOptions: verifierOptions, SourceRepository: requireSourceRepository}
+}
+
+func (c *Checks) orPublicGood() Checks {
+	if c == nil {
+		return publicGood()
+	}
+	return *c
+}
+
+func (c Checks) verify(trusted root.TrustedMaterial, name, subject string, id Identity, entities []verify.SignedEntity) ([]Result, error) {
 	if !digestRE.MatchString(subject) {
 		return nil, fmt.Errorf("attest: invalid subject digest %q", subject)
 	}
 	sum, _ := hex.DecodeString(strings.TrimPrefix(subject, "sha256:"))
-	cert, err := id.certificate()
+	cert, err := id.certificateFor(c.SourceRepository)
 	if err != nil {
 		return nil, err
 	}
-	v, err := verify.NewVerifier(trusted, verifierOptions...)
+	v, err := verify.NewVerifier(trusted, c.VerifierOptions...)
 	if err != nil {
 		return nil, fmt.Errorf("attest: %w", err)
 	}
