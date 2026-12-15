@@ -13,10 +13,35 @@ func processOwnsVM(pid int, vmID string) bool { return processIsNativeFCSupervis
 
 func processIsNativeFCSupervisor(pid int, vmID string) bool {
 	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+	if err != nil || !cmdlineOwnsVM(data, nativeFCSocketPath(vmID)) {
+		return false
+	}
+	// The daemon starts its supervisors as its own user: a process of another
+	// user with the same arguments is not one of them.
+	status, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
 	if err != nil {
 		return false
 	}
-	return cmdlineOwnsVM(data, nativeFCSocketPath(vmID))
+	uid, ok := statusRealUID(status)
+	return ok && uid == os.Getuid()
+}
+
+// statusRealUID returns the real uid in the "Uid:" line of a
+// /proc/<pid>/status file.
+func statusRealUID(status []byte) (int, bool) {
+	for _, line := range bytes.Split(status, []byte("\n")) {
+		rest, ok := bytes.CutPrefix(line, []byte("Uid:"))
+		if !ok {
+			continue
+		}
+		fields := bytes.Fields(rest)
+		if len(fields) == 0 {
+			return 0, false
+		}
+		uid, err := strconv.Atoi(string(fields[0]))
+		return uid, err == nil
+	}
+	return 0, false
 }
 
 // findNativeFCSupervisor returns the pid of a live Spark supervisor of vmID,
