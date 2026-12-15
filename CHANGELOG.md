@@ -51,6 +51,14 @@ upgraded in place: their history is in the git history of this file.
   qualifies fails with `image path ... is no longer owned by the user who
   ran the VM` (or the open error). VMs run by root or the daemon's own user,
   and VMs created before this version, are unchanged.
+- **Fairer upstream DNS forwarding.** When guests together have all 64
+  upstream questions outstanding, a guest holding fewer of them now takes the
+  slot of the oldest question of the guest holding the most, whose question
+  is given up, instead of having its own question dropped.
+- **VM recovery checks the user of a process too.** When the daemon looks
+  for the Spark supervisor of a VM after a restart, it now takes only a
+  process running as its own user, not any process started with the VM's
+  socket on its command line.
 
 ### Added
 

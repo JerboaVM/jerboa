@@ -35,3 +35,13 @@ func TestCmdlineOwnsVM(t *testing.T) {
 	}
 	assert.False(t, cmdlineOwnsVM(cmdline("spark", "--api-sock", ""), ""), "no socket path, nothing matches")
 }
+
+func TestStatusRealUID(t *testing.T) {
+	uid, ok := statusRealUID([]byte("Name:\tspark\nState:\tS (sleeping)\nUid:\t1000\t0\t0\t0\nGid:\t1000\t1000\t1000\t1000\n"))
+	assert.True(t, ok)
+	assert.Equal(t, 1000, uid, "the real uid, not the effective one")
+	_, ok = statusRealUID([]byte("Name:\tspark\n"))
+	assert.False(t, ok)
+	_, ok = statusRealUID([]byte("Uid:\n"))
+	assert.False(t, ok)
+}
