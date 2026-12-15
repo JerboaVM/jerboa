@@ -93,10 +93,11 @@ A push by a [trusted publisher](#github-actions-without-a-token) (a GitHub Actio
 The registry takes attestations from trusted publishers only, and records the workflow whose OIDC token uploaded them. Pushes with a personal access token, or from a laptop, are not signed. `--sign=false` pushes unsigned, and `--sign` fails where it cannot sign. `push --index` signs the index's provenance. A push signs only what the workflow has not signed yet: pushing the same image or index under another tag (a version and `latest`) adds no attestations.
 
 **Pulls verify signed images on their own.** A pull of an image that has attestations keeps it only if one verifies against the Sigstore trusted root and its certificate names the expected workflow:
-1. `--identity <owner/repo[/workflow[@ref]]>`, if given;
-2. else the rule of `~/.jerboa/policy.json` for its namespace. The official images under `jerboa/` always have one: they must be signed by `AitorConS/jerboa-images/.github/workflows/publish.yml@refs/heads/main`, whatever the policy file says;
-3. else the signer remembered for the repository;
-4. else the workflow the registry recorded as their uploader.
+1. the rule of `~/.jerboa/policy.json` for its namespace. The official images under `jerboa/` always have one: they must be signed by `AitorConS/jerboa-images/.github/workflows/publish.yml@refs/heads/main`, whatever the policy file says;
+2. else the signer remembered for the repository;
+3. else the workflow the registry recorded as their uploader.
+
+`--identity <owner/repo[/workflow[@ref]]>` adds a requirement: the image must also be signed by that identity (where a rule or a remembered signer applies, by both, so it can narrow the rule to one workflow or ref but never name another signer). Without a rule it replaces the registry's record and is not remembered. `--verify` can only refuse more. The daemon applies the same rules to the `identity` and `verify` a client sends with `Image.Pull`.
 
 The first pull of a repository that verifies **remembers** its signer, as SSH remembers host keys (`~/.jerboa/signers.json`). Later pulls require that workflow: an image signed by another one, or unsigned, is refused, so neither a change of publisher nor stripping the signatures goes unnoticed. If the publisher changed on purpose, forget it and pull again:
 
@@ -105,7 +106,7 @@ jerboa registry signers                         # what is remembered
 jerboa registry signers forget aitorcons/web
 ```
 
-An unsigned image of a repository with nothing remembered pulls as before; `--verify` refuses it. The check comes first: a pull that fails it downloads nothing and leaves the image store as it was. Check an image without pulling it:
+An unsigned image of a repository with nothing remembered pulls as before; `--verify` refuses it. The check comes first: a pull that fails it downloads nothing and leaves the image store as it was. The daemon runs the same check on every pull it is asked for (`Image.Pull` of its API), so a client other than the CLI cannot store an image that the check refuses. It reads `policy.json` and `signers.json` from `~/.jerboa` of the user it runs as, which are the CLI's files when both run as the same user, and logs that directory when it starts. A daemon that runs as another user (a system service, `sudo`) has its own files: point it at the user's directory with `jerboad --signing-dir` or `JERBOA_SIGNING_DIR`. Without a home directory or an absolute signing directory, the daemon disables push and pull rather than guess. A signer the daemon starts remembering is logged too. Check an image without pulling it:
 
 ```sh
 jerboa registry verify aitorcons/web:v1
@@ -131,7 +132,7 @@ The image's run defaults are checked too, because they reach the hypervisor's co
 
 Before it downloads any file, the daemon checks what the recipe asks for against its limits: at most 100000 files, adding up to at most 64 GiB, and a disk (and a VM disk the image asks for) of at most 64 GiB. A recipe beyond one is refused with the name of the variable that raises it: set `JERBOA_PULL_MAX_BLOBS`, `JERBOA_PULL_MAX_BYTES` or `JERBOA_PULL_MAX_DISK_SIZE` (for example `128G`) in the daemon's environment and restart it. A pull also stops before downloading when the files it lacks and the disk it assembles do not fit in the free space of the daemon's filesystems; free some (`jerboa system prune`) and pull again.
 
-A tag is only as trustworthy as the registry that serves it: the registry decides which recipe a tag points to, unless the pull checks its signature (see [Signed images](#signed-images)). To run exactly the image you reviewed, pull it by digest (`jerboa images inspect` shows it) and pin that digest in scripts and compose files.
+A tag is only as trustworthy as the registry that serves it: the registry decides which recipe a tag points to. A signature check (see [Signed images](#signed-images)) makes sure the recipe was signed for the repository by the expected workflow, but a signature names the repository, not the tag, so it does not stop a registry from serving an older signed recipe of the same repository under a tag. To run exactly the image you reviewed, pull it by digest (`jerboa images inspect` shows it) and pin that digest in scripts and compose files.
 
 ## CI
 

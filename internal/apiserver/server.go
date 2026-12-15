@@ -34,6 +34,7 @@ import (
 	"github.com/AitorConS/jerboa/internal/metrics"
 	"github.com/AitorConS/jerboa/internal/netconst"
 	"github.com/AitorConS/jerboa/internal/network"
+	"github.com/AitorConS/jerboa/internal/registry/attest"
 	"github.com/AitorConS/jerboa/internal/registry/cas"
 	"github.com/AitorConS/jerboa/internal/vm"
 	"github.com/AitorConS/jerboa/internal/vmdns"
@@ -62,7 +63,9 @@ type Server struct {
 	// recipes holds image chunks and recipes; nil disables recording.
 	recipes *cas.Store
 	// registry turns on Image.Push and Image.Pull.
-	registry  bool
+	registry bool
+	// signing is what Image.Pull checks signatures against.
+	signing   attest.Store
 	authToken string
 	// handshakes bounds the connections that have not authenticated yet, and
 	// pending lists them per peer (handshakePeer), oldest first, so no single
