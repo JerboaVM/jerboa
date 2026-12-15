@@ -29,3 +29,18 @@ func cloneFile(dst, src string) bool {
 	}
 	return true
 }
+
+// cloneOpenFile is cloneFile from an open source file.
+func cloneOpenFile(dst string, in *os.File) bool {
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) //nolint:gosec // caller-owned path
+	if err != nil {
+		return false
+	}
+	cloneErr := unix.IoctlFileClone(int(out.Fd()), int(in.Fd())) //nolint:gosec // fds fit in int
+	closeErr := out.Close()
+	if cloneErr != nil || closeErr != nil {
+		_ = os.Remove(dst)
+		return false
+	}
+	return true
+}
