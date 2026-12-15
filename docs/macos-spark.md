@@ -229,7 +229,11 @@ rejects source spoofing, IPv6 and VLAN frames, validates framing before
 allocating, and bounds each link's pending output to 256 frames and 4 MiB. The
 transport limit is 65536 bytes per frame; the network's MTU is 9000. Outbound
 host connections (including pending dials) are capped at 64 per VM and 256 per
-network, and published-port connections at 512 per VM and 1024 per network. A VM may have 16 outbound TCP connections being set up at a
+network, and published-port connections at 512 per VM, 1024 per network and
+128 TCP connections per remote client address (an IPv6 client by its /64)
+across the network. UDP flows and loopback clients are held only to the
+per-VM and per-network limits, since a datagram's source address is not
+verified. A VM may have 16 outbound TCP connections being set up at a
 time, and a guest that does not finish its handshake within five seconds of
 the host dial loses the attempt. UDP flows expire after 30 seconds without
 response activity; TCP dials time out after five seconds. DNS has bounded

@@ -21,15 +21,38 @@ type nativePublication struct {
 	listener    interface{ Close() error }
 	pool        *nativeEgressPool
 	source, tag string
+	// countLoopback counts loopback clients per client too (tests).
+	countLoopback bool
 }
 
-func (p *nativePublication) reserve() *nativeFlow {
+// reserve takes a published flow slot for a connection from client, the
+// remote host address it arrived from; a nil client is not counted per
+// client.
+func (p *nativePublication) reserve(client net.IP) *nativeFlow {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
 		return nil
 	}
-	return p.pool.reserveTagged(p.source, p.tag)
+	name := publishedClient(client)
+	if name == "" && p.countLoopback && client != nil {
+		name = client.String()
+	}
+	return p.pool.reserveTagged(p.source, p.tag, name)
+}
+
+// publishedClient names the remote client a published flow is counted
+// against: an IPv4 address, or the /64 an IPv6 address lies in, so one host
+// cannot count as many clients by rotating through its own prefix. Loopback
+// clients are not counted per client.
+func publishedClient(ip net.IP) string {
+	if ip == nil || ip.IsLoopback() {
+		return ""
+	}
+	if ip4 := ip.To4(); ip4 != nil {
+		return ip4.String()
+	}
+	return ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
 }
 func (p *nativePublication) close() {
 	p.mu.Lock()
@@ -56,7 +79,7 @@ func (n *NativeNetwork) exposeOwned(proto, local, remote string) error {
 	if err != nil {
 		return fmt.Errorf("parse published guest address %q: %w", remote, err)
 	}
-	p := &nativePublication{pool: n.egress, source: ip, tag: key}
+	p := &nativePublication{pool: n.egress, source: ip, tag: key, countLoopback: n.publishCountsLoopback}
 	switch proto {
 	case "tcp":
 		listener, err := net.Listen("tcp4", local)
@@ -70,7 +93,11 @@ func (n *NativeNetwork) exposeOwned(proto, local, remote string) error {
 				if err != nil {
 					return
 				}
-				f := p.reserve()
+				var client net.IP
+				if a, ok := host.RemoteAddr().(*net.TCPAddr); ok {
+					client = a.IP
+				}
+				f := p.reserve(client)
 				if f == nil {
 					host.Close()
 					continue
@@ -122,7 +149,11 @@ func (n *NativeNetwork) exposeOwned(proto, local, remote string) error {
 				guest := clients[key]
 				mu.Unlock()
 				if guest == nil {
-					f := p.reserve()
+					// A datagram's source address is not verified, so UDP
+					// flows are not charged to it: a sender claiming another
+					// client's address could use up that client's share.
+					// They keep the per-VM and per-network limits.
+					f := p.reserve(nil)
 					if f == nil {
 						continue
 					}
