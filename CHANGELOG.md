@@ -103,6 +103,17 @@ upgraded in place: their history is in the git history of this file.
   credentials copied into a project's cache are removed when each step
   ends, and the copy replaces a link at its name instead of writing
   through it.
+- **Ops packages name their program inside the package.** A
+  `package.manifest` whose `Program` has a `..` element or a Windows drive
+  or UNC path is refused when the package is loaded, and `jerboa pkg load`
+  takes the program only from a regular file inside the package directory.
+
+### Fixed
+
+- **Names in `jerboa dns`, `doctor`, `system df`, `system prune` and
+  `pkg from-docker` print clean.** VM names, image references, daemon
+  messages and a Docker image's Entrypoint and Cmd lose terminal control
+  sequences and line breaks before they are printed, as in `jerboa ps`.
 
 ## [0.1.1] - 2026-12-13
 

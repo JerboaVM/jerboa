@@ -643,3 +643,74 @@ func TestOpsLookupPicksHighestVersion(t *testing.T) {
 	require.Equal(t, "20.5.0", list.Lookup("eyberg", "node", "20").Version)
 	require.Nil(t, list.LookupArch("eyberg", "node", "18", "amd64"))
 }
+
+func TestOpsStore_ProgramStaysInsideThePackage(t *testing.T) {
+	dir := t.TempDir()
+	store, err := NewOpsStore(dir)
+	require.NoError(t, err)
+	pkgDir := store.PackageDir("eyberg", "node", "v20.0.0")
+	require.NoError(t, os.MkdirAll(pkgDir, 0o755))
+	// An ELF next to the store that neither a Program nor the top-level
+	// fallback may ever reach.
+	elf := []byte{0x7f, 'E', 'L', 'F', 0, 0, 0, 0}
+	outside := filepath.Join(dir, "outside")
+	require.NoError(t, os.WriteFile(outside, elf, 0o600))
+	rel, err := filepath.Rel(pkgDir, outside)
+	require.NoError(t, err)
+	write := func(program string) {
+		data, err := json.Marshal(OpsPackageManifestConfig{Program: program, Version: "20.0.0"})
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(pkgDir, "package.manifest"), data, 0o644))
+	}
+
+	for _, program := range []string{
+		filepath.ToSlash(rel),
+		strings.ReplaceAll(filepath.ToSlash(rel), "/", `\`),
+		"node_v20.0.0/../../x",
+		"/usr/../../etc/passwd",
+		"C:/Windows/system32/x.exe",
+		"node\x00",
+	} {
+		write(program)
+		_, err := store.LoadPackageManifest("eyberg", "node", "v20.0.0")
+		require.Error(t, err, program)
+		_, err = store.FindBinary("eyberg", "node", "v20.0.0")
+		require.Error(t, err, program)
+	}
+
+	// A symlink at the named path that leads out of the package is not
+	// followed, and the top-level ELF fallback does not pick it either,
+	// with a manifest or without one.
+	require.NoError(t, os.Symlink(outside, filepath.Join(pkgDir, "link")))
+	write("link")
+	_, err = store.FindBinary("eyberg", "node", "v20.0.0")
+	require.Error(t, err)
+	require.NoError(t, os.Remove(filepath.Join(pkgDir, "package.manifest")))
+	_, err = store.FindBinary("eyberg", "node", "v20.0.0")
+	require.ErrorContains(t, err, "no ELF binary found")
+	// Nor is a directory a binary.
+	require.NoError(t, os.Mkdir(filepath.Join(pkgDir, "bin"), 0o755))
+	write("bin")
+	_, err = store.FindBinary("eyberg", "node", "v20.0.0")
+	require.Error(t, err)
+
+	// What ops writes keeps working: a prefixed relative program and an
+	// absolute one into the sysroot whose file sits at the package top.
+	require.NoError(t, os.WriteFile(filepath.Join(pkgDir, "node"), elf, 0o755))
+	// A refused manifest is reported, not worked around through the
+	// top-level ELF fallback.
+	write("../../outside")
+	_, err = store.FindBinary("eyberg", "node", "v20.0.0")
+	require.ErrorContains(t, err, "leaves the package directory")
+	// Without a manifest the in-package ELF is found, never the symlink.
+	require.NoError(t, os.Remove(filepath.Join(pkgDir, "package.manifest")))
+	binPath, err := store.FindBinary("eyberg", "node", "v20.0.0")
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(pkgDir, "node"), binPath)
+	for _, program := range []string{"node_v20.0.0/node", "/usr/bin/node", "node"} {
+		write(program)
+		binPath, err := store.FindBinary("eyberg", "node", "v20.0.0")
+		require.NoError(t, err, program)
+		require.Equal(t, filepath.Join(pkgDir, "node"), binPath, program)
+	}
+}

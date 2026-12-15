@@ -1105,7 +1105,49 @@ func (s *OpsStore) LoadPackageManifest(namespace, name, version string) (*OpsPac
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return nil, fmt.Errorf("ops package manifest parse: %w", err)
 	}
+	if err := checkOpsProgram(cfg.Program); err != nil {
+		return nil, fmt.Errorf("ops package manifest %s: %w", manifestPath, err)
+	}
 	return &cfg, nil
+}
+
+// checkOpsProgram refuses a Program that names something outside the
+// package. ops writes it relative to the packages root ("node_v20/node") or
+// as an absolute path inside the image's sysroot ("/usr/lib/jvm/.../java"),
+// never with a ".." element, under either separator.
+func checkOpsProgram(prog string) error {
+	if strings.ContainsRune(prog, 0) {
+		return fmt.Errorf("program %q contains a NUL byte", prog)
+	}
+	for _, elem := range strings.FieldsFunc(prog, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if elem == ".." {
+			return fmt.Errorf("program %q leaves the package directory", prog)
+		}
+	}
+	// A drive letter or a UNC path names a host location on Windows.
+	if (len(prog) >= 2 && prog[1] == ':') || strings.HasPrefix(prog, `\\`) || filepath.VolumeName(prog) != "" {
+		return fmt.Errorf("program %q names a host volume", prog)
+	}
+	return nil
+}
+
+// packageFile returns the path of candidate inside dir, or "" when it is
+// missing, is not a regular file, or resolves (symlinks followed) outside
+// dir.
+func packageFile(dir, candidate string) string {
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return ""
+	}
+	binPath := filepath.Join(dir, candidate)
+	real, err := filepath.EvalSymlinks(binPath)
+	if err != nil || !withinDir(root, real) {
+		return ""
+	}
+	if info, err := os.Stat(real); err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	return binPath
 }
 
 // FindBinary attempts to find the main binary inside an extracted ops package.
@@ -1118,7 +1160,13 @@ func (s *OpsStore) FindBinary(namespace, name, version string) (string, error) {
 	dir := s.PackageDir(namespace, name, version)
 
 	cfg, err := s.LoadPackageManifest(namespace, name, version)
-	if err == nil && cfg.Program != "" {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		// No manifest: the top-level ELF below is the program.
+	case err != nil:
+		// A refused or unreadable manifest is not worked around by guessing.
+		return "", fmt.Errorf("ops find binary: %w", err)
+	case cfg.Program != "":
 		// ops Program field may be "pkg_version/binary" (relative to the ops packages
 		// root), so try direct, OS-separator variant, and basename in order.
 		for _, candidate := range []string{
@@ -1126,8 +1174,7 @@ func (s *OpsStore) FindBinary(namespace, name, version string) (string, error) {
 			strings.ReplaceAll(cfg.Program, "/", string(filepath.Separator)),
 			filepath.Base(cfg.Program),
 		} {
-			binPath := filepath.Join(dir, candidate)
-			if _, statErr := os.Stat(binPath); statErr == nil {
+			if binPath := packageFile(dir, candidate); binPath != "" {
 				return binPath, nil
 			}
 		}
@@ -1142,8 +1189,9 @@ func (s *OpsStore) FindBinary(namespace, name, version string) (string, error) {
 		if e.IsDir() || strings.HasSuffix(e.Name(), ".tar.gz") || e.Name() == "manifest.json" || e.Name() == "package.manifest" {
 			continue
 		}
-		path := filepath.Join(dir, e.Name())
-		if isELFFile(path) {
+		// The entry must itself be a file of the package: a symlink that
+		// leads out of it is skipped.
+		if path := packageFile(dir, e.Name()); path != "" && isELFFile(path) {
 			return path, nil
 		}
 	}
