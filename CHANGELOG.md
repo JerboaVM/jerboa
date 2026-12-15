@@ -21,6 +21,9 @@ upgraded in place: their history is in the git history of this file.
 
 ### Changed
 
+- **One address for the installer.** `https://releases.jerboa.dev/install.sh`
+  now redirects to `https://jerboa.dev/install.sh`, the copy checked against
+  the release's signed inventory. Both commands keep working.
 - **Spark 0.3.0.** The release ships Spark 0.3.0 (`spark.lock`), which
   shares host folders live (`shared_folders`) and writes out a guest's last
   console output when its VM ends.
