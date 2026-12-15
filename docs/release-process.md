@@ -411,14 +411,13 @@ side effect.
 ### Bootstrap installer provenance
 
 Candidate assembly includes `scripts/install.sh` as
-`releases/<version>/install.sh` in the signed inventory. After promotion verifies
-the release, it updates `https://releases.jerboa.dev/install.sh` from those exact
-candidate bytes with `Cache-Control: no-cache`, then verifies the public download.
-The `jerboa.dev/install.sh` redirect therefore receives installer fixes alongside
-the release, including the daemon service capabilities needed for guest DNS.
-Promotion never substitutes the installer from its own checkout. Retrying a
-legacy candidate without a tracked installer leaves the bootstrap alias alone;
-publish a new candidate to update it.
+`releases/<version>/install.sh` in the signed inventory, under the bucket's
+locked `releases/` prefix. Promotion publishes no other copy. After a
+promotion, the website's release sync (Jerboa_Docs, `release-sync.yml`)
+downloads that file, checks its SHA-256 against the signed inventory and
+commits it as `jerboa.dev/install.sh`, which is the address users run.
+`https://releases.jerboa.dev/install.sh` is a zone redirect to it
+(jerboa-infra), so no installer is served from a mutable key of the bucket.
 
 ### License texts
 
