@@ -527,6 +527,16 @@ type ImagePullParams struct {
 	// the repository must hold, without resolving the tag again. A daemon
 	// that predates the field ignores it and resolves the tag itself.
 	Recipe string `json:"recipe,omitempty"`
+	// Identity is who the image must also be signed by, as jerboa pull
+	// --identity. The daemon checks the signatures of the recipe it pulls
+	// whatever the caller checked, and the policy's rule and the remembered
+	// signer of the repository always apply: Identity adds a requirement to
+	// them and never replaces them. Without a rule, it is the requirement.
+	Identity string `json:"identity,omitempty"`
+	// Verify fails an image without signatures even when no rule or
+	// remembered signer requires them, as jerboa pull --verify; it cannot
+	// lift a requirement.
+	Verify bool `json:"verify,omitempty"`
 }
 
 // ImagePullResult reports a pull and the image it stored.
