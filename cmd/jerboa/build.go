@@ -218,7 +218,11 @@ project markers (go.mod, package.json, etc.).`,
 				if cfg != nil && cfg.HasStages() {
 					sp.Start("Building project")
 					var cleanupBinary bool
-					binaryPath, programPath, pkgFiles, cleanupBinary, err = buildStages(cmd, cfg, sandbox, srcPath, pkgFiles, platform, pkgSource, pkgs, infoW, subW)
+					var cleanupKept func()
+					binaryPath, programPath, pkgFiles, cleanupBinary, cleanupKept, err = buildStages(cmd, cfg, sandbox, srcPath, pkgFiles, platform, pkgSource, pkgs, infoW, subW)
+					if cleanupKept != nil {
+						defer cleanupKept()
+					}
 					builtBinary = cleanupBinary
 					if cleanupBinary && binaryPath != "" {
 						defer func() { _ = os.Remove(binaryPath) }()
@@ -680,6 +684,13 @@ type stageResult struct {
 	programPath string
 	sourceDir   string
 	pkgFiles    []pkg.File
+	// kept is a private copy of a compiled stage's output that a later
+	// stage copies from, made as soon as the stage ended, and keptInfo that
+	// copy as written. Later stages run in the same project and can write
+	// there (every Go stage writes the same output path), so copy_from
+	// takes the copy, which no build step can reach.
+	kept     string
+	keptInfo os.FileInfo
 }
 
 // copyFromGuestPath returns the in-image destination for a copy_from artifact.
@@ -823,18 +834,39 @@ func describeBuildSandbox(cfg *builder.Config, sandbox builder.Sandbox) string {
 // buildStages processes multi-stage builds from unikernel.toml.
 // Each stage is built independently. CopyFrom directives copy artifacts
 // from previous stages. The final stage's output is used as the image binary.
-// It returns (binaryPath, programPath, pkgFiles, cleanupBinary, error), where
-// programPath is the runtime's package path for an interpreted final stage and
-// empty for a compiled one.
-func buildStages(cmd *cobra.Command, cfg *builder.Config, sandbox builder.Sandbox, srcPath string, pkgFiles []pkg.File, platformFlag, pkgSource string, userPkgs []string, infoW io.Writer, subW io.Writer) (string, string, []pkg.File, bool, error) {
+// It returns (binaryPath, programPath, pkgFiles, cleanupBinary, cleanupKept,
+// error), where programPath is the runtime's package path for an interpreted
+// final stage and empty for a compiled one, and cleanupKept removes the
+// private copies of stage outputs that pkgFiles may refer to, once the image
+// is assembled.
+func buildStages(cmd *cobra.Command, cfg *builder.Config, sandbox builder.Sandbox, srcPath string, pkgFiles []pkg.File, platformFlag, pkgSource string, userPkgs []string, infoW io.Writer, subW io.Writer) (_ string, _ string, _ []pkg.File, _ bool, _ func(), err error) {
 	stageOutputs := make(map[string]*stageResult)
 
+	// The stages whose output a later stage copies from, and the private
+	// directory their copies are kept in until the image is assembled.
+	copiedFrom := map[string]bool{}
+	for _, stage := range cfg.Stages {
+		for _, cf := range stage.CopyFrom {
+			copiedFrom[cf.Stage] = true
+		}
+	}
+	var keepDir string
+	cleanupKept := func() {
+		if keepDir != "" {
+			_ = os.RemoveAll(keepDir)
+		}
+	}
+	defer func() {
+		if err != nil {
+			cleanupKept()
+		}
+	}()
+
 	var buildPlatform builder.Platform
-	var err error
 	if platformFlag != "" {
 		buildPlatform, err = builder.ParsePlatform(platformFlag)
 		if err != nil {
-			return "", "", nil, false, fmt.Errorf("build: %w", err)
+			return "", "", nil, false, nil, fmt.Errorf("build: %w", err)
 		}
 	}
 
@@ -843,16 +875,16 @@ func buildStages(cmd *cobra.Command, cfg *builder.Config, sandbox builder.Sandbo
 
 		stageLang, err := builder.ParseLang(stage.Lang)
 		if err != nil {
-			return "", "", nil, false, fmt.Errorf("build stage %q: %w", stage.Name, err)
+			return "", "", nil, false, nil, fmt.Errorf("build stage %q: %w", stage.Name, err)
 		}
 
 		detected, err := builder.DetectLanguage(srcPath, stageLang)
 		if err != nil {
-			return "", "", nil, false, fmt.Errorf("build stage %q: %w", stage.Name, err)
+			return "", "", nil, false, nil, fmt.Errorf("build stage %q: %w", stage.Name, err)
 		}
 		driver, err := builder.GetDriver(detected)
 		if err != nil {
-			return "", "", nil, false, fmt.Errorf("build stage %q: %w", stage.Name, err)
+			return "", "", nil, false, nil, fmt.Errorf("build stage %q: %w", stage.Name, err)
 		}
 
 		var stagePkgs []pkg.File
@@ -861,10 +893,10 @@ func buildStages(cmd *cobra.Command, cfg *builder.Config, sandbox builder.Sandbo
 		for _, cf := range stage.CopyFrom {
 			prev, ok := stageOutputs[cf.Stage]
 			if !ok {
-				return "", "", nil, false, fmt.Errorf("build stage %q: copy_from references unknown stage %q", stage.Name, cf.Stage)
+				return "", "", nil, false, nil, fmt.Errorf("build stage %q: copy_from references unknown stage %q", stage.Name, cf.Stage)
 			}
 			if prev.binaryPath == "" {
-				return "", "", nil, false, fmt.Errorf("build stage %q: copy_from stage %q has no binary output", stage.Name, cf.Stage)
+				return "", "", nil, false, nil, fmt.Errorf("build stage %q: copy_from stage %q has no binary output", stage.Name, cf.Stage)
 			}
 			var reference *pkg.Reference
 			for _, f := range prev.pkgFiles {
@@ -873,10 +905,15 @@ func buildStages(cmd *cobra.Command, cfg *builder.Config, sandbox builder.Sandbo
 					break
 				}
 			}
+			hostPath, walked := prev.binaryPath, os.FileInfo(nil)
+			if prev.kept != "" {
+				hostPath, walked = prev.kept, prev.keptInfo
+			}
 			stagePkgs = append(stagePkgs, pkg.File{
-				HostPath:  prev.binaryPath,
+				HostPath:  hostPath,
 				Reference: reference,
 				GuestPath: copyFromGuestPath(cf, prev.binaryPath),
+				Walked:    walked,
 			})
 		}
 
@@ -895,27 +932,44 @@ func buildStages(cmd *cobra.Command, cfg *builder.Config, sandbox builder.Sandbo
 			Sandbox:        sandbox,
 		})
 		if err != nil {
-			return "", "", nil, false, fmt.Errorf("build stage %q (%s): %w", stage.Name, stage.Lang, err)
+			return "", "", nil, false, nil, fmt.Errorf("build stage %q (%s): %w", stage.Name, stage.Lang, err)
 		}
 
 		switch {
 		case result.BinaryPath != "":
-			stageOutputs[stage.Name] = &stageResult{
-				binaryPath: result.BinaryPath,
-				pkgFiles:   stagePkgs,
+			// Record the output now, before a later stage can touch it.
+			walked, err := os.Lstat(result.BinaryPath)
+			if err != nil {
+				return "", "", nil, false, nil, fmt.Errorf("build stage %q: %w", stage.Name, err)
 			}
+			if !walked.Mode().IsRegular() {
+				return "", "", nil, false, nil, fmt.Errorf("build stage %q: the build output %s is not a regular file: did a build step replace it?", stage.Name, result.BinaryPath)
+			}
+			res := &stageResult{binaryPath: result.BinaryPath, pkgFiles: stagePkgs}
+			if copiedFrom[stage.Name] {
+				if keepDir == "" {
+					if keepDir, err = os.MkdirTemp("", "jerboa-stages-*"); err != nil {
+						return "", "", nil, false, nil, fmt.Errorf("build stage %q: %w", stage.Name, err)
+					}
+				}
+				res.kept = filepath.Join(keepDir, strconv.Itoa(i))
+				if res.keptInfo, err = keepStageOutput(result.BinaryPath, walked, res.kept); err != nil {
+					return "", "", nil, false, nil, fmt.Errorf("build stage %q: %w", stage.Name, err)
+				}
+			}
+			stageOutputs[stage.Name] = res
 		case result.SourceDir != "":
 			// As in a single-language build, a runtime the user named with
 			// --pkg (e.g. nanovms/node:20) replaces the automatic one.
 			resolvedPkgs, err := resolveAutoPackages(cmd.Context(), filterCoveredAutoPkgs(result.Packages, userPkgs), pkgSource)
 			if err != nil {
-				return "", "", nil, false, fmt.Errorf("build stage %q: resolve packages: %w", stage.Name, err)
+				return "", "", nil, false, nil, fmt.Errorf("build stage %q: resolve packages: %w", stage.Name, err)
 			}
 			stagePkgs = append(stagePkgs, resolvedPkgs...)
 
 			runtimeBinary, runtimeGuest, err := findRuntimeBinary(append(append([]pkg.File{}, resolvedPkgs...), pkgFiles...), detected)
 			if err != nil {
-				return "", "", nil, false, fmt.Errorf("build stage %q: %w", stage.Name, err)
+				return "", "", nil, false, nil, fmt.Errorf("build stage %q: %w", stage.Name, err)
 			}
 
 			stageOutputs[stage.Name] = &stageResult{
@@ -925,20 +979,53 @@ func buildStages(cmd *cobra.Command, cfg *builder.Config, sandbox builder.Sandbo
 				pkgFiles:    stagePkgs,
 			}
 		default:
-			return "", "", nil, false, fmt.Errorf("build stage %q: driver returned empty result", stage.Name)
+			return "", "", nil, false, nil, fmt.Errorf("build stage %q: driver returned empty result", stage.Name)
 		}
 	}
 
 	finalStage := cfg.Stages[len(cfg.Stages)-1]
 	finalResult := stageOutputs[finalStage.Name]
 	if finalResult == nil {
-		return "", "", nil, false, fmt.Errorf("build: final stage %q has no output", finalStage.Name)
+		return "", "", nil, false, nil, fmt.Errorf("build: final stage %q has no output", finalStage.Name)
 	}
 
 	// A stage binary is a temporary build artifact to clean up only when it came
 	// from a compiled language (sourceDir empty). Interpreted final stages return
 	// a package-store runtime path, which must not be deleted.
-	return finalResult.binaryPath, finalResult.programPath, finalResult.pkgFiles, finalResult.sourceDir == "", nil
+	return finalResult.binaryPath, finalResult.programPath, finalResult.pkgFiles, finalResult.sourceDir == "", cleanupKept, nil
+}
+
+// keepStageOutput copies a stage's output at src, which must still be the
+// regular file walked recorded, to a new private file at dst with the
+// output's permissions, and returns the copy's information.
+func keepStageOutput(src string, walked os.FileInfo, dst string) (os.FileInfo, error) {
+	in, info, err := builder.OpenRegular(src)
+	if err != nil {
+		return nil, fmt.Errorf("keep the build output: %w", err)
+	}
+	defer func() { _ = in.Close() }()
+	if !os.SameFile(walked, info) {
+		return nil, fmt.Errorf("keep the build output: %s changed after the stage ended: did a build step replace it?", src)
+	}
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // a new file in the build's private directory
+	if err != nil {
+		return nil, fmt.Errorf("keep the build output: %w", err)
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		return nil, fmt.Errorf("keep the build output: %w", err)
+	}
+	if err := out.Close(); err != nil {
+		return nil, fmt.Errorf("keep the build output: %w", err)
+	}
+	if err := os.Chmod(dst, info.Mode().Perm()); err != nil {
+		return nil, fmt.Errorf("keep the build output: %w", err)
+	}
+	kept, err := os.Lstat(dst)
+	if err != nil {
+		return nil, fmt.Errorf("keep the build output: %w", err)
+	}
+	return kept, nil
 }
 
 // sourceDateEpoch returns SOURCE_DATE_EPOCH (seconds since the Unix epoch) as

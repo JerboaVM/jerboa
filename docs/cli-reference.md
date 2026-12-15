@@ -401,7 +401,9 @@ Build driver behavior to know:
   a file inside the project, and a build output (`go build`, `cargo build`)
   that is a link fail the build with
   `did a build step replace it?`. Rerun the build; if it fails again, check
-  what the project's build steps do to that file.
+  what the project's build steps do to that file. A stage output that
+  `copy_from` takes is copied out of the project as soon as its stage ends,
+  so later stages cannot change it.
 - `unikernel.toml` comes with the project, as do the commands the sandbox
   confines, so it cannot switch the confinement off on its own:
   `[build] sandbox = false` needs `--allow-unsandboxed` and
