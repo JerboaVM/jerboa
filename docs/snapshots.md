@@ -16,7 +16,7 @@ production use.
 
 Spark takes and restores the snapshots, of VMs of the Rust kernel on macOS
 (Hypervisor.framework), Linux (KVM) and Windows (the Windows Hypervisor
-Platform), with the Spark that `spark.lock` pins (0.2.1). On ARM64 hosts whose
+Platform), with the Spark that `spark.lock` pins (0.3.0). On ARM64 hosts whose
 VMs get a GICv2 (a Raspberry Pi 4 or 5) they are refused, as below.
 
 Each refusal names its reason, the first that applies: a VM without a named

@@ -30,8 +30,9 @@ upgraded in place: their history is in the git history of this file.
   either side is seen by the other at once. The guest writes as the user the
   daemon runs as, cannot leave the folder, and cannot change anything with
   `:ro`. The daemon takes folders only from local clients, and only ones the
-  client's user owns. It needs a Spark that announces `shared_folders`;
-  with an older one the run is refused and points at `:copy`. A VM with
+  client's user owns. It needs a Spark that announces `shared_folders`, as
+  Spark 0.3.0 does; with an older one the run is refused and points at
+  `:copy`. A VM with
   shared folders cannot be snapshotted.
 
 - **Configuration templates.** An image names configuration files as
@@ -57,6 +58,9 @@ upgraded in place: their history is in the git history of this file.
 
 ### Changed
 
+- **Spark 0.3.0.** The release ships Spark 0.3.0 (`spark.lock`), which
+  shares host folders live (`shared_folders`) and writes out a guest's last
+  console output when its VM ends.
 - **One spelling for each registry.** A registry in an image reference or a
   rule of `~/.jerboa/policy.json` is read in a single canonical form:
   lowercase, without a trailing dot and without the `:443` port, so every
