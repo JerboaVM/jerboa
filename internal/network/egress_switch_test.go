@@ -71,11 +71,11 @@ func TestPublishedFlowsHaveIndependentCapacity(t *testing.T) {
 	p.activateSource("vm")
 	var published []*nativeFlow
 	for range maxPublishedFlowsPerVM {
-		f := p.reserveTagged("vm", "tcp/127.0.0.1:6379")
+		f := p.reserveTagged("vm", "tcp/127.0.0.1:6379", "")
 		require.NotNil(t, f)
 		published = append(published, f)
 	}
-	require.Nil(t, p.reserveTagged("vm", "tcp/127.0.0.1:6379"))
+	require.Nil(t, p.reserveTagged("vm", "tcp/127.0.0.1:6379", ""))
 
 	// wrk uses 100 concurrent connections; Redis can briefly overlap old and
 	// new sets of 50 connections while moving to the next command.
@@ -89,11 +89,89 @@ func TestPublishedFlowsHaveIndependentCapacity(t *testing.T) {
 	}
 	require.Empty(t, p.publishedCounts)
 	require.Zero(t, p.publishedTotal)
-	require.NotNil(t, p.reserveTagged("vm", "tcp/127.0.0.1:6379"))
+	require.NotNil(t, p.reserveTagged("vm", "tcp/127.0.0.1:6379", ""))
 	p.closeSource("vm")
 	require.Empty(t, p.flows)
 	require.Empty(t, p.counts)
 	require.Empty(t, p.publishedCounts)
+}
+
+func TestPublishedFlowsAreBudgetedPerClient(t *testing.T) {
+	p := newEgressPool()
+	p.activateSource("vm1")
+	p.activateSource("vm2")
+	var held []*nativeFlow
+	for range maxPublishedFlowsPerClient {
+		f := p.reserveTagged("vm1", "tcp/0.0.0.0:80", "203.0.113.7")
+		require.NotNil(t, f)
+		held = append(held, f)
+	}
+	// The busy client is refused on every port of the network...
+	require.Nil(t, p.reserveTagged("vm1", "tcp/0.0.0.0:80", "203.0.113.7"))
+	require.Nil(t, p.reserveTagged("vm2", "udp/0.0.0.0:53", "203.0.113.7"))
+	// ...while other clients keep being served by both VMs.
+	require.NotNil(t, p.reserveTagged("vm1", "tcp/0.0.0.0:80", "198.51.100.9"))
+	require.NotNil(t, p.reserveTagged("vm2", "udp/0.0.0.0:53", "198.51.100.9"))
+	// Loopback clients only meet the per-VM and network-wide limits.
+	require.Empty(t, publishedClient(net.ParseIP("127.0.0.1")))
+	require.Equal(t, "203.0.113.7", publishedClient(net.ParseIP("203.0.113.7")))
+	require.Equal(t, "203.0.113.7", publishedClient(net.ParseIP("::ffff:203.0.113.7")))
+
+	held[0].close()
+	require.NotNil(t, p.reserveTagged("vm1", "tcp/0.0.0.0:80", "203.0.113.7"))
+	p.closeSource("")
+	require.Empty(t, p.publishedClients)
+	require.Zero(t, p.publishedTotal)
+}
+
+// IPv6 clients count by their /64: addresses of one prefix share one share.
+func TestPublishedFlowsGroupIPv6ClientsByPrefix(t *testing.T) {
+	p := newEgressPool()
+	p.activateSource("vm")
+	a := publishedClient(net.ParseIP("2001:db8:1:2::1"))
+	b := publishedClient(net.ParseIP("2001:db8:1:2:dead:beef:0:9"))
+	require.Equal(t, a, b)
+	require.NotEqual(t, a, publishedClient(net.ParseIP("2001:db8:1:3::1")))
+	for i := range maxPublishedFlowsPerClient {
+		client := a
+		if i%2 == 1 {
+			client = b
+		}
+		require.NotNil(t, p.reserveTagged("vm", "tcp/[::]:80", client))
+	}
+	require.Nil(t, p.reserveTagged("vm", "tcp/[::]:80", b), "the prefix's share is used up")
+	require.NotNil(t, p.reserveTagged("vm", "tcp/[::]:80", publishedClient(net.ParseIP("2001:db8:1:3::1"))))
+	p.closeSource("")
+}
+
+// The TCP accept loop charges each connection to the address it came from.
+func TestPublishedTCPAcceptChargesTheRemoteClient(t *testing.T) {
+	n, err := NewNativeNetworkWithPolicy("172.29.1.0/24", "172.29.1.1", nil, func(string, string, uint16, bool) bool { return false })
+	require.NoError(t, err)
+	defer n.Close()
+	n.egress.activateSource("172.29.1.2")
+	n.publishCountsLoopback = true
+	require.NoError(t, n.Expose("tcp", "127.0.0.1:0", "172.29.1.2:8080"))
+	addr := n.published["tcp/127.0.0.1:0"].listener.(net.Listener).Addr().String()
+	held := func() int {
+		n.egress.mu.Lock()
+		defer n.egress.mu.Unlock()
+		return n.egress.publishedClients["127.0.0.1"]
+	}
+	for range maxPublishedFlowsPerClient {
+		c, err := net.Dial("tcp", addr)
+		require.NoError(t, err)
+		defer c.Close()
+	}
+	require.Eventually(t, func() bool { return held() == maxPublishedFlowsPerClient }, 2*time.Second, time.Millisecond)
+	// One more from the same address is closed at once.
+	extra, err := net.Dial("tcp", addr)
+	require.NoError(t, err)
+	defer extra.Close()
+	require.NoError(t, extra.SetReadDeadline(time.Now().Add(time.Second)))
+	_, err = extra.Read(make([]byte, 1))
+	require.ErrorIs(t, err, io.EOF)
+	require.Equal(t, maxPublishedFlowsPerClient, held())
 }
 
 func TestPublishedConnectionClosedWhenVMRemoved(t *testing.T) {

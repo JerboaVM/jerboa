@@ -70,6 +70,7 @@ type Server struct {
 	handshakes chan struct{}
 	pendingMu  sync.Mutex
 	pending    map[string][]*pendingHandshake
+	pendingSeq uint64
 	// peerOf names the peer of a connection; nil means handshakePeer.
 	peerOf func(net.Conn) string
 	// handshakeTimeout and authFailureDelay default to the constants above.
@@ -316,6 +317,8 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 type pendingHandshake struct {
 	peer string
 	conn net.Conn
+	// seq orders claims: a lower seq waited longer.
+	seq uint64
 	// gone is set, under pendingMu, once the slot is released or handed to
 	// a newer connection of the same peer (the connection is then closed).
 	gone bool
@@ -325,15 +328,20 @@ type pendingHandshake struct {
 // already holds its share, its oldest waiting connection is closed and its
 // slot goes to conn: a client that authenticates promptly then gets in even
 // while another process of the same peer (on Windows, every local process)
-// holds idle connections open. Only when the daemon as a whole is full is
-// conn refused. An unnamed peer ("") has no share of its own.
+// holds idle connections open. When the daemon as a whole is full, the
+// oldest waiting connection of the peer holding the most slots gives up its
+// slot, provided that peer holds at least two more than conn's own peer: many
+// peers that each hold several slots then cannot keep a new peer out. conn is
+// refused when no peer holds two more slots than its own. An unnamed peer ("") has no
+// share of its own and is never chosen to give a slot up.
 func (s *Server) claimHandshake(peer string, conn net.Conn) (*pendingHandshake, bool) {
 	s.pendingMu.Lock()
 	defer s.pendingMu.Unlock()
 	if s.pending == nil {
 		s.pending = map[string][]*pendingHandshake{}
 	}
-	h := &pendingHandshake{peer: peer, conn: conn}
+	s.pendingSeq++
+	h := &pendingHandshake{peer: peer, conn: conn, seq: s.pendingSeq}
 	if queue := s.pending[peer]; peer != "" && len(queue) >= maxPendingPerPeer {
 		oldest := queue[0]
 		oldest.gone = true
@@ -348,11 +356,52 @@ func (s *Server) claimHandshake(peer string, conn net.Conn) (*pendingHandshake, 
 		select {
 		case s.handshakes <- struct{}{}:
 		default:
-			return nil, false
+			victim := s.busiestPeerLocked()
+			// Only a peer holding at least two more slots gives one up, so
+			// the newcomer never ends up holding more than the victim: the
+			// slots are shared out, not just swapped between equals.
+			if victim == "" || victim == peer || len(s.pending[victim]) <= len(s.pending[peer])+1 {
+				return nil, false
+			}
+			// The victim's slot passes to conn without going back to the pool.
+			queue := s.pending[victim]
+			oldest := queue[0]
+			oldest.gone = true
+			if oldest.conn != nil {
+				_ = oldest.conn.Close()
+			}
+			if len(queue) == 1 {
+				delete(s.pending, victim)
+			} else {
+				s.pending[victim] = append(queue[:0:0], queue[1:]...)
+			}
+			slog.Warn("api server: handshake slots full; closing the oldest of the busiest peer", "peer", victim)
 		}
 	}
 	s.pending[peer] = append(s.pending[peer], h)
 	return h, true
+}
+
+// busiestPeerLocked returns the named peer holding the most handshake
+// slots; among equals, the one whose oldest waiting connection is oldest.
+// The unnamed peer ("") has no share of its own and never gives way: its
+// connections cannot be told apart, so one of them is no busier than any
+// other. "" is returned when no named peer holds a slot. pendingMu must be
+// held.
+func (s *Server) busiestPeerLocked() string {
+	var best string
+	bestN := 0
+	var bestAt uint64
+	for peer, queue := range s.pending {
+		if peer == "" || len(queue) == 0 {
+			continue
+		}
+		at := queue[0].seq
+		if len(queue) > bestN || (len(queue) == bestN && at < bestAt) {
+			best, bestN, bestAt = peer, len(queue), at
+		}
+	}
+	return best
 }
 
 // releaseHandshake gives up h's slot. It reports false when the slot was
