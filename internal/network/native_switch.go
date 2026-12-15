@@ -33,11 +33,15 @@ type NativeNetwork struct {
 	egress    *nativeEgressPool
 	publishMu sync.Mutex
 	published map[string]*nativePublication
-	sw        *tap.Switch
-	gso       *gsoEndpoint
-	dns       []net.PacketConn
-	peers     *peering // nil: direct VM-to-VM links disabled
-	once      sync.Once
+	// publishCountsLoopback makes ports published afterwards count loopback
+	// clients per client too, which tests use to drive the accept loop from
+	// 127.0.0.1. Production leaves it false.
+	publishCountsLoopback bool
+	sw                    *tap.Switch
+	gso                   *gsoEndpoint
+	dns                   []net.PacketConn
+	peers                 *peering // nil: direct VM-to-VM links disabled
+	once                  sync.Once
 }
 
 // linkLocalEgress (cloud metadata services among it) is never forwarded.
