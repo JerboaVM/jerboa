@@ -29,9 +29,13 @@ type nativeEgressPool struct {
 	// Published host connections have a separate budget from guest egress.
 	// A busy published port must not consume the guest's egress allowance.
 	publishedCounts map[string]int
-	egressTotal     int
-	publishedTotal  int
-	sources         map[string]bool
+	// publishedClients counts published flows per remote client address
+	// across every port of the network, so one client cannot hold the
+	// network's whole published budget.
+	publishedClients map[string]int
+	egressTotal      int
+	publishedTotal   int
+	sources          map[string]bool
 	// pending bounds each VM's TCP connection attempts that are still being
 	// set up; the forwarder admits a network-wide number of them.
 	pending *sourceBudget
@@ -43,6 +47,12 @@ const (
 	maxEgressFlows         = 256
 	maxPublishedFlowsPerVM = 512
 	maxPublishedFlows      = 1024
+	// One remote client address may hold this many published TCP flows
+	// across the network. UDP flows are not counted per client, since a
+	// datagram's source address is not verified. Loopback clients are processes on this host and are left
+	// to the per-VM and network-wide limits, so local load tests keep their
+	// connection counts.
+	maxPublishedFlowsPerClient = 128
 	// A connection attempt holds a forwarder slot from the guest's SYN until
 	// the host dial and the guest's handshake are done. One VM may hold a
 	// sixteenth of the network's attempts, so a guest that leaves its
@@ -59,6 +69,7 @@ type nativeFlow struct {
 	pool   *nativeEgressPool
 	source string
 	tag    string
+	client string
 	ctx    context.Context
 	cancel context.CancelFunc
 	mu     sync.Mutex
@@ -68,15 +79,19 @@ type nativeFlow struct {
 }
 
 func newEgressPool() *nativeEgressPool {
-	return &nativeEgressPool{flows: map[*nativeFlow]bool{}, counts: map[string]int{}, publishedCounts: map[string]int{}, sources: map[string]bool{}, pending: newSourceBudget(maxEgressPendingPerVM)}
+	return &nativeEgressPool{flows: map[*nativeFlow]bool{}, counts: map[string]int{}, publishedCounts: map[string]int{}, publishedClients: map[string]int{}, sources: map[string]bool{}, pending: newSourceBudget(maxEgressPendingPerVM)}
 }
 func (p *nativeEgressPool) activateSource(source string) {
 	p.mu.Lock()
 	p.sources[source] = true
 	p.mu.Unlock()
 }
-func (p *nativeEgressPool) reserve(source string) *nativeFlow { return p.reserveTagged(source, "") }
-func (p *nativeEgressPool) reserveTagged(source, tag string) *nativeFlow {
+func (p *nativeEgressPool) reserve(source string) *nativeFlow { return p.reserveTagged(source, "", "") }
+
+// reserveTagged takes a flow slot for source. A non-empty tag marks a
+// published flow, and client names the remote address it serves; an empty
+// client is not limited per client.
+func (p *nativeEgressPool) reserveTagged(source, tag, client string) *nativeFlow {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed || !p.sources[source] {
@@ -88,8 +103,13 @@ func (p *nativeEgressPool) reserveTagged(source, tag string) *nativeFlow {
 	if tag != "" && (p.publishedTotal >= maxPublishedFlows || p.publishedCounts[source] >= maxPublishedFlowsPerVM) {
 		return nil
 	}
+	if tag == "" || client == "" {
+		client = ""
+	} else if p.publishedClients[client] >= maxPublishedFlowsPerClient {
+		return nil
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	f := &nativeFlow{pool: p, source: source, tag: tag, ctx: ctx, cancel: cancel}
+	f := &nativeFlow{pool: p, source: source, tag: tag, client: client, ctx: ctx, cancel: cancel}
 	p.flows[f] = true
 	if tag == "" {
 		p.counts[source]++
@@ -97,6 +117,9 @@ func (p *nativeEgressPool) reserveTagged(source, tag string) *nativeFlow {
 	} else {
 		p.publishedCounts[source]++
 		p.publishedTotal++
+		if client != "" {
+			p.publishedClients[client]++
+		}
 	}
 	return f
 }
@@ -132,6 +155,11 @@ func (f *nativeFlow) close() {
 			f.pool.publishedTotal--
 			if f.pool.publishedCounts[f.source] == 0 {
 				delete(f.pool.publishedCounts, f.source)
+			}
+			if f.client != "" {
+				if f.pool.publishedClients[f.client]--; f.pool.publishedClients[f.client] <= 0 {
+					delete(f.pool.publishedClients, f.client)
+				}
 			}
 		}
 		f.pool.mu.Unlock()
