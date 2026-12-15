@@ -15,16 +15,15 @@ import (
 )
 
 // requireSharedFolders skips the test unless the suite's Spark shares host
-// folders live. Spark 0.2.1, the one spark.lock pins, does not: point
-// JERBOA_E2E_SPARK at a Spark built from JerboaVM/Spark main (#72 and
-// later) to run them before a release has it.
+// folders live: Spark 0.3.0, the one spark.lock pins, and later do. An
+// older Spark given with JERBOA_E2E_SPARK does not.
 func requireSharedFolders(t *testing.T) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("the daemon shares host folders only with clients whose user it can tell, which it cannot on Windows (TestSharedFoldersRefused checks the refusal)")
 	}
 	if !suiteSparkCaps(t).SharedFolders {
-		t.Skipf("%s does not announce shared_folders (Spark 0.2.1, pinned in spark.lock, has none): set JERBOA_E2E_SPARK to a Spark built from JerboaVM/Spark main to run this", suite.spark)
+		t.Skipf("%s does not announce shared_folders (Spark before 0.3.0 has none): use the Spark that spark.lock pins", suite.spark)
 	}
 }
 
