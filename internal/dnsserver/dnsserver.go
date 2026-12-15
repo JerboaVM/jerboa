@@ -37,7 +37,9 @@ const upstreamTimeout = 3 * time.Second
 const maxConcurrentQueries = 64
 
 // maxConcurrentForwards caps the questions waiting for the upstream resolver,
-// each for up to upstreamTimeout.
+// each for up to upstreamTimeout. When they are all taken, the oldest question
+// of the source holding the most is given up for a source holding fewer, so
+// guests that each keep a few questions waiting cannot keep the others' out.
 const maxConcurrentForwards = 64
 
 // maxForwardsPerSource caps the forwarded questions one source address has
@@ -66,11 +68,12 @@ type Server struct {
 	// sem bounds concurrent query handlers (see maxConcurrentQueries).
 	sem chan struct{}
 	// fwd bounds questions waiting for the upstream (maxConcurrentForwards),
-	// and fwdBySrc counts them per source address (maxForwardsPerSource),
-	// guarded by fwdMu.
+	// and fwdBySrc lists them per source address, oldest first
+	// (maxForwardsPerSource), guarded by fwdMu.
 	fwd      chan struct{}
 	fwdMu    sync.Mutex
-	fwdBySrc map[string]int
+	fwdBySrc map[string][]*fwdSlot
+	fwdSeq   uint64
 	// turn rotates the order of the addresses a shared name answers with.
 	turn atomic.Uint32
 }
@@ -83,7 +86,7 @@ func New(resolver *vmdns.Resolver, upstream string) *Server {
 		upstream: upstream,
 		sem:      make(chan struct{}, maxConcurrentQueries),
 		fwd:      make(chan struct{}, maxConcurrentForwards),
-		fwdBySrc: make(map[string]int),
+		fwdBySrc: make(map[string][]*fwdSlot),
 	}
 }
 
@@ -217,17 +220,24 @@ func (s *Server) respond(query []byte, srcIP string, release func()) ([]byte, er
 	// Not a name this network owns: forward upstream so
 	// ordinary internet name resolution still works for the guest.
 	if s.upstream != "" {
-		done, ok := s.takeForward(srcIP)
+		ctx, done, ok := s.takeForward(srcIP)
 		if !ok {
 			return nil, errForwardBusy
 		}
 		if release != nil {
 			release()
 		}
-		resp, fErr := s.forward(query)
+		resp, fErr := s.forward(ctx, query)
+		// Canceled before its deadline: the slot went to another source's
+		// question. The question is dropped like one that found no slot, so
+		// the guest retries instead of caching a negative answer.
+		given := errors.Is(ctx.Err(), context.Canceled)
 		done()
 		if fErr == nil {
 			return resp, nil
+		}
+		if given {
+			return nil, errForwardBusy
 		}
 	}
 	return s.empty(hdr.ID, q, dnsmessage.RCodeNameError)
@@ -323,36 +333,95 @@ func (s *Server) empty(id uint16, q dnsmessage.Question, rcode dnsmessage.RCode)
 	return resp, nil
 }
 
-// takeForward takes a forwarding slot for src, and returns the function that
-// gives it back. It fails without waiting when every slot, or every slot src
-// may hold, is taken.
-func (s *Server) takeForward(src string) (done func(), ok bool) {
+// fwdSlot is a forwarded question holding a slot.
+type fwdSlot struct {
+	seq    uint64
+	cancel context.CancelFunc
+	// gone is set, under fwdMu, once the slot is given back or handed to
+	// another source's question (whose forward is then canceled).
+	gone bool
+}
+
+// takeForward takes a forwarding slot for src, and returns the context the
+// forward runs in and the function that gives the slot back. It fails
+// without waiting when src holds its whole share, or when every slot is
+// taken and no source holds more of them than src. Otherwise, on a full
+// pool, the oldest question of the source holding the most is canceled and
+// its slot goes to src.
+func (s *Server) takeForward(src string) (ctx context.Context, done func(), ok bool) {
 	s.fwdMu.Lock()
 	defer s.fwdMu.Unlock()
-	if s.fwdBySrc[src] >= maxForwardsPerSource {
-		return nil, false
+	if len(s.fwdBySrc[src]) >= maxForwardsPerSource {
+		return nil, nil, false
 	}
 	select {
 	case s.fwd <- struct{}{}:
 	default:
-		return nil, false
+		victim := s.busiestSourceLocked()
+		queue := s.fwdBySrc[victim]
+		if len(queue) <= len(s.fwdBySrc[src]) {
+			return nil, nil, false
+		}
+		oldest := queue[0]
+		oldest.gone = true
+		oldest.cancel()
+		s.dropLocked(victim, oldest)
 	}
-	s.fwdBySrc[src]++
-	return func() {
+	s.fwdSeq++
+	ctx, cancel := context.WithTimeout(context.Background(), upstreamTimeout)
+	slot := &fwdSlot{seq: s.fwdSeq, cancel: cancel}
+	s.fwdBySrc[src] = append(s.fwdBySrc[src], slot)
+	return ctx, func() {
+		cancel()
 		s.fwdMu.Lock()
 		defer s.fwdMu.Unlock()
-		if s.fwdBySrc[src]--; s.fwdBySrc[src] <= 0 {
-			delete(s.fwdBySrc, src)
+		if slot.gone {
+			return
 		}
+		slot.gone = true
+		s.dropLocked(src, slot)
 		<-s.fwd
 	}, true
 }
 
+// dropLocked removes slot from src's list. fwdMu must be held.
+func (s *Server) dropLocked(src string, slot *fwdSlot) {
+	queue := s.fwdBySrc[src]
+	for i, q := range queue {
+		if q == slot {
+			queue = append(queue[:i:i], queue[i+1:]...)
+			break
+		}
+	}
+	if len(queue) == 0 {
+		delete(s.fwdBySrc, src)
+	} else {
+		s.fwdBySrc[src] = queue
+	}
+}
+
+// busiestSourceLocked returns the source holding the most forwarding slots;
+// among equals, the one whose oldest question is oldest. fwdMu must be held.
+func (s *Server) busiestSourceLocked() string {
+	var best string
+	bestN := 0
+	var bestSeq uint64
+	for src, queue := range s.fwdBySrc {
+		if len(queue) == 0 {
+			continue
+		}
+		if len(queue) > bestN || (len(queue) == bestN && queue[0].seq < bestSeq) {
+			best, bestN, bestSeq = src, len(queue), queue[0].seq
+		}
+	}
+	return best
+}
+
 // forward relays the raw query to the upstream resolver and returns its raw
 // response.
-func (s *Server) forward(query []byte) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), upstreamTimeout)
-	defer cancel()
+// It gives up when ctx ends: at upstreamTimeout, or when its slot is handed
+// to another source's question.
+func (s *Server) forward(ctx context.Context, query []byte) ([]byte, error) {
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "udp", s.upstream)
 	if err != nil {
@@ -361,6 +430,8 @@ func (s *Server) forward(query []byte) ([]byte, error) {
 	defer conn.Close()
 	deadline, _ := ctx.Deadline()
 	_ = conn.SetDeadline(deadline)
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
+	defer stop()
 	if _, err := conn.Write(query); err != nil {
 		return nil, fmt.Errorf("write upstream: %w", err)
 	}

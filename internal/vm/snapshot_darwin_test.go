@@ -31,6 +31,12 @@ func TestNativeSparkSupervisorCommand(t *testing.T) {
 	require.False(t, nativeFCSupervisorCommand([]byte("/bin/firecracker --api-sock "+sock+" --other"), id))
 	require.False(t, nativeFCSupervisorCommand([]byte("/bin/firecracker --api-sock "+nativeFCSocketPath("ffffffffffff")), id))
 	require.False(t, nativeFCSupervisorCommand([]byte("sh -c echo --api-sock "+sock+".bak"), id))
+	uid, command, ok := splitUIDCommand([]byte("  501 /bin/firecracker --api-sock " + sock + "\n"))
+	require.True(t, ok)
+	require.Equal(t, 501, uid)
+	require.True(t, nativeFCSupervisorCommand(command, id))
+	_, _, ok = splitUIDCommand([]byte("/bin/firecracker --api-sock " + sock))
+	require.False(t, ok, "a line without a uid")
 }
 
 func TestRecoverCaptureKeepsJournalWhenResumeFails(t *testing.T) {

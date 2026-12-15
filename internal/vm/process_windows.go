@@ -24,7 +24,32 @@ func processIsNativeFCSupervisor(pid int, vmID string) bool {
 		return false
 	}
 	args, err := windows.DecomposeCommandLine(line)
-	return err == nil && supervisorArgs(args, nativeFCSocketPath(vmID))
+	return err == nil && supervisorArgs(args, nativeFCSocketPath(vmID)) && processOfThisUser(pid)
+}
+
+// processOfThisUser reports whether pid runs as the daemon's own user. The
+// daemon starts its supervisors as itself, so a process of another user with
+// the same arguments is not one of them.
+func processOfThisUser(pid int) bool {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid)) //nolint:gosec // pids fit in uint32
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(h) //nolint:errcheck // read-only query handle
+	var token windows.Token
+	if err := windows.OpenProcessToken(h, windows.TOKEN_QUERY, &token); err != nil {
+		return false
+	}
+	defer token.Close() //nolint:errcheck // read-only token handle
+	theirs, err := token.GetTokenUser()
+	if err != nil {
+		return false
+	}
+	mine, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return false
+	}
+	return windows.EqualSid(theirs.User.Sid, mine.User.Sid)
 }
 
 // findNativeFCSupervisor returns the pid of a live Spark supervisor of vmID,
