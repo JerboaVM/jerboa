@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -40,6 +41,8 @@ type Sandbox struct {
 	// step cannot relax the confinement or the build context of later
 	// builds.
 	ReadOnly []string
+	// pins holds the directories this build's steps write to (PinProject).
+	pins *dirPins
 }
 
 // Step is one build step to confine.
@@ -69,6 +72,13 @@ func (s Sandbox) Command(ctx context.Context, st Step, name string, args ...stri
 		return nil, nil, fmt.Errorf("sandbox: %w", err)
 	}
 	st.Dir = dir
+	if !s.Off {
+		// Before anything is written for the step: the project must still
+		// be the directory the build started with.
+		if _, err := s.pins.check(dir); err != nil {
+			return nil, nil, fmt.Errorf("sandbox: %w", err)
+		}
+	}
 	for _, w := range st.Writable {
 		if err := os.MkdirAll(w, 0o755); err != nil {
 			return nil, nil, fmt.Errorf("sandbox: %w", err)
@@ -85,7 +95,14 @@ func (s Sandbox) Command(ctx context.Context, st Step, name string, args ...stri
 	if err != nil {
 		return nil, nil, fmt.Errorf("sandbox: %w", err)
 	}
-	st.Writable = append(caches, st.Writable...)
+	// From here on the user's cargo credentials are in the cache: a step
+	// that does not start removes them as done would.
+	fail := func(err error) (*exec.Cmd, func(), error) {
+		removeCargoCredentials(cacheEnv)
+		return nil, nil, fmt.Errorf("sandbox: %w", err)
+	}
+	extra := st.Writable
+	st.Writable = append(append([]string{}, caches...), extra...)
 	st.ReadOnly = append(append([]string{}, st.ReadOnly...), s.ReadOnly...)
 	env = append(env, cacheEnv...)
 
@@ -93,7 +110,7 @@ func (s Sandbox) Command(ctx context.Context, st Step, name string, args ...stri
 	// show up as the launcher's own failure.
 	path, err := exec.LookPath(name)
 	if err != nil {
-		return nil, nil, fmt.Errorf("sandbox: %w", err)
+		return fail(err)
 	}
 	name = path
 
@@ -102,11 +119,19 @@ func (s Sandbox) Command(ctx context.Context, st Step, name string, args ...stri
 	// directory a confined step may write to.
 	tmp, err := os.MkdirTemp("", "jerboa-build-*")
 	if err != nil {
-		return nil, nil, fmt.Errorf("sandbox: %w", err)
+		return fail(err)
 	}
 	env = append(env, "TMPDIR="+tmp, "TMP="+tmp, "TEMP="+tmp)
 	sockets := append(controlSockets(s.Sockets), brokerMasks(st, tmp)...)
-	argv, ok := confine(st, tmp, sockets, name, args)
+	// The confinement names each directory by the real path checked here,
+	// never resolved again: a link put in a directory's place afterwards
+	// leads elsewhere, and what it leads to stays read-only.
+	confined, realTmp, err := s.resolveWritable(st, caches, extra, tmp)
+	if err != nil {
+		_ = os.RemoveAll(tmp)
+		return fail(err)
+	}
+	argv, ok := confine(confined, realTmp, sockets, name, args)
 	if ok {
 		env = withoutBrokerAddresses(env)
 	} else {
@@ -124,8 +149,48 @@ func (s Sandbox) Command(ctx context.Context, st Step, name string, args ...stri
 		endGroup()
 		cancel()
 		_ = os.RemoveAll(tmp)
+		removeCargoCredentials(cacheEnv)
 	}
 	return cmd, done, nil
+}
+
+// resolveWritable returns st with the project and the writable directories
+// (the tool caches, then extra) replaced by their real paths, and the real
+// path of tmp, after checking that each is a directory and that the project
+// and extra are still the ones this build recorded for them.
+//
+// The tool caches are not pinned: toolCaches has just created them level
+// by level under the user cache directory, refusing a link, so they are
+// directories of their own wherever they are, and a step may remove one
+// (go clean -modcache) for the next step to find recreated.
+func (s Sandbox) resolveWritable(st Step, caches, extra []string, tmp string) (Step, string, error) {
+	dir, err := s.pins.check(st.Dir)
+	if err != nil {
+		return st, "", err
+	}
+	writable := make([]string, 0, len(caches)+len(extra))
+	for _, c := range caches {
+		r, _, err := realDir(c)
+		if err != nil {
+			return st, "", err
+		}
+		writable = append(writable, r)
+	}
+	for _, w := range extra {
+		r, err := s.pins.check(w)
+		if err != nil {
+			return st, "", err
+		}
+		writable = append(writable, r)
+	}
+	// The step's own temporary directory is new each time: checked, not
+	// recorded.
+	realTmp, _, err := realDir(tmp)
+	if err != nil {
+		return st, "", err
+	}
+	st.Dir, st.Writable = dir, writable
+	return st, realTmp, nil
 }
 
 var warnUnconfined sync.Once
@@ -164,12 +229,13 @@ func hiddenPaths(home string, st Step) []string {
 		if _, err := os.Lstat(p); err != nil {
 			continue
 		}
-		if within(st.Dir, p) || within(p, st.Dir) {
+		rp := realPath(p)
+		if within(st.Dir, p) || within(p, st.Dir) || within(st.Dir, rp) || within(rp, st.Dir) {
 			continue
 		}
 		clash := false
 		for _, w := range st.Writable {
-			if within(w, p) {
+			if within(w, p) || within(w, rp) {
 				clash = true
 				break
 			}
@@ -215,11 +281,19 @@ func toolCaches(project string) ([]string, []string, error) {
 		{"GOMODCACHE", "go-mod"},
 		{"CARGO_HOME", "cargo"},
 		{"XDG_CACHE_HOME", "xdg"},
+		// Clang's and Swift's module cache, which would otherwise be the
+		// per-user DARWIN_USER_CACHE_DIR every project and the user's own
+		// builds share.
+		{"CLANG_MODULE_CACHE_PATH", "clang-modules"},
+	}
+	root, rel, err := splitCacheDir(base)
+	if err != nil {
+		return nil, nil, err
 	}
 	var dirs, env []string
 	for _, v := range vars {
-		d := filepath.Join(base, v.dir)
-		if err := os.MkdirAll(d, 0o700); err != nil {
+		d, err := mkdirUnder(root, append(rel, v.dir)...)
+		if err != nil {
 			return nil, nil, fmt.Errorf("cache directory: %w", err)
 		}
 		dirs = append(dirs, d)
@@ -249,12 +323,36 @@ func projectCacheDir(dir string) (string, error) {
 		return "", fmt.Errorf("cache directory: resolve project %s: %w", abs, err)
 	}
 	sum := sha256.Sum256([]byte(real + "\x00" + dirIdentity(real)))
-	return filepath.Join(base, "jerboa", "build-sandbox", hex.EncodeToString(sum[:16])), nil
+	return filepath.Join(base, cacheSubdir, hex.EncodeToString(sum[:16])), nil
 }
+
+// cacheSubdir holds the per-project caches under the user cache directory.
+var cacheSubdir = filepath.Join("jerboa", "build-sandbox")
+
+// splitCacheDir splits a projectCacheDir result into the user cache
+// directory, created if missing, and the names below it.
+func splitCacheDir(base string) (string, []string, error) {
+	root, err := os.UserCacheDir()
+	if err != nil {
+		return "", nil, fmt.Errorf("cache directory: %w", err)
+	}
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return "", nil, fmt.Errorf("cache directory: %w", err)
+	}
+	rel, err := filepath.Rel(root, base)
+	if err != nil || !within(base, root) {
+		return "", nil, fmt.Errorf("cache directory: %s is not under %s", base, root)
+	}
+	return root, strings.Split(rel, string(filepath.Separator)), nil
+}
+
+// cargoCredentialFiles are the registry credentials copyCargoConfig copies.
+var cargoCredentialFiles = []string{"credentials.toml", "credentials"}
 
 // copyCargoConfig copies the user's cargo configuration and registry
 // credentials into the confined steps' cargo home, replacing what an earlier
-// step may have left there.
+// step may have left there. Each file is written to a new file and renamed
+// into place, so a link left at its name is replaced, not written through.
 func copyCargoConfig(dst string) {
 	src := os.Getenv("CARGO_HOME")
 	if src == "" {
@@ -264,11 +362,49 @@ func copyCargoConfig(dst string) {
 		}
 		src = filepath.Join(home, ".cargo")
 	}
-	for _, name := range []string{"config.toml", "config", "credentials.toml", "credentials"} {
-		_ = os.Remove(filepath.Join(dst, name))
+	for _, name := range append([]string{"config.toml", "config"}, cargoCredentialFiles...) {
+		target := filepath.Join(dst, name)
 		data, err := os.ReadFile(filepath.Join(src, name)) //nolint:gosec // the user's own cargo home
-		if err == nil {
-			_ = os.WriteFile(filepath.Join(dst, name), data, 0o600)
+		if err != nil {
+			_ = os.Remove(target)
+			continue
+		}
+		if err := replaceFile(target, data); err != nil {
+			_ = os.Remove(target)
+		}
+	}
+}
+
+// replaceFile puts data at path through a new file in the same directory
+// (created exclusively, mode 0600) renamed over path.
+func replaceFile(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".jerboa-*")
+	if err != nil {
+		return fmt.Errorf("replace %s: %w", path, err)
+	}
+	tmp := f.Name()
+	_, werr := f.Write(data)
+	cerr := f.Close()
+	if err := errors.Join(werr, cerr); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("replace %s: %w", path, err)
+	}
+	return nil
+}
+
+// removeCargoCredentials removes the registry credentials copied into the
+// cargo home of cacheEnv once the step is done: kept there, a copy would
+// outlive the user removing or rotating the original.
+func removeCargoCredentials(cacheEnv []string) {
+	for _, kv := range cacheEnv {
+		if home, ok := strings.CutPrefix(kv, "CARGO_HOME="); ok {
+			for _, name := range cargoCredentialFiles {
+				_ = os.Remove(filepath.Join(home, name))
+			}
 		}
 	}
 }
@@ -401,6 +537,11 @@ func bwrapArgs(bwrap string, st Step, hidden, tmp, sockets []string, name string
 	for _, w := range append(append(append([]string{}, tmp...), st.Writable...), st.Dir) {
 		argv = append(argv, "--bind", w, w)
 	}
+	// The project's git metadata holds commands git runs on the host
+	// (hooks, core.fsmonitor): read-only when it exists.
+	if _, err := os.Lstat(gitDir(st)); err == nil {
+		argv = append(argv, "--ro-bind", gitDir(st), gitDir(st))
+	}
 	// Bound over the read-write directories above. A file that does not
 	// exist cannot be bound, so a step could still create it.
 	for _, p := range st.ReadOnly {
@@ -426,22 +567,35 @@ func bwrapArgs(bwrap string, st Step, hidden, tmp, sockets []string, name string
 
 // seatbeltProfile returns the sandbox-exec profile that confines st: every
 // write outside the project, the writable directories, /dev and the
-// temporary directories is denied, so are writes to the read-only files
-// (creating them included), reads of the hidden paths and
+// temporary directories is denied, so are removing, renaming or replacing
+// those directories themselves, writes to the read-only files (creating
+// them included) and to the project's .git, reads of the hidden paths and
 // connections to the control sockets and Apple events, and so is the
 // network unless allowed
-// (other local connections stay open).
+// (other local connections stay open). st.Dir, st.Writable and tmp are real
+// paths (resolveWritable): sandbox-exec matches the paths links lead to.
 func seatbeltProfile(st Step, hidden, tmp, sockets []string) string {
 	var b strings.Builder
 	b.WriteString("(version 1)\n(allow default)\n(deny file-write*)\n")
+	writable := append(append(append([]string{}, tmp...), st.Writable...), st.Dir)
 	b.WriteString("(allow file-write* (subpath \"/dev\")")
-	for _, p := range append(append(append([]string{}, tmp...), st.Writable...), st.Dir) {
-		fmt.Fprintf(&b, " (subpath %s)", sbplString(realPath(p)))
+	for _, p := range writable {
+		fmt.Fprintf(&b, " (subpath %s)", sbplString(p))
 	}
 	b.WriteString(")\n")
+	// A (subpath) rule also covers the directory's own entry: without this
+	// a step could move a writable directory away and leave a link in its
+	// place, which the next step's profile would resolve and make writable.
+	// Changing the directory's mode or times stays allowed (tar sets them on
+	// "./").
+	for _, p := range writable {
+		fmt.Fprintf(&b, "(deny file-write-unlink file-write-create (literal %s))\n", sbplString(p))
+	}
 	for _, p := range st.ReadOnly {
 		fmt.Fprintf(&b, "(deny file-write* (literal %s))\n", sbplString(realFilePath(p)))
 	}
+	// Whether .git is a directory, a file (a worktree) or not there yet.
+	fmt.Fprintf(&b, "(deny file-write* (subpath %s))\n", sbplString(gitDir(st)))
 	for _, p := range hidden {
 		fmt.Fprintf(&b, "(deny file-read* (subpath %s))\n", sbplString(realPath(p)))
 	}
@@ -460,6 +614,12 @@ func seatbeltProfile(st Step, hidden, tmp, sockets []string) string {
 	// is sent), outside the profile.
 	b.WriteString("(deny appleevent-send)\n")
 	return b.String()
+}
+
+// gitDir is the project's git metadata: a directory, or the file that
+// points to it in a worktree.
+func gitDir(st Step) string {
+	return filepath.Join(st.Dir, ".git")
 }
 
 // sbplString quotes s as a sandbox profile string literal.
