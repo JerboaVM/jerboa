@@ -1049,7 +1049,9 @@ Connections are limited before they authenticate: at most 64 handshakes
 pending in total and 8 per peer, 5 seconds to complete one, and a 500 ms delay
 after a failed one. A ninth connection from one peer closes that peer's oldest
 pending one and takes its place, so idle connections cannot lock out a client
-that authenticates promptly. When all 64 are taken, a client is answered
+that authenticates promptly. When all 64 are taken, the peer holding the
+most gives up its oldest pending one to a peer holding at least two fewer
+(IPv6 peers count by their /64); otherwise a client is answered
 `daemon busy: too many connections waiting to authenticate; retry shortly`;
 `jerboa` and `jerboa-agent` retry that four times within about two
 seconds before reporting it.

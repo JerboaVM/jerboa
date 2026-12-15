@@ -9,7 +9,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -202,9 +201,73 @@ func TestHandshake_SlotsAreSharedOutPerPeer(t *testing.T) {
 		require.NotNil(t, h)
 	}
 	h, _ = claim(t, srv, "")
-	require.Nil(t, h)
+	require.Nil(t, h, "a full daemon refuses the peer that holds the most slots")
+	// A new peer takes the slot of the oldest connection of the busiest peer.
+	h, _ = claim(t, srv, "uid:1002")
+	require.NotNil(t, h)
+	require.Len(t, srv.handshakes, maxPendingHandshake)
+}
+
+// Many peers that each hold a few slots cannot fill the daemon and keep a
+// new peer out: the busiest one gives up its oldest connection.
+func TestHandshake_FullDaemonStillAdmitsANewPeer(t *testing.T) {
+	srv := &Server{handshakes: make(chan struct{}, maxPendingHandshake)}
+	clients := map[string][]net.Conn{}
+	for i := range maxPendingHandshake {
+		// Peer 0 holds three slots, every other peer one.
+		peer := "ip:198.51.100." + strconv.Itoa(max(i-2, 0))
+		h, c := claim(t, srv, peer)
+		require.NotNil(t, h)
+		clients[peer] = append(clients[peer], c)
+	}
+	// Two slots more than the newcomer's none: peer 0 gives its oldest up.
+	require.Len(t, srv.pending["ip:198.51.100.0"], 3)
+	h, _ := claim(t, srv, "ip:203.0.113.5")
+	require.NotNil(t, h, "a new peer is admitted on a full daemon")
+	require.Len(t, srv.handshakes, maxPendingHandshake)
+	requireClosed(t, clients["ip:198.51.100.0"][0])
+	require.Len(t, srv.pending["ip:198.51.100.0"], 2)
+	// Again: 2 is still two more than none.
+	h, _ = claim(t, srv, "ip:203.0.113.6")
+	require.NotNil(t, h)
+	requireClosed(t, clients["ip:198.51.100.0"][1])
+	// Now every peer holds one: a newcomer with none would only swap places
+	// with one of them, and is refused.
+	h, _ = claim(t, srv, "ip:203.0.113.7")
+	require.Nil(t, h, "one slot against none is not given up")
+	require.Len(t, srv.handshakes, maxPendingHandshake)
+}
+
+// The unnamed peer never gives a slot up, however many it holds.
+func TestHandshake_UnnamedPeerIsNotEvicted(t *testing.T) {
+	srv := &Server{handshakes: make(chan struct{}, maxPendingHandshake)}
+	for range maxPendingHandshake - 2 {
+		h, _ := claim(t, srv, "")
+		require.NotNil(t, h)
+	}
+	_, first := claim(t, srv, "uid:1000")
+	h, _ := claim(t, srv, "uid:1000")
+	require.NotNil(t, h)
+	// A new peer takes the named peer's oldest slot, not an unnamed one.
+	h, _ = claim(t, srv, "uid:1001")
+	require.NotNil(t, h)
+	requireClosed(t, first)
+	require.Len(t, srv.pending[""], maxPendingHandshake-2)
+	// Named peers now hold one each: neither another named peer nor another
+	// unnamed connection gets a slot.
 	h, _ = claim(t, srv, "uid:1002")
 	require.Nil(t, h)
+	h, _ = claim(t, srv, "")
+	require.Nil(t, h)
+}
+
+func TestHandshakePeer_GroupsIPv6ByPrefix(t *testing.T) {
+	require.Equal(t, "ip:192.0.2.1", remotePeer(net.ParseIP("192.0.2.1")))
+	require.Equal(t, "ip:192.0.2.1", remotePeer(net.ParseIP("::ffff:192.0.2.1")))
+	a := remotePeer(net.ParseIP("2001:db8:1:2::1"))
+	require.Equal(t, "ip6:2001:db8:1:2::/64", a)
+	require.Equal(t, a, remotePeer(net.ParseIP("2001:db8:1:2:dead:beef:0:9")))
+	require.NotEqual(t, a, remotePeer(net.ParseIP("2001:db8:1:3::1")))
 }
 
 // Every client on one host reaches a TCP daemon as one peer (its IP), so any local
@@ -240,10 +303,10 @@ func TestHandshake_IdleSquattersCannotLockAPeerOut(t *testing.T) {
 }
 
 func TestHandshake_BusyDaemonSaysSo(t *testing.T) {
-	// Every connection its own peer: only the overall limit applies.
-	var n atomic.Int64
+	// Connections whose peer cannot be named share no per-peer share, so
+	// only the overall limit applies and a full daemon refuses the next one.
 	srv, addr := newHandshakeServerWith(t, "s3cret-token", func(srv *Server) {
-		srv.peerOf = func(net.Conn) string { return "ip:peer-" + strconv.FormatInt(n.Add(1), 10) }
+		srv.peerOf = func(net.Conn) string { return "" }
 	})
 	for range maxPendingHandshake {
 		conn, err := net.Dial("tcp", addr)
