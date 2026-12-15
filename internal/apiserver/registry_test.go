@@ -18,6 +18,7 @@ import (
 	"github.com/AitorConS/jerboa/internal/image"
 	"github.com/AitorConS/jerboa/internal/metrics"
 	"github.com/AitorConS/jerboa/internal/network"
+	"github.com/AitorConS/jerboa/internal/registry/attest"
 	"github.com/AitorConS/jerboa/internal/registry/cas"
 	"github.com/AitorConS/jerboa/internal/registry/registrytest"
 	"github.com/AitorConS/jerboa/internal/vm/vmfake"
@@ -40,7 +41,7 @@ func TestImagePushAndPullThroughTheDaemon(t *testing.T) {
 	srv.SetImageStore(store)
 	srv.EnableBurrow(fakeBurrow)
 	srv.EnableRecipes(blobs)
-	srv.EnableRegistry()
+	srv.EnableRegistry(attest.StoreIn(filepath.Join(dir, "home")))
 	collectors := metrics.NewCollectors("test")
 	srv.SetCollectors(collectors)
 	ctx, cancel := context.WithCancel(context.Background())

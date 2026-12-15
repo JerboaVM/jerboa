@@ -103,7 +103,12 @@ func pullImage(cmd *cobra.Command, endpoint string, arg string, o pullOptions) (
 			}
 		}()
 	}
-	res, err := c.ImagePull(cmd.Context(), api.ImagePullParams{Reference: arg, NoCount: transfer.DoNotTrack(), Platform: o.platform, Recipe: subject})
+	// The daemon checks the signatures again, with the same --identity and
+	// --verify: it stores nothing that has not passed the check.
+	res, err := c.ImagePull(cmd.Context(), api.ImagePullParams{
+		Reference: arg, NoCount: transfer.DoNotTrack(), Platform: o.platform, Recipe: subject,
+		Identity: o.identity, Verify: o.verify,
+	})
 	close(stop)
 	if err != nil {
 		sp.Fail(label)

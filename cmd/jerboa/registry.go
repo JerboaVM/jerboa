@@ -381,10 +381,11 @@ A tag published for several platforms pulls the image for this host, or the
 one --platform names.
 
 A signed image is pulled only if its Sigstore signatures verify, signed by:
---identity, else the rule of the policy file (~/.jerboa/policy.json) for its
-namespace (official images under jerboa/ always have one), else the signer
-remembered for its repository, else the workflow the registry recorded as
-their uploader. The first pull of a repository that verifies remembers its
+the rule of the policy file (~/.jerboa/policy.json) for its namespace
+(official images under jerboa/ always have one), else the signer remembered
+for its repository, else the workflow the registry recorded as their
+uploader. --identity adds a signer the image must also be signed by; it
+never replaces a rule or a remembered signer. The first pull of a repository that verifies remembers its
 signer (~/.jerboa/signers.json): later pulls refuse another signer, or an
 unsigned image. --verify refuses unsigned images too. The check comes first:
 a pull that fails it downloads nothing and leaves the image store as it was.
