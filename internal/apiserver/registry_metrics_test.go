@@ -11,6 +11,7 @@ import (
 
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/metrics"
+	"github.com/AitorConS/jerboa/internal/registry/attest"
 	"github.com/AitorConS/jerboa/internal/registry/cas"
 	"github.com/AitorConS/jerboa/internal/registry/registrytest"
 )
@@ -42,6 +43,7 @@ func TestRegistryCountersFollowPushAndPull(t *testing.T) {
 	require.NoError(t, err)
 	e.s.recipes = blobs
 	e.s.registry = true
+	e.s.signing = attest.StoreIn(t.TempDir())
 
 	_, rpcErr = e.call("Image.Push", api.ImagePushParams{Reference: reg.Host() + "/alice/web:v1", Token: "t"})
 	require.NotNil(t, rpcErr)

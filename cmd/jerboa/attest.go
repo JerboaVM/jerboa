@@ -15,7 +15,6 @@ import (
 	"github.com/AitorConS/jerboa/internal/registry/attest"
 	"github.com/AitorConS/jerboa/internal/registry/client"
 	"github.com/AitorConS/jerboa/internal/registry/credentials"
-	"github.com/AitorConS/jerboa/internal/registry/imageindex"
 )
 
 // Images trusted publishers push from GitHub Actions are signed with
@@ -140,105 +139,37 @@ func unsigned(predicates []attest.Predicate, listed []client.AttestationRef, wor
 	return out
 }
 
-// verification is how a pull or verify checks an image's signatures.
-type verification struct {
-	// id is who must have signed; nil means the workflow the registry
-	// recorded for each attestation.
-	id *attest.Identity
-	// source says where id comes from, for messages.
-	source string
-	// required fails an image without signatures.
-	required bool
-	// remember records the signer once it verifies.
-	remember bool
+// signingStore is where this client keeps the policy, the remembered
+// signers and the Sigstore cache; the daemon checks pulls from the same one.
+func signingStore() attest.Store {
+	return attest.Store{Policy: policyPath(), Signers: signersPath(), SigstoreCache: sigstoreCacheDir()}
 }
 
-// verificationFor returns how ref is checked: against --identity, the
-// policy's rule for its namespace (official images always have one), or the
-// signer remembered for its repository, all required; otherwise against the
-// registry's record, required only with verify, and remembered.
-func verificationFor(ref naming.ImageReference, identity string, verify bool) (verification, error) {
-	if identity != "" {
-		id, err := attest.ParseIdentity(identity)
-		if err != nil {
-			return verification{}, err
-		}
-		return verification{id: &id, source: "--identity", required: true}, nil
-	}
-	policy, err := attest.LoadPolicy(policyPath())
-	if err != nil {
-		return verification{}, err
-	}
-	id, ok, err := policy.For(ref.Registry, ref.Namespace)
-	if err != nil {
-		return verification{}, err
-	}
-	if ok {
-		return verification{id: &id, source: "the policy", required: true}, nil
-	}
-	signers, err := attest.LoadSigners(signersPath())
-	if err != nil {
-		return verification{}, err
-	}
-	if id, ok := signers.Get(ref); ok {
-		return verification{id: &id, source: "remembered", required: true}, nil
-	}
-	return verification{required: verify, remember: true}, nil
+// verificationFor returns the checks ref must pass (see
+// attest.Store.PullVerifications): --identity adds to the policy's rule and
+// the remembered signer, never replaces them.
+func verificationFor(ref naming.ImageReference, identity string, verify bool) ([]attest.Verification, error) {
+	return signingStore().PullVerifications(ref, identity, verify)
 }
 
-// verifySubject checks the signatures of subject, a recipe or index of the
-// repository ref names, as v says. It returns nil results for an unsigned
-// image v does not require signed.
-func verifySubject(ctx context.Context, out io.Writer, ref naming.ImageReference, subject string, v verification) ([]attest.Result, error) {
-	cl := client.New(ref.Registry)
-	d, err := cl.Discover(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if !d.Supports(client.FeatureAttestations) {
-		if v.required {
-			return nil, fmt.Errorf("%s does not store attestations, so %s cannot be verified", ref.Registry, ref)
-		}
-		return nil, nil
-	}
-	repo := ref.Registry + "/" + ref.Namespace + "/" + ref.Repository
-	// Unsigned and not required: nothing to verify, so no trusted root needed.
-	if !v.required {
-		list, err := cl.Attestations(ctx, d.CDN, ref.Namespace, ref.Repository, subject)
+// verifySubject checks the signatures of subject against every check (see
+// attest.Store.VerifySubject), and says on out when it starts remembering a
+// signer. The results are those of the first check that found signatures.
+func verifySubject(ctx context.Context, out io.Writer, ref naming.ImageReference, subject string, checks []attest.Verification) ([]attest.Result, error) {
+	var first []attest.Result
+	for _, v := range checks {
+		results, remembered, err := signingStore().VerifySubject(ctx, ref, subject, v)
 		if err != nil {
 			return nil, err
 		}
-		if len(list) == 0 {
-			return nil, nil
+		if remembered != nil {
+			fmt.Fprintf(out, "Remembering %s as the signer of %s: later pulls require it\n", termField(fmt.Sprint(*remembered)), attest.SubjectName(ref))
+		}
+		if first == nil {
+			first = results
 		}
 	}
-	trust, err := attest.LoadTrust(ctx, sigstoreCacheDir())
-	if err != nil {
-		return nil, err
-	}
-	results, err := attest.Check(ctx, cl, d.CDN, ref, subject, v.id, trust.Root)
-	switch {
-	case err == nil:
-	case v.source == "remembered":
-		return nil, fmt.Errorf("%s was signed by %s before, and %s is not: %w\nIf its publisher changed on purpose, run: jerboa registry signers forget %s", repo, v.id, ref, err, repo)
-	case v.id != nil:
-		return nil, fmt.Errorf("%s is not signed by %s (%s): %w", ref, v.id, v.source, err)
-	default:
-		return nil, fmt.Errorf("%s fails its signature check: %w", ref, err)
-	}
-	if v.remember {
-		signer := results[len(results)-1].Identity
-		signers, err := attest.LoadSigners(signersPath())
-		if err != nil {
-			return nil, err
-		}
-		if err := signers.Remember(ref, signer); err != nil {
-			return nil, err
-		}
-		signer.Ref = ""
-		fmt.Fprintf(out, "Remembering %s as the signer of %s: later pulls require it\n", termField(fmt.Sprint(signer)), repo)
-	}
-	return results, nil
+	return first, nil
 }
 
 // printVerified describes the attestations that verified.
@@ -259,11 +190,12 @@ func newRegistryVerifyCmd() *cobra.Command {
 		Short: "Check an image's Sigstore signatures, as a pull does",
 		Long: `Check an image's Sigstore signatures, as a pull does, without pulling it.
 
-The signer it must have is --identity, else the rule of the policy file
+The signer it must have is the rule of the policy file
 (~/.jerboa/policy.json) for the image's namespace, else the signer a pull
 remembered for the repository (~/.jerboa/signers.json), else the workflow the
 registry recorded as the uploader of each signature: a trusted publisher of
-the namespace. An identity is a GitHub repository, optionally narrowed to one
+the namespace. --identity adds a signer it must also have; it never replaces
+a rule or a remembered signer. An identity is a GitHub repository, optionally narrowed to one
 workflow and one ref:
 
   owner/repo
@@ -285,7 +217,9 @@ or the one --platform names.`,
 				return fmt.Errorf("verify: %w", err)
 			}
 			// Checking remembers nothing: only pulls do.
-			v.remember = false
+			for i := range v {
+				v[i].Remember = false
+			}
 			subject, err := resolveSubject(cmd.Context(), ref, platform)
 			if err != nil {
 				return fmt.Errorf("verify: %w", err)
@@ -359,32 +293,7 @@ publisher, or an unsigned image, is refused (~/.jerboa/signers.json).`,
 	return cmd
 }
 
-// resolveSubject returns the recipe ref names: its digest, or what its tag
-// names, choosing the platform's recipe from an index.
+// resolveSubject returns the recipe ref names (see attest.ResolveSubject).
 func resolveSubject(ctx context.Context, ref naming.ImageReference, platform string) (string, error) {
-	if ref.Digest != "" {
-		return ref.Digest, nil
-	}
-	cl := client.New(ref.Registry)
-	d, err := cl.Discover(ctx)
-	if err != nil {
-		return "", err
-	}
-	tag, err := cl.Tag(ctx, d.CDN, ref.Namespace, ref.Repository, ref.Tag)
-	if err != nil {
-		return "", err
-	}
-	if tag.Index == "" {
-		return tag.Recipe, nil
-	}
-	data, err := cl.Index(ctx, d.CDN, tag.Index)
-	if err != nil {
-		return "", err
-	}
-	ix, err := imageindex.Parse(data)
-	if err != nil {
-		return "", err
-	}
-	recipe, _, err := ix.Choose(platform)
-	return recipe, err
+	return attest.ResolveSubject(ctx, ref, platform)
 }

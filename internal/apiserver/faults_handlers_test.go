@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/AitorConS/jerboa/internal/api"
+	"github.com/AitorConS/jerboa/internal/registry/attest"
 	"github.com/AitorConS/jerboa/internal/registry/cas"
 	"github.com/AitorConS/jerboa/internal/snapshot"
 	"github.com/AitorConS/jerboa/internal/vm"
@@ -42,6 +43,7 @@ func fullEnv(t *testing.T) *faultEnv {
 	require.NoError(t, err)
 	e.s.recipes = blobs
 	e.s.registry = true
+	e.s.signing = attest.StoreIn(t.TempDir())
 	e.s.mgr = &snapshotMock{MockManager: e.mgr}
 	return e
 }
