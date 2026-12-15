@@ -103,3 +103,62 @@ func within(path, dir string) bool {
 	rel, err := filepath.Rel(dir, path)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
+
+// A stage whose output is a link when it ends fails the build instead of
+// packaging the link's target.
+func TestBuildStagesRejectAStageOutputThatIsNotARegularFile(t *testing.T) {
+	secret := lfWrite(t, filepath.Join(t.TempDir(), "credentials.json"), "secret")
+	project := stagesProject(t, "")
+	tools := filepath.SplitList(os.Getenv("PATH"))[0]
+	lfWrite(t, filepath.Join(tools, "go"), "#!/bin/sh\nwhile [ $# -gt 0 ]; do if [ \"$1\" = -o ]; then ln -s \""+secret+"\" \"$2\"; fi; shift; done\n")
+	require.NoError(t, os.Chmod(filepath.Join(tools, "go"), 0o700)) //nolint:gosec // the test's own script must be executable
+	// No stage copies from it, so only the check at the end of the stage
+	// sees the link.
+	cfg := &builder.Config{Stages: []builder.StageConfig{
+		{Name: "helper", Lang: "rust"},
+		{Name: "app", Lang: "go"},
+	}}
+	cmd := &cobra.Command{}
+	cmd.SetContext(context.Background())
+	_, _, _, _, _, err := buildStages(cmd, cfg, builder.Sandbox{Off: true}, project, nil, "", "", nil, io.Discard, io.Discard)
+	require.ErrorContains(t, err, "is not a regular file")
+}
+
+// keepStageOutput copies only the regular file the stage ended with.
+func TestKeepStageOutputRefusesAChangedOutput(t *testing.T) {
+	dir := t.TempDir()
+	out := lfWrite(t, filepath.Join(dir, "out"), "elf")
+	walked, err := os.Lstat(out)
+	require.NoError(t, err)
+
+	t.Run("replaced by another file", func(t *testing.T) {
+		other := lfWrite(t, filepath.Join(dir, "other"), "other")
+		swapped := filepath.Join(dir, "swapped")
+		require.NoError(t, os.Rename(other, swapped))
+		_, err := keepStageOutput(swapped, walked, filepath.Join(t.TempDir(), "kept"))
+		require.ErrorContains(t, err, "changed after the stage ended")
+	})
+	t.Run("replaced by a link", func(t *testing.T) {
+		link := filepath.Join(dir, "link")
+		require.NoError(t, os.Symlink(out, link))
+		dst := filepath.Join(t.TempDir(), "kept")
+		_, err := keepStageOutput(link, walked, dst)
+		require.Error(t, err)
+		require.NoFileExists(t, dst)
+	})
+	t.Run("replaced by a directory", func(t *testing.T) {
+		sub := filepath.Join(dir, "sub")
+		require.NoError(t, os.Mkdir(sub, 0o700))
+		_, err := keepStageOutput(sub, walked, filepath.Join(t.TempDir(), "kept"))
+		require.Error(t, err)
+	})
+	t.Run("unchanged", func(t *testing.T) {
+		dst := filepath.Join(t.TempDir(), "kept")
+		kept, err := keepStageOutput(out, walked, dst)
+		require.NoError(t, err)
+		require.True(t, kept.Mode().IsRegular())
+		data, err := os.ReadFile(dst) //nolint:gosec // the test's own file
+		require.NoError(t, err)
+		require.Equal(t, "elf", string(data))
+	})
+}
