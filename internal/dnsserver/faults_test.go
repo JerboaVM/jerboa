@@ -4,6 +4,7 @@ package dnsserver
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"fmt"
 	"net"
@@ -586,35 +587,98 @@ func TestFaults_OneGuestCannotStarveTheOthers(t *testing.T) {
 		"another guest's forwarded question was dropped")
 }
 
-// The forwarding slots: a source holds at most its share, every source
-// together at most the pool, and a slot given back is free again.
+// The forwarding slots: a source holds at most its share, and a slot given
+// back is free again. On a full pool a source holding fewer slots than the
+// busiest one takes the oldest of that one's slots, canceling its question.
 func TestTakeForwardLimits(t *testing.T) {
 	s := New(vmdns.NewResolver(vms{}), "")
-	var dones []func()
+	type held struct {
+		ctx  context.Context
+		done func()
+	}
+	var all []held
 	for range maxForwardsPerSource {
-		done, ok := s.takeForward("10.0.0.1")
+		ctx, done, ok := s.takeForward("10.0.0.1")
 		require.True(t, ok)
-		dones = append(dones, done)
+		all = append(all, held{ctx, done})
 	}
-	_, ok := s.takeForward("10.0.0.1")
+	_, _, ok := s.takeForward("10.0.0.1")
 	require.False(t, ok, "past the per-source share")
-	for i := 0; len(dones) < maxConcurrentForwards; i++ {
-		done, ok := s.takeForward(fmt.Sprintf("10.0.1.%d", i/maxForwardsPerSource))
+	for i := 0; len(all) < maxConcurrentForwards; i++ {
+		ctx, done, ok := s.takeForward(fmt.Sprintf("10.0.1.%d", i%(maxConcurrentForwards/2)))
 		require.True(t, ok)
-		dones = append(dones, done)
+		all = append(all, held{ctx, done})
 	}
-	_, ok = s.takeForward("10.0.2.1")
-	require.False(t, ok, "past the pool")
+	require.Len(t, s.fwd, maxConcurrentForwards) //nolint:testifylint // a channel's length, not a collection's
 
-	dones[0]()
-	done, ok := s.takeForward("10.0.0.1")
-	require.True(t, ok, "a slot given back is free again")
-	done()
-	for _, d := range dones[1:] {
-		d()
+	// A new source on a full pool: 10.0.0.1 holds the most and gives way.
+	_, done, ok := s.takeForward("10.0.2.1")
+	require.True(t, ok, "a new source is not kept out by a full pool")
+	require.ErrorIs(t, all[0].ctx.Err(), context.Canceled, "the busiest source's oldest question is canceled")
+	require.Len(t, s.fwdBySrc["10.0.0.1"], maxForwardsPerSource-1)
+	require.Len(t, s.fwd, maxConcurrentForwards) //nolint:testifylint // a channel's length, not a collection's
+	all[0].done()                                // its slot was handed on: giving it back changes nothing
+	require.Len(t, s.fwd, maxConcurrentForwards) //nolint:testifylint // a channel's length, not a collection's
+
+	// The new source keeps taking slots while another holds more than it,
+	// and is refused once none does.
+	for {
+		_, d, ok := s.takeForward("10.0.2.1")
+		if !ok {
+			break
+		}
+		defer d()
 	}
-	require.Empty(t, s.fwdBySrc)
-	require.Len(t, s.fwd, 0) //nolint:testifylint // a channel's length, not a collection's
+	require.Len(t, s.fwdBySrc["10.0.2.1"], maxForwardsPerSource/2)
+	require.Len(t, s.fwdBySrc["10.0.0.1"], maxForwardsPerSource/2)
+
+	done()
+	for _, h := range all[1:] {
+		h.done()
+	}
+}
+
+// A question whose slot goes to another source is dropped, like one that
+// found no slot, rather than answered NXDOMAIN, which the guest would cache.
+func TestForwardGivenUpIsDropped(t *testing.T) {
+	// An upstream that never answers keeps every question waiting.
+	silent, err := net.ListenPacket("udp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = silent.Close() })
+	s := New(vmdns.NewResolver(vms{}), silent.LocalAddr().String())
+
+	slow := question(t, "slow.example", dnsmessage.TypeA)
+	busy := make(chan error, maxForwardsPerSource)
+	for range maxForwardsPerSource {
+		go func() {
+			_, err := s.Answer(slow, "10.0.0.1")
+			busy <- err
+		}()
+	}
+	for i := 0; ; i++ {
+		s.fwdMu.Lock()
+		n := len(s.fwdBySrc["10.0.0.1"])
+		s.fwdMu.Unlock()
+		if n == maxForwardsPerSource {
+			break
+		}
+		require.Less(t, i, 500, "the busy source never held its share")
+		time.Sleep(5 * time.Millisecond)
+	}
+	// Fill the rest of the pool with sources holding one question each.
+	for i := 0; len(s.fwd) < maxConcurrentForwards; i++ {
+		_, done, ok := s.takeForward(fmt.Sprintf("10.0.1.%d", i))
+		require.True(t, ok)
+		t.Cleanup(done)
+	}
+	fresh := question(t, "example.com", dnsmessage.TypeA)
+	go func() { _, _ = s.Answer(fresh, "10.0.2.1") }()
+	select {
+	case err := <-busy:
+		require.ErrorIs(t, err, errForwardBusy)
+	case <-time.After(upstreamTimeout / 2):
+		t.Fatal("no question of the busiest source gave up its slot")
+	}
 }
 
 // The address cannot be bound: ListenAndServe says so instead of serving

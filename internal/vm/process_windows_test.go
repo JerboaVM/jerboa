@@ -31,6 +31,8 @@ func TestProcessIdentityOfThisProcess(t *testing.T) {
 	require.Contains(t, strings.ToLower(line), strings.ToLower(strings.TrimSuffix(filepath.Base(exe), ".exe")))
 	// This process was not started with a VM's API socket.
 	require.False(t, processIsNativeFCSupervisor(os.Getpid(), "no-such-vm"))
+	require.True(t, processOfThisUser(os.Getpid()))
+	require.False(t, processOfThisUser(0), "the idle process is not this user's")
 }
 
 func TestHostUsageOfThisProcess(t *testing.T) {

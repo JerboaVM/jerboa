@@ -17,7 +17,27 @@ func processOwnsVM(pid int, vmID string) bool { return processIsNativeFCSupervis
 
 func processIsNativeFCSupervisor(pid int, vmID string) bool {
 	data, err := darwinProcessCommand(pid)
-	return err == nil && nativeFCSupervisorCommand(data, vmID)
+	if err != nil {
+		return false
+	}
+	uid, command, ok := splitUIDCommand(data)
+	return ok && uid == os.Getuid() && nativeFCSupervisorCommand(command, vmID)
+}
+
+// splitUIDCommand splits a "uid command" line as ps prints it. The daemon
+// starts its supervisors as its own user, so the uid is checked along with
+// the command: a process of another user with the same arguments is not one
+// of them.
+func splitUIDCommand(line []byte) (int, []byte, bool) {
+	uidField, command, ok := bytes.Cut(bytes.TrimSpace(line), []byte(" "))
+	if !ok {
+		return 0, nil, false
+	}
+	uid, err := strconv.Atoi(string(uidField))
+	if err != nil {
+		return 0, nil, false
+	}
+	return uid, bytes.TrimLeft(command, " "), true
 }
 
 // nativeFCSupervisorCommand matches a booting supervisor (with a config file)
@@ -35,14 +55,14 @@ func nativeFCSupervisorCommand(data []byte, vmID string) bool {
 func findNativeFCSupervisor(vmID string) int {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/bin/ps", "-axww", "-o", "pid=,command=")
+	cmd := exec.CommandContext(ctx, "/bin/ps", "-axww", "-o", "pid=,uid=,command=")
 	cmd.Env = childproc.Minimal()
 	out, err := cmd.Output()
 	if err != nil {
 		return 0
 	}
 	for _, line := range bytes.Split(out, []byte("\n")) {
-		pidField, command, ok := bytes.Cut(bytes.TrimSpace(line), []byte(" "))
+		pidField, rest, ok := bytes.Cut(bytes.TrimSpace(line), []byte(" "))
 		if !ok {
 			continue
 		}
@@ -50,7 +70,8 @@ func findNativeFCSupervisor(vmID string) int {
 		if err != nil || pid == os.Getpid() {
 			continue
 		}
-		if nativeFCSupervisorCommand(command, vmID) {
+		uid, command, ok := splitUIDCommand(rest)
+		if ok && uid == os.Getuid() && nativeFCSupervisorCommand(command, vmID) {
 			return pid
 		}
 	}
@@ -60,7 +81,7 @@ func findNativeFCSupervisor(vmID string) int {
 func darwinProcessCommand(pid int) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/bin/ps", "-ww", "-p", strconv.Itoa(pid), "-o", "command=")
+	cmd := exec.CommandContext(ctx, "/bin/ps", "-ww", "-p", strconv.Itoa(pid), "-o", "uid=,command=")
 	cmd.Env = childproc.Minimal()
 	return cmd.Output()
 }
