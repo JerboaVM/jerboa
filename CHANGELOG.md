@@ -77,6 +77,17 @@ upgraded in place: their history is in the git history of this file.
   written with another spelling of a registry are read under the canonical
   one.
 
+### Security
+
+- **A `copy_from` artifact of a multi-stage build is the file its stage
+  produced.** When a compiled stage that a later stage copies from ends, the
+  build checks that its output is a regular file and copies it to a private
+  temporary file outside the project, which `copy_from` then packages. A
+  later stage that writes the same path (every Go stage writes
+  `.jerboa-build-binary`) or replaces it no longer changes what is copied:
+  before, `copy_from` of an earlier Go stage got the last Go stage's
+  binary.
+
 ## [0.1.1] - 2026-12-13
 
 ### Added
