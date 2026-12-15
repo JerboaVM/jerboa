@@ -31,10 +31,28 @@ type TrustedImageFunc func(path, digest string) bool
 // disk_size), which only changes the length of a sparse file. On any error
 // dst is removed.
 func prepareBootDisk(dst, src, digest string, minSize int64, trusted TrustedImageFunc) error {
+	return prepareBootDiskOwned(dst, src, nil, digest, minSize, trusted)
+}
+
+// prepareBootDiskOwned is prepareBootDisk for an image that, when owner is
+// set, must still be a regular file owned by that local user: it is opened
+// and checked here, and the boot disk is copied from the open file.
+func prepareBootDiskOwned(dst, src string, owner *uint32, digest string, minSize int64, trusted TrustedImageFunc) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return fmt.Errorf("create boot disk dir: %w", err)
 	}
-	method, err := diskclone.Clone(dst, src)
+	var method diskclone.Method
+	var err error
+	if owner != nil {
+		var f *os.File
+		if f, err = openOwnedImage(src, *owner); err != nil {
+			return fmt.Errorf("open boot image: %w", err)
+		}
+		method, err = diskclone.CloneFile(dst, f)
+		_ = f.Close()
+	} else {
+		method, err = diskclone.Clone(dst, src)
+	}
 	if err != nil {
 		return fmt.Errorf("create boot disk: %w", err)
 	}

@@ -99,9 +99,56 @@ func SparseCopy(dst, src string) (err error) {
 		return fmt.Errorf("diskclone: open %s: %w", src, err)
 	}
 	defer func() { _ = in.Close() }()
+	return sparseCopyFrom(dst, in)
+}
+
+// CloneFile is Clone from a file the caller has open, so the copy is made from
+// exactly the file the caller checked, whatever its name points to by then.
+// src must be a regular file opened for reading; it is not closed.
+func CloneFile(dst string, src *os.File) (method Method, err error) {
+	st, err := src.Stat()
+	if err != nil {
+		return "", fmt.Errorf("diskclone: stat %s: %w", src.Name(), err)
+	}
+	if !st.Mode().IsRegular() {
+		return "", fmt.Errorf("diskclone: %s is not a regular file", src.Name())
+	}
+	if d, lerr := os.Lstat(dst); lerr == nil && os.SameFile(d, st) {
+		return "", fmt.Errorf("diskclone: %s is the source itself", dst)
+	}
+	defer func() {
+		if err != nil {
+			_ = os.Remove(dst)
+		}
+	}()
+	if err := os.Remove(dst); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("diskclone: remove stale %s: %w", dst, err)
+	}
+	if tryCloneFile(dst, src) {
+		if err := os.Chmod(dst, 0o600); err != nil {
+			return "", fmt.Errorf("diskclone: chmod %s: %w", dst, err)
+		}
+		return MethodClone, nil
+	}
+	if err := sparseCopyFrom(dst, src); err != nil {
+		return "", err
+	}
+	return MethodSparseCopy, nil
+}
+
+// tryCloneFile is the platform's copy-on-write clone from an open file; a
+// variable so tests can take it away.
+var tryCloneFile = cloneOpenFile
+
+// sparseCopyFrom is SparseCopy from the open file in.
+func sparseCopyFrom(dst string, in *os.File) (err error) {
+	src := in.Name()
 	st, err := in.Stat()
 	if err != nil {
 		return fmt.Errorf("diskclone: stat %s: %w", src, err)
+	}
+	if !st.Mode().IsRegular() {
+		return fmt.Errorf("diskclone: %s is not a regular file", src)
 	}
 	// Create dst afresh: O_EXCL refuses a file or symlink planted at the path
 	// between the remove and the open, so the copy never writes through it.

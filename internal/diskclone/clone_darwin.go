@@ -17,3 +17,12 @@ func cloneFile(dst, src string) bool {
 	}
 	return true
 }
+
+// cloneOpenFile is cloneFile from an open source file (fclonefileat).
+func cloneOpenFile(dst string, in *os.File) bool {
+	if err := unix.Fclonefileat(int(in.Fd()), unix.AT_FDCWD, dst, 0); err != nil { //nolint:gosec // fds fit in int
+		_ = os.Remove(dst)
+		return false
+	}
+	return true
+}

@@ -19,6 +19,39 @@ upgraded in place: their history is in the git history of this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **Spark 0.3.0.** The release ships Spark 0.3.0 (`spark.lock`), which
+  shares host folders live (`shared_folders`) and writes out a guest's last
+  console output when its VM ends.
+- **One spelling for each registry.** A registry in an image reference or a
+  rule of `~/.jerboa/policy.json` is read in a single canonical form:
+  lowercase, without a trailing dot and without the `:443` port, so every
+  spelling of a registry is held to the same signing rules and remembered
+  signers. A port written with leading zeros, out of range or followed by
+  anything else is refused instead of read as another registry. **An
+  existing rule in `policy.json` with such a registry now makes the policy
+  fail to load**, and every pull and `jerboa registry verify` fails until it
+  is fixed; the error names the file and the rule. Write the registry as
+  `host` or `host:port` with the port in plain decimal (`localhost:8787`,
+  not `localhost:08787`).
+- **Remembered signers survive concurrent pulls.** `~/.jerboa/signers.json`
+  is now read, changed and written under a lock (`signers.json.lock` beside
+  it), so two pulls at once keep both of the signers they remember. When
+  two first pulls of one repository are signed by different workflows, the
+  first to finish is remembered and the other pull fails, pointing at
+  `jerboa registry signers forget`. Entries
+  written with another spelling of a registry are read under the canonical
+  one.
+- **A VM run from an image path checks that file again on every start.**
+  When another local user runs a VM from a disk image path, the daemon
+  records that user and, on each start, opens the path without following a
+  final symlink, checks that it is still a regular file the user owns, and
+  copies the boot disk from that open file. A start whose file no longer
+  qualifies fails with `image path ... is no longer owned by the user who
+  ran the VM` (or the open error). VMs run by root or the daemon's own user,
+  and VMs created before this version, are unchanged.
+
 ### Added
 
 - **Host folders, copied: `jerboa run -v ./dir:/path:copy`.** The folder is
@@ -55,31 +88,6 @@ upgraded in place: their history is in the git history of this file.
   and records it beside the volume, so later runs leave the data alone. The
   passwords are not in the VM's environment, `jerboa inspect`, the daemon's
   logs or any command line; PostgreSQL gets only a SCRAM-SHA-256 verifier.
-
-### Changed
-
-- **Spark 0.3.0.** The release ships Spark 0.3.0 (`spark.lock`), which
-  shares host folders live (`shared_folders`) and writes out a guest's last
-  console output when its VM ends.
-- **One spelling for each registry.** A registry in an image reference or a
-  rule of `~/.jerboa/policy.json` is read in a single canonical form:
-  lowercase, without a trailing dot and without the `:443` port, so every
-  spelling of a registry is held to the same signing rules and remembered
-  signers. A port written with leading zeros, out of range or followed by
-  anything else is refused instead of read as another registry. **An
-  existing rule in `policy.json` with such a registry now makes the policy
-  fail to load**, and every pull and `jerboa registry verify` fails until it
-  is fixed; the error names the file and the rule. Write the registry as
-  `host` or `host:port` with the port in plain decimal (`localhost:8787`,
-  not `localhost:08787`).
-- **Remembered signers survive concurrent pulls.** `~/.jerboa/signers.json`
-  is now read, changed and written under a lock (`signers.json.lock` beside
-  it), so two pulls at once keep both of the signers they remember. When
-  two first pulls of one repository are signed by different workflows, the
-  first to finish is remembered and the other pull fails, pointing at
-  `jerboa registry signers forget`. Entries
-  written with another spelling of a registry are read under the canonical
-  one.
 
 ### Security
 

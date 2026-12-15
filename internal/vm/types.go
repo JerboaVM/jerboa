@@ -155,6 +155,11 @@ type Config struct {
 	ImageKernel string `json:"image_kernel,omitempty"`
 	// ImagePath is the raw disk image containing the kernel and application.
 	ImagePath string
+	// ImageOwner, when set, is the local user a client-supplied ImagePath
+	// was accepted for. Every start opens the path afresh without following
+	// a final symlink, checks that the open file is a regular file that user
+	// still owns, and copies the boot disk from that open file.
+	ImageOwner *uint32 `json:"image_owner,omitempty"`
 	// ImageRef is the image reference the VM was created from (e.g.
 	// "flaskapp:latest"), preserved for display. Empty when the VM was started
 	// from a raw ImagePath with no registered image.
