@@ -146,6 +146,12 @@ project markers (go.mod, package.json, etc.).`,
 				if err != nil {
 					return err
 				}
+				// Every step of the build writes to the project directory
+				// it started with.
+				sandbox, err = sandbox.PinProject(srcPath)
+				if err != nil {
+					return fmt.Errorf("build: %w", err)
+				}
 				fmt.Fprintln(cmd.ErrOrStderr(), describeBuildSandbox(cfg, sandbox))
 			}
 

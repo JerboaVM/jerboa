@@ -3,7 +3,6 @@ package builder
 import (
 	"os"
 	"os/exec"
-	"strings"
 	"sync"
 )
 
@@ -22,21 +21,17 @@ func seatbeltAvailable() bool {
 	return seatbeltProbe.ok
 }
 
-// confine runs the step under sandbox-exec. It may write to its private
-// temporary directory and to the per-user cache directory under
-// /var/folders that Apple's developer tools use (DARWIN_USER_CACHE_DIR).
+// confine runs the step under sandbox-exec. Besides the project and its
+// caches, it may write only to its private temporary directory: the
+// per-user DARWIN_USER_CACHE_DIR is shared by every project and by the
+// user's own builds, so Clang's module cache, the one Apple tools need
+// there, is pointed at a cache of the project's own (toolCaches).
 func confine(st Step, tmp string, sockets []string, name string, args []string) ([]string, bool) {
 	if !seatbeltAvailable() {
 		return nil, false
 	}
 	home, _ := os.UserHomeDir()
-	scratch := []string{tmp}
-	if out, err := exec.Command("/usr/bin/getconf", "DARWIN_USER_CACHE_DIR").Output(); err == nil { //nolint:noctx // a fixed query
-		if d := strings.TrimSpace(string(out)); d != "" {
-			scratch = append(scratch, d)
-		}
-	}
-	profile := seatbeltProfile(st, hiddenPaths(home, st), scratch, sockets)
+	profile := seatbeltProfile(st, hiddenPaths(home, st), []string{tmp}, sockets)
 	return append([]string{sandboxExec, "-p", profile, name}, args...), true
 }
 

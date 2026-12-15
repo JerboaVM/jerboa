@@ -91,6 +91,18 @@ upgraded in place: their history is in the git history of this file.
   `.jerboa-build-binary`) or replaces it no longer changes what is copied:
   before, `copy_from` of an earlier Go stage got the last Go stage's
   binary.
+- **Build steps keep to the directories they were given.** On macOS a
+  confined step can no longer remove, move or replace the project
+  directory, its caches or its `TMPDIR` themselves, and every step checks
+  that the project is still the directory the build started with and that
+  each cache is a directory of its own; a link in a cache's place fails
+  the build. Confined steps cannot write the
+  project's `.git`, and on macOS they no longer write to the per-user
+  `DARWIN_USER_CACHE_DIR`: Clang's and Swift's module cache is the
+  project's own (`CLANG_MODULE_CACHE_PATH`). The cargo registry
+  credentials copied into a project's cache are removed when each step
+  ends, and the copy replaces a link at its name instead of writing
+  through it.
 
 ## [0.1.1] - 2026-12-13
 

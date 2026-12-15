@@ -357,19 +357,29 @@ Build driver behavior to know:
   on macOS. A confined step reads the host but writes only to the project
   directory, a private temporary directory (`TMPDIR`) and caches that belong
   to Jerboa, not the tools' own: `npm`, `node-gyp`, `pip`, `go-build`,
-  `go-mod`, `cargo` and `xdg` under
+  `go-mod`, `cargo`, `xdg` and `clang-modules` under
   `<user cache dir>/jerboa/build-sandbox/<project>/`, where `<project>` is
   derived from the project's real path (symlinks resolved) and directory
   (one created where a removed project was gets fresh caches; caches not
   used for 30 days are removed by the next build), and where the
   tools are pointed with `npm_config_cache`, `npm_config_devdir`,
-  `PIP_CACHE_DIR`, `GOCACHE`, `GOMODCACHE`, `CARGO_HOME` and
-  `XDG_CACHE_HOME`. Each project has caches of its own, so one project's
+  `PIP_CACHE_DIR`, `GOCACHE`, `GOMODCACHE`, `CARGO_HOME`, `XDG_CACHE_HOME`
+  and `CLANG_MODULE_CACHE_PATH` (on macOS, steps do not write to the
+  per-user `DARWIN_USER_CACHE_DIR`). Each project has caches of its own, so one project's
   build scripts cannot alter the modules or crates another project's build
   compiles. Your `~/.npm`, `~/.cargo` and Go caches are therefore neither
   written nor reused (the first confined build of each project downloads
   again), and your cargo configuration and registry credentials are copied
-  in. A project's caches stay until you delete them. It cannot
+  in for each step and the credentials removed when it ends. A project's
+  caches stay until you delete them. A step cannot remove, move or replace
+  the project directory, its caches or its `TMPDIR` themselves (on macOS).
+  Before each step the build checks that the project is still the
+  directory it started with (if not, the build fails with `did a build
+  step replace it?`) and that each cache is a directory of its own: a cache
+  a step removed is created again, and a link or a file in a cache's place
+  fails the build with `is not a directory`; delete it and build again.
+  Steps cannot write the project's `.git` (on Linux, only when it exists
+  before the build), whose hooks and configuration git runs on the host. It cannot
   connect to the daemon's or the VMs' control sockets, and it cannot read `~/.jerboa`, `~/.aws`,
   `~/.azure`, `~/.config/gcloud`, `~/.kube`, `~/.docker`, `~/.gnupg`,
   `~/.config/gh`, `~/.config/hub`, `~/.vault-token`, `~/.terraform.d` or
