@@ -214,8 +214,14 @@ installer (this deliberately fails for an unstapled or ad-hoc artifact):
 python3 scripts/verify-macos-distribution.py \
   dist/macos-distribution/v1.2.3/jerboa-1.2.3-macos-arm64-signed \
   --mode release \
+  --team-id TEAMID \
   --installer-pkg dist/macos-distribution/v1.2.3/jerboa-1.2.3-macos-arm64.pkg
 ```
+
+`--team-id` is required in release mode: it is the Apple Team ID of the
+identities above, and every Mach-O (its `TeamIdentifier` and Developer ID
+Application authority) and the installer's leaf certificate (its Developer
+ID Installer) must name it. A Developer ID of any other team is refused.
 
 Release verification expands the installer without installing it and compares
 every payload path, byte hash and file mode with the already verified signed

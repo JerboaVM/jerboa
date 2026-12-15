@@ -338,5 +338,57 @@ class SigningMetadataTests(unittest.TestCase):
             self.assertIn(f"{hashlib.sha256(manifest.encode()).hexdigest()}  distribution-manifest.json\n", sums)
 
 
+class ReleaseSignerTests(unittest.TestCase):
+    TEAM = "ABCDE12345"
+
+    @staticmethod
+    def codesign(authority, team):
+        return ("Executable=/x/bin/jerboa\nIdentifier=jerboa\nFormat=Mach-O thin (arm64)\n"
+                f"Authority={authority}\nAuthority=Developer ID Certification Authority\n"
+                f"Authority=Apple Root CA\nTeamIdentifier={team}\nRuntime Version=26.0.0\n")
+
+    @staticmethod
+    def pkgutil(leaf):
+        return ("Package \"jerboa.pkg\":\n   Status: signed by a developer certificate issued by Apple for distribution\n"
+                "   Notarization: trusted by the Apple notary service\n   Certificate Chain:\n"
+                f"    1. {leaf}\n       Expires: 2031-01-01 00:00:00 +0000\n"
+                "    2. Developer ID Certification Authority\n    3. Apple Root CA\n")
+
+    def test_release_requires_a_team_id(self):
+        for argv in (["bundle", "--mode", "release"], ["bundle", "--mode", "release", "--team-id", "abcde12345"],
+                     ["bundle", "--mode", "release", "--team-id", "ABCDE1234"],
+                     ["bundle", "--mode", "release", "--team-id", "ABCDE12345X"]):
+            with self.subTest(argv=argv), self.assertRaisesRegex(SystemExit, "requires --team-id"):
+                VERIFY.main(argv)
+
+    def test_macho_must_be_signed_by_the_named_team(self):
+        own = f"Developer ID Application: Jerboa ({self.TEAM})"
+        VERIFY.check_release_signer("bin/jerboa", self.codesign(own, self.TEAM), self.TEAM)
+        for authority, team in (("Developer ID Application: Other Corp (ZZZZZ99999)", "ZZZZZ99999"),
+                                (own, "ZZZZZ99999"),
+                                ("Developer ID Application: Other Corp (ZZZZZ99999)", self.TEAM),
+                                (f"Apple Development: Jerboa ({self.TEAM})", self.TEAM),
+                                (f"Developer ID Application: Jerboa ({self.TEAM}) x", self.TEAM)):
+            with self.subTest(authority=authority, team=team), self.assertRaisesRegex(SystemExit, f"team {self.TEAM}"):
+                VERIFY.check_release_signer("bin/jerboa", self.codesign(authority, team), self.TEAM)
+        with self.assertRaisesRegex(SystemExit, "nobody"):
+            VERIFY.check_release_signer("bin/jerboa", "Signature=adhoc\nTeamIdentifier=not set\n", self.TEAM)
+
+    def test_installer_must_be_signed_by_the_named_team(self):
+        VERIFY.check_installer_signer(self.pkgutil(f"Developer ID Installer: Jerboa ({self.TEAM})"), self.TEAM)
+        for leaf in ("Developer ID Installer: Other Corp (ZZZZZ99999)",
+                     f"Developer ID Application: Jerboa ({self.TEAM})",
+                     f"Developer ID Installer: Jerboa ({self.TEAM}) extra"):
+            with self.subTest(leaf=leaf), self.assertRaisesRegex(SystemExit, f"team {self.TEAM}"):
+                VERIFY.check_installer_signer(self.pkgutil(leaf), self.TEAM)
+        # Only the leaf counts, not a later line that names the team.
+        chain = self.pkgutil("Developer ID Installer: Other Corp (ZZZZZ99999)") + \
+            f"    4. Developer ID Installer: Jerboa ({self.TEAM})\n"
+        with self.assertRaisesRegex(SystemExit, "Other Corp"):
+            VERIFY.check_installer_signer(chain, self.TEAM)
+        with self.assertRaisesRegex(SystemExit, "no certificate"):
+            VERIFY.check_installer_signer("Status: no signature\n", self.TEAM)
+
+
 if __name__ == "__main__":
     unittest.main()
