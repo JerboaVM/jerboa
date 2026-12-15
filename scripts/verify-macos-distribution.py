@@ -10,6 +10,7 @@ import os
 import pathlib
 import platform
 import plistlib
+import re
 import shutil
 import stat
 import subprocess
@@ -20,6 +21,8 @@ import tempfile
 MACHO = ("bin/jerboa", "bin/jerboad", "bin/spark", "bin/burrow")
 # Every executable is self-contained: it links only the system.
 ALLOWED_PREFIXES = ("/usr/lib/", "/System/Library/")
+# An Apple Developer Team ID: ten upper-case letters and digits.
+TEAM_ID = re.compile(r"[A-Z0-9]{10}")
 
 
 def run(*argv: str, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -166,6 +169,39 @@ def signature_kind(path: pathlib.Path) -> str:
     return "unknown"
 
 
+def signing_team(codesign_output: str) -> tuple[str, str]:
+    """The TeamIdentifier and the leaf Authority of `codesign -dv` output."""
+    team = authority = ""
+    for line in codesign_output.splitlines():
+        if line.startswith("TeamIdentifier=") and not team:
+            team = line.split("=", 1)[1].strip()
+        if line.startswith("Authority=") and not authority:
+            authority = line.split("=", 1)[1].strip()
+    return team, authority
+
+
+def check_release_signer(relative: str, codesign_output: str, team_id: str) -> None:
+    """Refuse a Mach-O that is not signed by team_id's Developer ID Application."""
+    team, authority = signing_team(codesign_output)
+    if team != team_id or not (authority.startswith("Developer ID Application:")
+                               and authority.endswith(f"({team_id})")):
+        raise SystemExit(f"release requires the Developer ID Application of team {team_id}: "
+                         f"{relative} is signed by {authority or 'nobody'} (team {team or 'none'})")
+
+
+def check_installer_signer(signature: str, team_id: str) -> None:
+    """Refuse an installer whose leaf certificate is not team_id's Developer ID Installer."""
+    leaf = ""
+    for line in signature.splitlines():
+        match = re.match(r"\s*1\.\s+(.*\S)\s*$", line)
+        if match:
+            leaf = match.group(1)
+            break
+    if not (leaf.startswith("Developer ID Installer:") and leaf.endswith(f"({team_id})")):
+        raise SystemExit(f"installer is not signed by the Developer ID Installer of team {team_id}: "
+                         f"{leaf or 'no certificate'}")
+
+
 def entitlements(path: pathlib.Path) -> dict:
     result = run("codesign", "-d", "--entitlements", ":-", str(path), check=False)
     start = result.stdout.find("<?xml")
@@ -174,12 +210,19 @@ def entitlements(path: pathlib.Path) -> dict:
     return plistlib.loads(result.stdout[start:].encode())
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=pathlib.Path)
     parser.add_argument("--mode", choices=("adhoc", "release"), default="adhoc")
     parser.add_argument("--installer-pkg", type=pathlib.Path)
-    args = parser.parse_args()
+    parser.add_argument("--team-id", default="",
+                        help="Apple Team ID whose Developer ID must sign every Mach-O and the installer "
+                             "(required with --mode release)")
+    args = parser.parse_args(argv)
+    # Any team can buy a Developer ID: release verification names the one
+    # that must have signed.
+    if args.mode == "release" and not TEAM_ID.fullmatch(args.team_id):
+        raise SystemExit("release verification requires --team-id with the 10-character Apple Team ID")
     if platform.system() != "Darwin" or platform.machine() != "arm64":
         raise SystemExit("verification requires macOS ARM64")
 
@@ -201,6 +244,8 @@ def main() -> None:
             kind = signature_kind(path)
             if args.mode == "release" and kind != "developer-id":
                 raise SystemExit(f"release requires Developer ID signature: {relative} ({kind})")
+            if args.mode == "release":
+                check_release_signer(relative, run("codesign", "-dv", "--verbose=4", str(path)).stdout, args.team_id)
             if args.mode == "adhoc" and kind not in ("adhoc", "developer-id"):
                 raise SystemExit(f"unrecognized signature: {relative}")
             for dependency in dependencies(path):
@@ -230,6 +275,7 @@ def main() -> None:
             signature = run("pkgutil", "--check-signature", str(args.installer_pkg)).stdout
             if "Developer ID Installer:" not in signature:
                 raise SystemExit("installer is not signed by Developer ID Installer")
+            check_installer_signer(signature, args.team_id)
             run("xcrun", "stapler", "validate", str(args.installer_pkg))
             run("spctl", "--assess", "--type", "install", "--verbose=2", str(args.installer_pkg))
             expanded = pathlib.Path(temporary) / "expanded-pkg"

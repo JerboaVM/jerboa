@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -584,7 +585,7 @@ Examples:
 				return fmt.Errorf("pkg from-docker: package %s:%s already exists (remove it first)", name, version)
 			}
 
-			fmt.Fprintf(cmd.ErrOrStderr(), "Extracting %s and its library closure from Docker image %s...\n", filePath, dockerImage)
+			fmt.Fprintf(cmd.ErrOrStderr(), "Extracting %s and its library closure from Docker image %s...\n", termField(filePath), termField(dockerImage))
 			files, cleanup, err := pkg.FromDocker(dockerImage, filePath, libs, platform)
 			if err != nil {
 				return fmt.Errorf("pkg from-docker: %w", err)
@@ -615,7 +616,7 @@ Examples:
 			}
 
 			fmt.Fprintf(cmd.OutOrStdout(), "Package %s:%s created from Docker image %s (%d files).\n",
-				name, version, dockerImage, len(files))
+				termField(name), termField(version), termField(dockerImage), len(files))
 			return nil
 		},
 	}
@@ -651,13 +652,22 @@ func deriveDockerProgram(cmd *cobra.Command, dockerImage string) (string, error)
 	if err != nil {
 		return "", err
 	}
-	fmt.Fprintf(cmd.ErrOrStderr(), "Derived program from image config: %s", resolved)
-	if args := cfg.ProgramArgs(); len(args) > 0 {
-		fmt.Fprintf(cmd.ErrOrStderr(), " (image args: %v — pass them via [program] args at build time)", args)
-	}
-	fmt.Fprintln(cmd.ErrOrStderr())
-
+	printDerivedProgram(cmd.ErrOrStderr(), resolved, cfg.ProgramArgs())
 	return resolved, nil
+}
+
+// printDerivedProgram reports the program read from the image config. Its
+// Entrypoint and Cmd are the image author's, so each is printed clean.
+func printDerivedProgram(w io.Writer, resolved string, args []string) {
+	fmt.Fprintf(w, "Derived program from image config: %s", termField(resolved))
+	if len(args) > 0 {
+		clean := make([]string, len(args))
+		for i, a := range args {
+			clean[i] = termField(a)
+		}
+		fmt.Fprintf(w, " (image args: %v — pass them via [program] args at build time)", clean)
+	}
+	fmt.Fprintln(w)
 }
 
 func newPkgPushCmd() *cobra.Command {
