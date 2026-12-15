@@ -651,6 +651,7 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 	s.resourceMu.Lock()
 	defer s.resourceMu.Unlock()
 	imagePath := p.ImagePath
+	var imageOwner *uint32
 	imageDigest := ""
 	var resolvedManifest *image.Manifest
 	if p.Image != "" {
@@ -685,6 +686,7 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 			return nil, &api.RPCError{Code: -32602, Message: err.Error()}
 		}
 		imagePath = checked
+		imageOwner = hostImageOwner(ctx)
 		if err := rejectELFImage(imagePath); err != nil {
 			return nil, &api.RPCError{Code: -32602, Message: err.Error()}
 		}
@@ -886,6 +888,7 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 		EmulateX86:     p.EmulateX86,
 		Architecture:   architecture,
 		ImagePath:      imagePath,
+		ImageOwner:     imageOwner,
 		ImageDigest:    imageDigest,
 		ImageKernel:    image.KernelJerboa,
 		MinDiskSize:    minDiskSize,

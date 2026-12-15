@@ -62,6 +62,21 @@ func checkHostImagePath(ctx context.Context, p string) (string, error) {
 	return real, nil
 }
 
+// callerUIDOf is callerUID; tests stand in a caller of another user.
+var callerUIDOf = callerUID
+
+// hostImageOwner is the user a checked image path must stay owned by: the
+// local caller, unless it is root or the daemon's own user, who may boot any
+// file. Every start checks the file again (vm.Config.ImageOwner), so the path
+// cannot be pointed at another user's file after this check.
+func hostImageOwner(ctx context.Context) *uint32 {
+	uid, ok := callerUIDOf(ctx)
+	if !ok || uid == 0 || uid == uint32(os.Getuid()) { //nolint:gosec // uids fit in 32 bits
+		return nil
+	}
+	return &uid
+}
+
 // rejectELFImage refuses a client-supplied image path that is an ELF binary
 // rather than a disk image, for every client (jerboa run, compose, Desktop):
 // booting one fails late and obscurely. A file that cannot be read is left

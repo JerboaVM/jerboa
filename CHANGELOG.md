@@ -19,6 +19,17 @@ upgraded in place: their history is in the git history of this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **A VM run from an image path checks that file again on every start.**
+  When another local user runs a VM from a disk image path, the daemon
+  records that user and, on each start, opens the path without following a
+  final symlink, checks that it is still a regular file the user owns, and
+  copies the boot disk from that open file. A start whose file no longer
+  qualifies fails with `image path ... is no longer owned by the user who
+  ran the VM` (or the open error). VMs run by root or the daemon's own user,
+  and VMs created before this version, are unchanged.
+
 ### Added
 
 - **Host folders, copied: `jerboa run -v ./dir:/path:copy`.** The folder is
