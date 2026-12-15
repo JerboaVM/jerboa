@@ -175,9 +175,18 @@ By default a guest reaches the public Internet and nothing nearer:
 - **Allowed:** TCP and UDP to public IPv4 addresses, and external DNS through
   the daemon's resolver (`1.1.1.1:53`, or `JERBOA_DNS_UPSTREAM`; an empty value
   leaves guests without external DNS).
-- **Refused:** the host itself (its loopback, through the guest's gateway) and
-  private (`10/8`, `172.16/12`, `192.168/16`), shared (`100.64/10`),
-  link-local (`169.254/16`), multicast and reserved addresses.
+- **Refused:** the host itself (its loopback, through the guest's gateway,
+  and every address of its own interfaces, public ones included, with their
+  subnets' broadcast addresses) and private (`10/8`, `172.16/12`,
+  `192.168/16`), shared (`100.64/10`), link-local (`169.254/16`), "this
+  network" (`0/8`), IETF and documentation (`192.0.0/24`, `192.0.2/24`,
+  `198.51.100/24`, `203.0.113/24`), benchmarking (`198.18/15`), 6to4 relay
+  (`192.88.99/24`), multicast, reserved (`240/4`) and broadcast addresses.
+
+The daemon applies this list on named networks; it re-reads the host's
+interface addresses at most a second apart, so an address the host gains is
+refused within a second. A VM on no named network has the policy enforced by
+Spark itself.
 
 Joining a named network adds
 communication and service DNS inside that network; names of the network are

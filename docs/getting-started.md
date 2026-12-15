@@ -490,7 +490,9 @@ name on a shared network, not through a port published on the host. Hosts
 outside reach guests only through published ports.
 
 By default a guest opens connections to public addresses only: the host, its
-gateway included, and private, shared and link-local addresses are refused, so
+gateway included, and private, shared, link-local and other special-purpose
+addresses are refused (on a named network the daemon also refuses the host's
+own public addresses; a VM on no named network follows Spark's policy), so
 the LAN, VPNs, Docker networks and cloud metadata endpoints are out of reach.
 Start the daemon with `--spark-security POLICY.json` to replace that default;
 the policy format is described in

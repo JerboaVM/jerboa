@@ -59,6 +59,16 @@ upgraded in place: their history is in the git history of this file.
   for the Spark supervisor of a VM after a restart, it now takes only a
   process running as its own user, not any process started with the VM's
   socket on its command line.
+- **The default outbound policy keeps guests off the host's own public
+  addresses.** This covers VMs on a named network, where the daemon
+  enforces the policy; a VM on no named network follows Spark's policy,
+  which this release does not change. On such a network, guests could reach a
+  public IPv4 address assigned to the host as if it were the Internet. Every
+  address of the host's interfaces, with its subnet's broadcast address, is
+  now refused, and so are the remaining IANA special-purpose ranges
+  (`192.0.0.0/24`, `192.0.2.0/24`, `192.88.99.0/24`, `198.18.0.0/15`,
+  `198.51.100.0/24`, `203.0.113.0/24`). An explicit `--spark-security`
+  egress rule still opens any of them.
 
 ### Added
 
