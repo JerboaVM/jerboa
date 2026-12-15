@@ -64,6 +64,10 @@ type Listed struct {
 // against want, or, when want is nil, each against the workflow the
 // registry recorded for it. It returns those that verified.
 func Check(ctx context.Context, cl *client.Client, cdn string, ref naming.ImageReference, subject string, want *Identity, trusted root.TrustedMaterial) ([]Result, error) {
+	return publicGood().check(ctx, cl, cdn, ref, subject, want, trusted)
+}
+
+func (c Checks) check(ctx context.Context, cl *client.Client, cdn string, ref naming.ImageReference, subject string, want *Identity, trusted root.TrustedMaterial) ([]Result, error) {
 	refs, err := cl.Attestations(ctx, cdn, ref.Namespace, ref.Repository, subject)
 	if err != nil {
 		return nil, err
@@ -84,7 +88,7 @@ func Check(ctx context.Context, cl *client.Client, cdn string, ref naming.ImageR
 		}
 		listed = append(listed, Listed{Identity: a.Identity, Entity: b})
 	}
-	return VerifyListed(trusted, SubjectName(ref), subject, want, listed)
+	return c.verifyListed(trusted, SubjectName(ref), subject, want, listed)
 }
 
 // VerifyListed verifies attestations of subject against want, or, when want
@@ -93,12 +97,16 @@ func Check(ctx context.Context, cl *client.Client, cdn string, ref naming.ImageR
 // unless at least one verifies; results are in the order listed, oldest
 // first. name is the SubjectName of the repository (see Verify).
 func VerifyListed(trusted root.TrustedMaterial, name, subject string, want *Identity, listed []Listed) ([]Result, error) {
+	return publicGood().verifyListed(trusted, name, subject, want, listed)
+}
+
+func (c Checks) verifyListed(trusted root.TrustedMaterial, name, subject string, want *Identity, listed []Listed) ([]Result, error) {
 	if want != nil {
 		entities := make([]verify.SignedEntity, len(listed))
 		for i, l := range listed {
 			entities[i] = l.Entity
 		}
-		return Verify(trusted, name, subject, *want, entities)
+		return c.verify(trusted, name, subject, *want, entities)
 	}
 	if len(listed) == 0 {
 		return nil, fmt.Errorf("%s %w", subject, ErrUnsigned)
@@ -116,7 +124,7 @@ func VerifyListed(trusted root.TrustedMaterial, name, subject string, want *Iden
 			errs = append(errs, err)
 			continue
 		}
-		res, err := Verify(trusted, name, subject, id, []verify.SignedEntity{l.Entity})
+		res, err := c.verify(trusted, name, subject, id, []verify.SignedEntity{l.Entity})
 		if err != nil {
 			errs = append(errs, err)
 			continue
