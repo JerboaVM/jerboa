@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -29,6 +30,7 @@ import (
 	"github.com/AitorConS/jerboa/internal/image"
 	"github.com/AitorConS/jerboa/internal/metrics"
 	"github.com/AitorConS/jerboa/internal/network"
+	"github.com/AitorConS/jerboa/internal/registry/attest"
 	"github.com/AitorConS/jerboa/internal/registry/cas"
 	"github.com/AitorConS/jerboa/internal/slogformat"
 	"github.com/AitorConS/jerboa/internal/snapshot"
@@ -170,6 +172,8 @@ func newRootCmd() *cobra.Command {
 		"Spark security policy JSON: the outbound and DNS permissions of guests, replacing the default (public addresses only)")
 	root.Flags().StringVar(&jerboaKernel, "jerboa-kernel", "",
 		"the Rust kernel every VM boots (default: "+jerboaKernelName+" beside jerboad)")
+	root.Flags().StringVar(&signingDir, "signing-dir", "",
+		"directory of the signing policy and remembered signers that pulls are checked against (default: JERBOA_SIGNING_DIR, else ~/.jerboa)")
 	root.Flags().StringVar(&burrowPath, "burrow", "",
 		"burrow tool that makes images and volumes for the Rust kernel (default: burrow beside jerboad, else on the PATH)")
 	root.Flags().StringVar(&snapshotDir, "snapshot-dir", defaultSnapshotPath(),
@@ -393,7 +397,14 @@ func serve(ctx context.Context, endpoint, authToken, obsToken, storePath, vmStor
 			slog.Warn("jerboad: blob store unavailable; builds will not record recipes", "err", err)
 		} else {
 			vmSrv.EnableRecipes(blobs)
-			vmSrv.EnableRegistry()
+			// Pulls are refused, not checked against a guessed policy, when
+			// the signing directory is unknown.
+			if dir, err := resolveSigningDir(signingDir, os.Getenv, jerboaHome()); err != nil {
+				slog.Error("jerboad: registry push and pull disabled", "err", err)
+			} else {
+				vmSrv.EnableRegistry(attest.StoreIn(dir))
+				slog.Info("jerboad: image pulls check signatures against this signing directory", "dir", dir)
+			}
 		}
 	}
 	if volStore, err := volume.NewStore(volumeStorePath(storePath)); err != nil {
@@ -690,6 +701,33 @@ func besideDaemon(name string) string {
 		return ""
 	}
 	return path
+}
+
+// signingDir is --signing-dir, resolved by resolveSigningDir: where pulls
+// through the daemon find the signing policy, the remembered signers and
+// the Sigstore cache. A flag of the daemon read by serve.
+var signingDir string
+
+// resolveSigningDir returns the signing directory: flag, else the
+// JERBOA_SIGNING_DIR environment variable, else home (~/.jerboa of the user
+// the daemon runs as, where the CLI of that user keeps policy.json and
+// signers.json). It must be an absolute path: a relative one would depend
+// on the daemon's working directory, and the policy would then not apply.
+func resolveSigningDir(flag string, getenv func(string) string, home string) (string, error) {
+	dir, from := flag, "--signing-dir"
+	if dir == "" {
+		dir, from = getenv("JERBOA_SIGNING_DIR"), "JERBOA_SIGNING_DIR"
+	}
+	if dir == "" {
+		dir, from = home, "the home directory"
+	}
+	if dir == "" {
+		return "", errors.New("no home directory to find the signing policy in; set --signing-dir or JERBOA_SIGNING_DIR to the directory of the user's policy.json and signers.json (~/.jerboa)")
+	}
+	if !filepath.IsAbs(dir) {
+		return "", fmt.Errorf("the signing directory %q (from %s) is not an absolute path", dir, from)
+	}
+	return filepath.Clean(dir), nil
 }
 
 // jerboaHome is ~/.jerboa, whose files are all jerboa's, or "" without a
