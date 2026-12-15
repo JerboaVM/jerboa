@@ -6,10 +6,10 @@ toolchain go1.27.5
 
 require (
 	github.com/containers/gvisor-tap-vsock v0.9.1
-	github.com/go-sql-driver/mysql v1.10.1
+	github.com/go-sql-driver/mysql v1.11.0
 	github.com/in-toto/attestation v1.2.0
 	github.com/klauspost/compress v1.20.5
-	github.com/lib/pq v1.10.9
+	github.com/lib/pq v1.12.3
 	github.com/mattn/go-isatty v0.0.24
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/prometheus/client_golang v1.25.0
