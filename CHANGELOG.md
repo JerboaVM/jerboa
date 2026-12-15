@@ -165,6 +165,24 @@ upgraded in place: their history is in the git history of this file.
   `jerboa registry signers forget`. Entries
   written with another spelling of a registry are read under the canonical
   one.
+- **`--identity` adds to the signing rules instead of replacing them.**
+  `jerboa pull --identity` and `jerboa registry verify --identity` now
+  require the image to be signed by that identity *and* by the rule of
+  `policy.json` (always one for `jerboa/`) or the remembered signer of the
+  repository, where one applies. A different signer than the rule's is
+  refused; a narrower one (a workflow or ref of the same repository) works
+  as before. Without a rule, `--identity` is the requirement, as before.
+- **The daemon checks signatures on every pull.** `Image.Pull` of the
+  daemon's API runs the same Sigstore check as `jerboa pull` (the policy, the
+  official images' rule, the remembered signers, and `--identity` and
+  `--verify`, now sent with the request) before it fetches anything, so a
+  client other than the CLI cannot store an image the check refuses. The
+  daemon reads `policy.json` and `signers.json` from `~/.jerboa` of the user
+  it runs as (the CLI's, when both run as the same user) and logs the
+  directory at start; `jerboad --signing-dir` or `JERBOA_SIGNING_DIR` names
+  another one, for a daemon that runs as a different user. Without a home
+  directory or with a relative signing directory, push and pull are
+  disabled.
 
 ## [0.1.1] - 2026-12-13
 
