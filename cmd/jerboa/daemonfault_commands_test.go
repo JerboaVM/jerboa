@@ -930,3 +930,21 @@ func TestDaemonFault_VolumeListOddValues(t *testing.T) {
 	res = fdRun(t, d.endpoint, "volume", "ls")
 	require.Nil(t, res.panicked, "a null entry in the daemon's list crashed the listing")
 }
+
+// volume ls and inspect print JSON as the other listings do, indented, and
+// without the path of the daemon's disk file.
+func TestVolumeJSONIsIndentedWithoutDiskPath(t *testing.T) {
+	vol := map[string]any{"id": "data", "disk_path": "/var/lib/jerboa/volumes/data/disk.img", "size_bytes": 1 << 20, "created_at": "2026-01-02T03:04:05Z"}
+	d := fdNew(t).
+		on("Volume.List", fdOK([]any{vol})).
+		on("Volume.Get", fdOK(vol))
+	for _, args := range [][]string{{"--output", "json", "volume", "ls"}, {"volume", "inspect", "data"}} {
+		res := fdRun(t, d.endpoint, args...)
+		require.NoError(t, res.err)
+		fdRequireJSON(t, res)
+		assert.Contains(t, res.stdout, "\n  ", "the JSON is not indented: %s", res.stdout)
+		assert.NotContains(t, res.stdout, "disk_path")
+		assert.NotContains(t, res.stdout, "disk.img")
+		assert.Contains(t, res.stdout, `"id": "data"`)
+	}
+}

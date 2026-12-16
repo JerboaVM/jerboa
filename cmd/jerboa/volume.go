@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
@@ -9,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -357,6 +357,11 @@ files a program reads (configuration, routes, a site):
 			if err != nil {
 				return fmt.Errorf("volume create: invalid size: %w", err)
 			}
+			// 0 on the wire asks for the default size: an explicit 0 or a
+			// negative size is a mistake, not a request for 1G.
+			if sizeBytes <= 0 {
+				return fmt.Errorf("volume create: --size must be greater than 0, got %q", size)
+			}
 			// The directory is checked before the volume is made: a typo
 			// must not leave an empty volume that the retry collides with.
 			var dirFiles []pkg.File
@@ -412,7 +417,13 @@ func newVolumeLsCmd(endpoint *string, outputFmt *string) *cobra.Command {
 				return fmt.Errorf("volume ls: %w", err)
 			}
 			if *outputFmt == "json" {
-				return json.NewEncoder(cmd.OutOrStdout()).Encode(vols)
+				views := make([]volumeView, 0, len(vols))
+				for _, v := range vols {
+					if v != nil {
+						views = append(views, viewOfVolume(v))
+					}
+				}
+				return printJSON(cmd.OutOrStdout(), views)
 			}
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 			fmt.Fprintln(w, "NAME\tSIZE\tCREATED")
@@ -467,9 +478,24 @@ func newVolumeInspectCmd(endpoint *string) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("volume inspect: %w", err)
 			}
-			return json.NewEncoder(cmd.OutOrStdout()).Encode(v)
+			return printJSON(cmd.OutOrStdout(), viewOfVolume(v))
 		},
 	}
+}
+
+// volumeView is what volume ls and inspect print of a volume: the daemon's
+// record without the path of its disk file, which is the daemon's own
+// business (it may be on another machine) and not something to edit.
+type volumeView struct {
+	ID        string    `json:"id"`
+	SizeBytes int64     `json:"size_bytes"`
+	CreatedAt time.Time `json:"created_at"`
+	Label     string    `json:"label,omitempty"`
+	Ephemeral bool      `json:"ephemeral,omitempty"`
+}
+
+func viewOfVolume(v *volume.Volume) volumeView {
+	return volumeView{ID: v.ID, SizeBytes: v.SizeBytes, CreatedAt: v.CreatedAt, Label: v.Label, Ephemeral: v.Ephemeral}
 }
 
 func humanBytes(b int64) string {

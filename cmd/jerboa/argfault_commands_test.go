@@ -223,6 +223,9 @@ func TestVolumeCommandsRejectBadInputBeforeReachingTheDaemon(t *testing.T) {
 		{"size with space", []string{"volume", "create", "data", "--size", "1 G"}, `invalid size "1 G"`},
 		{"size overflow", []string{"volume", "create", "data", "--size", "17179869185G"}, "17179869185G"},
 		{"size overflow negative", []string{"volume", "create", "data", "--size", "9223372036854775807G"}, "9223372036854775807G"},
+		{"size zero", []string{"volume", "create", "data", "--size", "0"}, "--size must be greater than 0"},
+		{"size zero with unit", []string{"volume", "create", "data", "--size", "0M"}, "--size must be greater than 0"},
+		{"size negative", []string{"volume", "create", "data", "--size", "-1G"}, "--size must be greater than 0"},
 		{"seed without package", []string{"volume", "seed", "data"}, "at least one --pkg (or --from-dir) is required"},
 		{"seed unknown source", []string{"volume", "seed", "data", "--pkg", "a/b:1", "--pkg-source", "npm"}, "volume seed: "},
 	}
