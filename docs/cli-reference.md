@@ -24,7 +24,7 @@ Every `jerboa` command accepts:
 |---|---|
 | `-H, --host` | Daemon endpoint override |
 | `--store` | Local client-side store root used by commands that touch client-owned state |
-| `--output table\|json` | Output format |
+| `--output table\|json` | Output format; any other value is refused |
 | `-V, --verbose` | Show raw build/download output |
 | `-v, --version` | Show CLI version |
 
@@ -109,9 +109,9 @@ Key flags:
 | `--memory` | VM memory, default `256M` |
 | `--cpus` | vCPU count, default `1` |
 | `-p, --port` | Port mapping `[bindaddr:]host:guest[/tcp\|udp]`; without a bind address the port publishes on all interfaces, `127.0.0.1:host:guest` restricts it to localhost |
-| `-e, --env` | Repeatable environment variable; also renders the image's [configuration templates]({% link build-concepts.md %}#configuration-templates) and, on a first run, [initializes its database]({% link build-concepts.md %}#database-initialization) (`POSTGRES_PASSWORD`, `MYSQL_ROOT_PASSWORD`, ...) |
-| `--env-file` | Read env vars from file; explicit `-e` flags override matching keys |
-| `--name` | Human-readable VM name |
+| `-e, --env` | Repeatable environment variable `KEY=VALUE` (`KEY` alone takes the value of this shell's variable, or is left out when it is not set); also renders the image's [configuration templates]({% link build-concepts.md %}#configuration-templates) and, on a first run, [initializes its database]({% link build-concepts.md %}#database-initialization) (`POSTGRES_PASSWORD`, `MYSQL_ROOT_PASSWORD`, ...). A variable the image does not declare reaches only the program's environment, with a notice. A value may hold spaces but not a line break ([environment variables]({% link build-concepts.md %}#environment-variables)) |
+| `--env-file` | Read env vars from a file in Docker's format: one `KEY=VALUE` per line, the value taken literally (quotes included, no `export`, no variable expansion); empty lines and lines starting with `#` are ignored, and a line with only `KEY` takes this shell's value. Explicit `-e` flags override matching keys |
+| `--name` | Human-readable VM name: letters, digits and `_.-`, starting with a letter or digit, at most 64 characters |
 | `--rm` | Auto-remove after stop |
 | `-v, --volume` | Named volume mount `name:path[:ro]`; a host folder shared live, as a bind mount: `./dir:/path[:ro]`; or a host folder copied into a volume of the VM's own, removed with it: `./dir:/path:copy[,ro]` ([host folders]({% link build-concepts.md %}#host-folders)) |
 | `--attach` | Stream serial console and block |
@@ -123,7 +123,7 @@ Key flags:
 | `--restart` | `never`, `on-failure`, `always[:max-retries]` |
 | `--pull` | When to pull the image from its registry: `missing` (default; only when the daemon does not store it), `always` (pull the tag again first) or `never` (run only a stored image) |
 | `--verify` | Signature verification mode: `off`, `warn`, `enforce` |
-| `--cpu-shares` | CPU weight of the VM's Spark process, 1-10000. Linux: a cgroup v2 `cpu.weight`; macOS: process priority; Windows: refused |
+| `--cpu-shares` | CPU weight of the VM's Spark process, 1-10000 (0 and larger values are refused). Linux: a cgroup v2 `cpu.weight`; macOS: process priority; Windows: refused |
 | `--memory-max` | Memory limit of the VM's Spark process. Linux: a cgroup v2 `memory.max`; macOS: the VM is stopped when its resident memory exceeds it (checked every 100 ms); Windows: refused |
 | `--emulate-x86` | Refused: Spark has no x86 emulation (`x86 emulation is not available`). An image runs only on a host of its own architecture |
 | `--disk-iops` | Boot-disk IOPS throttle |
@@ -203,7 +203,11 @@ Flags:
 - `-w, --watch`: refresh continuously
 - `-i, --interval`: refresh interval with `--watch` (default `2s`)
 
-### `jerboa stop <id>`
+### `jerboa stop <id>...`
+
+Stops each VM named, as `docker stop` does: one that fails does not stop the
+others, and the command fails when any did. With several VMs, each one stopped
+is printed.
 
 Graceful stop by default. Idempotent: stopping a VM that is already stopped
 (for example a program that ran to completion and exited on its own) is a no-op
@@ -220,9 +224,10 @@ Flag:
 
 - `--force`: immediate kill
 
-### `jerboa rm <id>`
+### `jerboa rm <id>...`
 
-Remove a stopped VM from the daemon registry.
+Remove stopped VMs from the daemon registry. As with `stop`, a failure does not
+stop the others and fails the command.
 
 ### `jerboa exec <id>`
 
@@ -247,8 +252,8 @@ Key flags:
 
 | Flag | Description |
 |---|---|
-| `--name` | Image name (default: the binary's file name) |
-| `--tag` | Image tag, default `latest` |
+| `--name` | Image name (default: the binary's file name); no spaces, control characters, quotes, backslashes or `@` |
+| `--tag` | Image tag, default `latest`: letters, digits and `_.-`, at most 128 characters, not starting with `.` or `-` |
 | `--memory` | Default memory baked into the image, default `256M` |
 | `--cpus` | Default CPU count baked into the image, default `1` |
 | `--pkg` | Include runtime package(s); appends to `[build] pkgs` from `unikernel.toml` |
@@ -506,7 +511,7 @@ A recipe of the C kernel, which Jerboa no longer runs, is refused. See the [regi
 |---|---|
 | `login [registry]` | Log in with GitHub (device flow: approve the code shown in a browser). `--token-stdin` stores the personal access token read from the first line of standard input instead (`printf '%s\n' "$TOKEN" \| jerboa login --token-stdin`); a CI job can set `JERBOA_REGISTRY_TOKEN` and skip the login. `--token <pat>` still works but is deprecated and prints a warning: a token on the command line is visible in the process list and stays in the shell history |
 | `logout [registry]` | Forget the stored credential |
-| `tag <image> <target>` | Give a stored image another name, e.g. the reference to push it as |
+| `tag <image> <target>` | Give a stored image another name, e.g. the reference to push it as; the name and tag follow the rules of `build --name` and `--tag` |
 | `push <[registry/]namespace/repository[:tag]>` | Push a tagged image; you may push to your GitHub user and to organizations you belong to. `push --index <target> <image>…` tags an image index of images already pushed, one per platform. A trusted publisher's push (GitHub Actions, with the job's OIDC token) is signed with Sigstore (provenance and SBOM attestations); `--sign=false` skips it |
 | `pull <[registry/]namespace/repository[:tag\|@digest]>` | Pull an image into the daemon's store; for a tag published for several platforms, this host's, or `--platform linux/amd64\|linux/arm64`. Signed images are pulled only if their signatures verify, which is checked before anything is downloaded, against the rule of `~/.jerboa/policy.json` for the namespace (always one for `jerboa/`), the signer remembered for the repository, or the workflow the registry recorded, and also against `--identity <owner/repo[/workflow[@ref]]>` when given (it adds to a rule, never replaces it); the first verified pull remembers the signer, and later pulls refuse another one or an unsigned image. `--verify` also refuses unsigned images |
 | `registry pat create\|ls\|rm` | Manage personal access tokens for CI (`--registry`, on every `registry` subcommand, selects the host, default `registry.jerboa.dev`; `create` takes `--expires-in <days>`, `--namespace` and `--delete`) |
@@ -628,7 +633,9 @@ Flags:
 
 - `--subnet`: an IPv4 subnet from /16 to /29 inside 10.0.0.0/8, 172.16.0.0/12,
   192.168.0.0/16 or 100.64.0.0/10. On Linux it must not overlap an address or
-  route the host already has, nor hold the guest DNS address 10.53.0.53. The
+  route the host already has (its LAN, `docker0`, a VPN's routes; the default
+  route does not count): the guests would take those addresses for their own
+  network and could not reach them. Nor may it hold the guest DNS address 10.53.0.53. The
   gateway is the subnet's first address. Without `--subnet`, a free /24 in
   10.100.0.0/16 is chosen.
 
@@ -893,7 +900,8 @@ Read-only readout of the installed CLI and the running daemon, alongside the lat
 
 When no daemon answers (it is never started for this, and is given 2 seconds), its lines are left out. The latest versions are fetched with a 5-second limit, so an offline machine prints `Latest release: (unavailable — …)` instead of waiting.
 
-Add `--channel beta` to query the beta channel instead of stable.
+Add `--channel beta` to query the beta channel instead of stable; any channel
+other than `stable` and `beta` is refused.
 
 ---
 

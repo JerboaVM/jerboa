@@ -443,7 +443,8 @@ jerboa run myapp:latest --network pinned --ip 192.168.77.10 -p 8080:80
 
 Without `--subnet`, a network gets the next `/24` of `10.100.0.0/16` that
 neither another Jerboa network nor one of the host's own networks uses. An
-explicit `--subnet` is refused when it overlaps another Jerboa network. Guest
+explicit `--subnet` is refused when it overlaps another Jerboa network or, on
+Linux, an address or route of the host (its LAN, `docker0`). Guest
 networks live inside the daemon and add no address or route to the host.
 
 Important (Linux):

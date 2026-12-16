@@ -39,7 +39,7 @@ func nativeNice(weight uint64) int {
 }
 func defaultApplyLimits(v *VM, pid int) error {
 	if v.Cfg.CPUShares > 10000 {
-		return fmt.Errorf("CPU weight must be 1-10000")
+		return fmt.Errorf("CPU weight (--cpu-shares) %d is out of range: want 1-10000", v.Cfg.CPUShares)
 	}
 	if v.Cfg.CPUShares > 0 {
 		nice := nativeNice(v.Cfg.CPUShares)

@@ -256,11 +256,22 @@ func (c *Client) Close() error {
 	return nil
 }
 
+// clientErr is how a call's failure reaches the caller. The daemon's answer
+// is kept as it is: it is written for the user, and the command adds its own
+// context ("run: ..."). A failure of the exchange itself says which call.
+func clientErr(op string, err error) error {
+	var rpcErr *RPCError
+	if errors.As(err, &rpcErr) {
+		return err
+	}
+	return fmt.Errorf("%s: %w", op, err)
+}
+
 // Run creates and starts a VM, returning its info.
 func (c *Client) Run(ctx context.Context, p RunParams) (VMInfo, error) {
 	var info VMInfo
 	if err := c.call(ctx, "VM.Run", p, &info); err != nil {
-		return VMInfo{}, fmt.Errorf("client run: %w", err)
+		return VMInfo{}, clientErr("run", err)
 	}
 	return info, nil
 }
@@ -270,7 +281,7 @@ func (c *Client) Run(ctx context.Context, p RunParams) (VMInfo, error) {
 func (c *Client) Start(ctx context.Context, id string) (VMInfo, error) {
 	var info VMInfo
 	if err := c.call(ctx, "VM.Start", IDParams{ID: id}, &info); err != nil {
-		return VMInfo{}, fmt.Errorf("client start: %w", err)
+		return VMInfo{}, clientErr("start", err)
 	}
 	return info, nil
 }
@@ -278,7 +289,7 @@ func (c *Client) Start(ctx context.Context, id string) (VMInfo, error) {
 // Stop sends a graceful stop request. Set force=true for immediate SIGKILL.
 func (c *Client) Stop(ctx context.Context, id string, force bool) error {
 	if err := c.call(ctx, "VM.Stop", StopParams{ID: id, Force: force}, nil); err != nil {
-		return fmt.Errorf("client stop: %w", err)
+		return clientErr("stop", err)
 	}
 	return nil
 }
@@ -286,7 +297,7 @@ func (c *Client) Stop(ctx context.Context, id string, force bool) error {
 // Kill sends an immediate SIGKILL to the VM.
 func (c *Client) Kill(ctx context.Context, id string) error {
 	if err := c.call(ctx, "VM.Kill", IDParams{ID: id}, nil); err != nil {
-		return fmt.Errorf("client kill: %w", err)
+		return clientErr("kill", err)
 	}
 	return nil
 }
@@ -294,7 +305,7 @@ func (c *Client) Kill(ctx context.Context, id string) error {
 // Signal sends the named signal to the VM process.
 func (c *Client) Signal(ctx context.Context, id, sig string) error {
 	if err := c.call(ctx, "VM.Signal", SignalParams{ID: id, Signal: sig}, nil); err != nil {
-		return fmt.Errorf("client signal: %w", err)
+		return clientErr("signal", err)
 	}
 	return nil
 }
@@ -302,7 +313,7 @@ func (c *Client) Signal(ctx context.Context, id, sig string) error {
 // Remove removes the VM with the given id.
 func (c *Client) Remove(ctx context.Context, id string) error {
 	if err := c.call(ctx, "VM.Remove", IDParams{ID: id}, nil); err != nil {
-		return fmt.Errorf("client remove: %w", err)
+		return clientErr("remove", err)
 	}
 	return nil
 }
@@ -311,7 +322,7 @@ func (c *Client) Remove(ctx context.Context, id string) error {
 func (c *Client) List(ctx context.Context) ([]VMInfo, error) {
 	var infos []VMInfo
 	if err := c.call(ctx, "VM.List", nil, &infos); err != nil {
-		return nil, fmt.Errorf("client list: %w", err)
+		return nil, clientErr("list", err)
 	}
 	return infos, nil
 }
@@ -320,7 +331,7 @@ func (c *Client) List(ctx context.Context) ([]VMInfo, error) {
 func (c *Client) Get(ctx context.Context, id string) (VMInfo, error) {
 	var info VMInfo
 	if err := c.call(ctx, "VM.Get", IDParams{ID: id}, &info); err != nil {
-		return VMInfo{}, fmt.Errorf("client get: %w", err)
+		return VMInfo{}, clientErr("get", err)
 	}
 	return info, nil
 }
@@ -329,7 +340,7 @@ func (c *Client) Get(ctx context.Context, id string) (VMInfo, error) {
 func (c *Client) Logs(ctx context.Context, id string) (LogsResponse, error) {
 	var resp LogsResponse
 	if err := c.call(ctx, "VM.Logs", IDParams{ID: id}, &resp); err != nil {
-		return LogsResponse{}, fmt.Errorf("client logs: %w", err)
+		return LogsResponse{}, clientErr("logs", err)
 	}
 	return resp, nil
 }
@@ -337,7 +348,7 @@ func (c *Client) Logs(ctx context.Context, id string) (LogsResponse, error) {
 // Shutdown asks the daemon to exit cleanly.
 func (c *Client) Shutdown(ctx context.Context) error {
 	if err := c.call(ctx, "Daemon.Shutdown", nil, nil); err != nil {
-		return fmt.Errorf("client shutdown: %w", err)
+		return clientErr("shutdown", err)
 	}
 	return nil
 }
@@ -353,7 +364,7 @@ func (c *Client) DaemonVersion(ctx context.Context) (string, error) {
 func (c *Client) DaemonInfo(ctx context.Context) (DaemonInfo, error) {
 	var resp map[string]string
 	if err := c.call(ctx, "Daemon.Version", nil, &resp); err != nil {
-		return DaemonInfo{}, fmt.Errorf("client daemon version: %w", err)
+		return DaemonInfo{}, clientErr("daemon version", err)
 	}
 	return DaemonInfo{Version: resp["version"], Kernel: resp["kernel"], BuildProcess: resp["build_process"] == "1", VolumeCopy: resp["volume_copy"] == "1", Templates: resp["templates"] == "1", SharedFolders: resp["shared_folders"] == "1"}, nil
 }
@@ -363,7 +374,7 @@ func (c *Client) NetworkCreate(ctx context.Context, name, subnet string) (Networ
 	var info NetworkInfo
 	p := NetworkCreateParams{Name: name, Subnet: subnet}
 	if err := c.call(ctx, "Network.Create", p, &info); err != nil {
-		return NetworkInfo{}, fmt.Errorf("client network create: %w", err)
+		return NetworkInfo{}, clientErr("network create", err)
 	}
 	return info, nil
 }
@@ -372,7 +383,7 @@ func (c *Client) NetworkCreate(ctx context.Context, name, subnet string) (Networ
 func (c *Client) NetworkList(ctx context.Context) ([]NetworkInfo, error) {
 	var infos []NetworkInfo
 	if err := c.call(ctx, "Network.List", nil, &infos); err != nil {
-		return nil, fmt.Errorf("client network list: %w", err)
+		return nil, clientErr("network list", err)
 	}
 	return infos, nil
 }
@@ -383,7 +394,7 @@ func (c *Client) NetworkGet(ctx context.Context, name string) (NetworkInfo, erro
 	if err := c.call(ctx, "Network.Get", struct {
 		Name string `json:"name"`
 	}{Name: name}, &info); err != nil {
-		return NetworkInfo{}, fmt.Errorf("client network get: %w", err)
+		return NetworkInfo{}, clientErr("network get", err)
 	}
 	return info, nil
 }
@@ -393,7 +404,7 @@ func (c *Client) NetworkRemove(ctx context.Context, name string) error {
 	if err := c.call(ctx, "Network.Remove", struct {
 		Name string `json:"name"`
 	}{Name: name}, nil); err != nil {
-		return fmt.Errorf("client network remove: %w", err)
+		return clientErr("network remove", err)
 	}
 	return nil
 }
@@ -403,7 +414,7 @@ func (c *Client) DNSResolve(ctx context.Context, name, network string) (DNSRecor
 	var rec DNSRecord
 	p := DNSResolveParams{Name: name, Network: network}
 	if err := c.call(ctx, "DNS.Resolve", p, &rec); err != nil {
-		return DNSRecord{}, fmt.Errorf("client dns resolve: %w", err)
+		return DNSRecord{}, clientErr("dns resolve", err)
 	}
 	return rec, nil
 }
@@ -415,7 +426,7 @@ func (c *Client) DNSList(ctx context.Context, network string) ([]DNSRecord, erro
 		Network string `json:"network,omitempty"`
 	}{Network: network}
 	if err := c.call(ctx, "DNS.List", p, &recs); err != nil {
-		return nil, fmt.Errorf("client dns list: %w", err)
+		return nil, clientErr("dns list", err)
 	}
 	return recs, nil
 }
@@ -424,7 +435,7 @@ func (c *Client) DNSList(ctx context.Context, network string) ([]DNSRecord, erro
 func (c *Client) Inspect(ctx context.Context, id string) (VMDetail, error) {
 	var detail VMDetail
 	if err := c.call(ctx, "VM.Inspect", IDParams{ID: id}, &detail); err != nil {
-		return VMDetail{}, fmt.Errorf("client inspect: %w", err)
+		return VMDetail{}, clientErr("inspect", err)
 	}
 	return detail, nil
 }
@@ -433,7 +444,7 @@ func (c *Client) Inspect(ctx context.Context, id string) (VMDetail, error) {
 func (c *Client) Stats(ctx context.Context, id string) (VMStatsResponse, error) {
 	var stats VMStatsResponse
 	if err := c.call(ctx, "VM.Stats", IDParams{ID: id}, &stats); err != nil {
-		return VMStatsResponse{}, fmt.Errorf("client stats: %w", err)
+		return VMStatsResponse{}, clientErr("stats", err)
 	}
 	return stats, nil
 }
@@ -443,7 +454,7 @@ func (c *Client) DNSResolveAll(ctx context.Context, name, network string) ([]DNS
 	var recs []DNSRecord
 	p := DNSResolveParams{Name: name, Network: network}
 	if err := c.call(ctx, "DNS.ResolveAll", p, &recs); err != nil {
-		return nil, fmt.Errorf("client dns resolve all: %w", err)
+		return nil, clientErr("dns resolve all", err)
 	}
 	return recs, nil
 }
@@ -653,7 +664,7 @@ func (c *Client) VolumeSeed(ctx context.Context, p VolumeSeedParams, contextTar 
 func (c *Client) ImageList(ctx context.Context) ([]ImageManifestResult, error) {
 	var out []ImageManifestResult
 	if err := c.call(ctx, "Image.List", nil, &out); err != nil {
-		return nil, fmt.Errorf("client image list: %w", err)
+		return nil, clientErr("image list", err)
 	}
 	return out, nil
 }
@@ -665,7 +676,7 @@ func (c *Client) ImageGet(ctx context.Context, ref string) (ImageManifestResult,
 		Ref string `json:"ref"`
 	}{Ref: ref}
 	if err := c.call(ctx, "Image.Get", p, &out); err != nil {
-		return ImageManifestResult{}, fmt.Errorf("client image get: %w", err)
+		return ImageManifestResult{}, clientErr("image get", err)
 	}
 	return out, nil
 }
@@ -674,7 +685,7 @@ func (c *Client) ImageGet(ctx context.Context, ref string) (ImageManifestResult,
 func (c *Client) ImageTag(ctx context.Context, p ImageTagParams) (ImageManifestResult, error) {
 	var out ImageManifestResult
 	if err := c.call(ctx, "Image.Tag", p, &out); err != nil {
-		return out, fmt.Errorf("client image tag: %w", err)
+		return out, clientErr("image tag", err)
 	}
 	return out, nil
 }
@@ -683,7 +694,7 @@ func (c *Client) ImageTag(ctx context.Context, p ImageTagParams) (ImageManifestR
 func (c *Client) ImagePush(ctx context.Context, p ImagePushParams) (ImagePushResult, error) {
 	var out ImagePushResult
 	if err := c.call(ctx, "Image.Push", p, &out); err != nil {
-		return out, fmt.Errorf("client image push: %w", err)
+		return out, clientErr("image push", err)
 	}
 	return out, nil
 }
@@ -692,7 +703,7 @@ func (c *Client) ImagePush(ctx context.Context, p ImagePushParams) (ImagePushRes
 func (c *Client) ImagePull(ctx context.Context, p ImagePullParams) (ImagePullResult, error) {
 	var out ImagePullResult
 	if err := c.call(ctx, "Image.Pull", p, &out); err != nil {
-		return out, fmt.Errorf("client image pull: %w", err)
+		return out, clientErr("image pull", err)
 	}
 	return out, nil
 }
@@ -704,7 +715,7 @@ func (c *Client) ImageRecipe(ctx context.Context, ref string) (json.RawMessage, 
 		Ref string `json:"ref"`
 	}{Ref: ref}
 	if err := c.call(ctx, "Image.Recipe", p, &out); err != nil {
-		return nil, fmt.Errorf("client image recipe: %w", err)
+		return nil, clientErr("image recipe", err)
 	}
 	return out, nil
 }
@@ -716,7 +727,7 @@ func (c *Client) ImageSBOM(ctx context.Context, ref string) (json.RawMessage, er
 		Ref string `json:"ref"`
 	}{Ref: ref}
 	if err := c.call(ctx, "Image.SBOM", p, &out); err != nil {
-		return nil, fmt.Errorf("client image sbom: %w", err)
+		return nil, clientErr("image sbom", err)
 	}
 	return out, nil
 }
@@ -727,7 +738,7 @@ func (c *Client) ImageRemove(ctx context.Context, ref string) error {
 		Ref string `json:"ref"`
 	}{Ref: ref}
 	if err := c.call(ctx, "Image.Remove", p, nil); err != nil {
-		return fmt.Errorf("client image remove: %w", err)
+		return clientErr("image remove", err)
 	}
 	return nil
 }
@@ -736,7 +747,7 @@ func (c *Client) ImageRemove(ctx context.Context, ref string) error {
 func (c *Client) SnapshotCreate(ctx context.Context, id, name string) (SnapshotInfo, error) {
 	var info SnapshotInfo
 	if err := c.call(ctx, "VM.SnapshotCreate", SnapshotParams{ID: id, Name: name}, &info); err != nil {
-		return SnapshotInfo{}, fmt.Errorf("client snapshot create: %w", err)
+		return SnapshotInfo{}, clientErr("snapshot create", err)
 	}
 	return info, nil
 }
@@ -747,7 +758,7 @@ func (c *Client) SnapshotCreate(ctx context.Context, id, name string) (SnapshotI
 func (c *Client) SnapshotRestore(ctx context.Context, id, name string, discardVolumeChanges bool) (VMInfo, error) {
 	var info VMInfo
 	if err := c.call(ctx, "VM.SnapshotRestore", SnapshotParams{ID: id, Name: name, DiscardVolumeChanges: discardVolumeChanges}, &info); err != nil {
-		return VMInfo{}, fmt.Errorf("client snapshot restore: %w", err)
+		return VMInfo{}, clientErr("snapshot restore", err)
 	}
 	return info, nil
 }
@@ -756,7 +767,7 @@ func (c *Client) SnapshotRestore(ctx context.Context, id, name string, discardVo
 func (c *Client) SnapshotList(ctx context.Context) ([]SnapshotInfo, error) {
 	var out []SnapshotInfo
 	if err := c.call(ctx, "Snapshot.List", struct{}{}, &out); err != nil {
-		return nil, fmt.Errorf("client snapshot list: %w", err)
+		return nil, clientErr("snapshot list", err)
 	}
 	return out, nil
 }
@@ -765,7 +776,7 @@ func (c *Client) SnapshotList(ctx context.Context) ([]SnapshotInfo, error) {
 func (c *Client) SnapshotInspect(ctx context.Context, name string) (SnapshotInfo, error) {
 	var info SnapshotInfo
 	if err := c.call(ctx, "Snapshot.Inspect", SnapshotParams{Name: name}, &info); err != nil {
-		return SnapshotInfo{}, fmt.Errorf("client snapshot inspect: %w", err)
+		return SnapshotInfo{}, clientErr("snapshot inspect", err)
 	}
 	return info, nil
 }
@@ -773,7 +784,7 @@ func (c *Client) SnapshotInspect(ctx context.Context, name string) (SnapshotInfo
 // SnapshotRemove deletes a snapshot that no restore is using.
 func (c *Client) SnapshotRemove(ctx context.Context, name string) error {
 	if err := c.call(ctx, "Snapshot.Remove", SnapshotParams{Name: name}, nil); err != nil {
-		return fmt.Errorf("client snapshot remove: %w", err)
+		return clientErr("snapshot remove", err)
 	}
 	return nil
 }

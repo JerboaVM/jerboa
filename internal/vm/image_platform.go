@@ -17,7 +17,7 @@ func (m *FirecrackerManager) ValidateImagePlatform(architecture string, emulate 
 		return fmt.Errorf("x86 emulation is not available: Spark runs %s images on this host; rebuild it with --platform linux/%s", runtime.GOARCH, runtime.GOARCH)
 	}
 	if architecture != runtime.GOARCH {
-		return fmt.Errorf(vmmName+" on %s requires a %s image, got %s", runtime.GOOS, runtime.GOARCH, architecture)
+		return fmt.Errorf("the image is for %s, and this host (%s/%s) runs %s images only", architecture, runtime.GOOS, runtime.GOARCH, runtime.GOARCH)
 	}
 	return nil
 }

@@ -161,11 +161,11 @@ func (m *FirecrackerManager) Store() Store { return m.store }
 // Create registers a new VM with the given config.
 func (m *FirecrackerManager) Create(_ context.Context, cfg Config) (*VM, error) {
 	if err := validateVMConfig(cfg); err != nil {
-		return nil, fmt.Errorf(vmmName+" create: %w", err)
+		return nil, fmt.Errorf("create VM: %w", err)
 	}
 	v, err := m.store.Create(cfg)
 	if err != nil {
-		return nil, fmt.Errorf(vmmName+" create: %w", err)
+		return nil, fmt.Errorf("create VM: %w", err)
 	}
 	return v, nil
 }
@@ -175,19 +175,19 @@ func (m *FirecrackerManager) Create(_ context.Context, cfg Config) (*VM, error) 
 func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 	v, release, err := m.claimVM(id, "start")
 	if err != nil {
-		return fmt.Errorf(vmmName+" start %s: %w", id, err)
+		return fmt.Errorf("start VM %s: %w", id, err)
 	}
 	defer release()
 	if err := m.validateFCPlatform(v.Cfg); err != nil {
-		return fmt.Errorf(vmmName+" start %s: %w", id, err)
+		return fmt.Errorf("start VM %s: %w", id, err)
 	}
 	// The API and vsock sockets, the config file and the VMM log live in the
 	// private runtime dir; without one the VM is not started.
 	if _, err := vmRuntimeDir(); err != nil {
-		return fmt.Errorf(vmmName+" start %s: %w", id, err)
+		return fmt.Errorf("start VM %s: %w", id, err)
 	}
 	if err := v.transition(StateStarting); err != nil {
-		return fmt.Errorf(vmmName+" start %s: %w", id, err)
+		return fmt.Errorf("start VM %s: %w", id, err)
 	}
 	// Recorded before the VMM is launched: a daemon that dies between the
 	// launch and the record of its pid below leaves a VM that is starting
@@ -196,7 +196,7 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 	// knows of.
 	if err := m.store.Save(v); err != nil {
 		_ = v.transition(StateStopped)
-		return fmt.Errorf(vmmName+" start %s: record start: %w", id, err)
+		return fmt.Errorf("start VM %s: record start: %w", id, err)
 	}
 	// failStart records a start that failed before any VMM was launched as
 	// stopped, so the store does not keep the starting record written above.
@@ -217,14 +217,14 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 	rootfs := m.rootfsPath(id)
 	if err := prepareBootDiskOwned(rootfs, v.Cfg.ImagePath, v.Cfg.ImageOwner, v.Cfg.ImageDigest, v.Cfg.MinDiskSize, m.trustedImage); err != nil {
 		failStart()
-		return fmt.Errorf(vmmName+" start %s: copy rootfs: %w", id, err)
+		return fmt.Errorf("start VM %s: copy rootfs: %w", id, err)
 	}
 
 	cleanup, err := m.prepareFCHost(v)
 	if err != nil {
 		failStart()
 		_ = os.Remove(rootfs)
-		return fmt.Errorf(vmmName+" host network: %w", err)
+		return fmt.Errorf("host network: %w", err)
 	}
 	hostOwned := true
 	defer func() {
@@ -241,7 +241,7 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 	if err != nil {
 		failStart()
 		_ = os.Remove(rootfs)
-		return fmt.Errorf(vmmName+" start %s: write config: %w", id, err)
+		return fmt.Errorf("start VM %s: write config: %w", id, err)
 	}
 	configOwned := true
 	defer func() {
@@ -256,7 +256,7 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 		failStart()
 		_ = os.Remove(rootfs)
 		_ = os.Remove(vmmLog)
-		return fmt.Errorf(vmmName+" start %s: %w", id, err)
+		return fmt.Errorf("start VM %s: %w", id, err)
 	}
 	cmd := m.mkCmd(ctx, m.fcBin, "--api-sock", sockPath, "--config-file", cfgPath)
 
@@ -279,7 +279,7 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 		if err != nil {
 			failStart()
 			_ = os.Remove(rootfs)
-			return fmt.Errorf(vmmName+" start %s: %w", id, err)
+			return fmt.Errorf("start VM %s: %w", id, err)
 		}
 		defer started()
 	}
@@ -290,7 +290,7 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 		failStart()
 		_ = os.Remove(cfgPath)
 		_ = os.Remove(rootfs)
-		return fmt.Errorf(vmmName+" start %s: launch: %w", id, err)
+		return fmt.Errorf("start VM %s: launch: %w", id, err)
 	}
 	configOwned = false
 	hostOwned = false
@@ -329,13 +329,13 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 	// it (or find it gone) instead of leaving a process nothing knows of.
 	if err := m.store.Save(v); err != nil {
 		abort()
-		return fmt.Errorf(vmmName+" start %s: record starting state: %w", id, err)
+		return fmt.Errorf("start VM %s: record starting state: %w", id, err)
 	}
 	if err := awaitFCReady(ctx, sockPath, exit); err != nil {
 		// Before abort: the monitor deletes the config the VMM is asked about.
 		err = m.explainFCStart(ctx, cfgPath, err)
 		abort()
-		return fmt.Errorf(vmmName+" start %s: %w", id, err)
+		return fmt.Errorf("start VM %s: %w", id, err)
 	}
 
 	// Resource limits are applied only when explicitly requested. If they cannot
@@ -344,7 +344,7 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 	if v.Cfg.CPUShares > 0 || v.Cfg.MemoryMax > 0 {
 		if err := m.applyLimits(v, cmd.Process.Pid); err != nil {
 			abort()
-			return fmt.Errorf(vmmName+" start %s: %w", id, err)
+			return fmt.Errorf("start VM %s: %w", id, err)
 		}
 	}
 
@@ -353,14 +353,14 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 		// Kill would leave cmd.Wait unrun (zombie) and leak the rootfs copy, the
 		// config file, the VMM log, the API socket, and the tap device.
 		abort()
-		return fmt.Errorf(vmmName+" start %s: %w", id, err)
+		return fmt.Errorf("start VM %s: %w", id, err)
 	}
 	// A running VM the registry has no record of is an orphan after the next
 	// daemon start: nothing would know its process, tap or disk. If the state
 	// cannot be written (a full disk), the start fails and the process goes.
 	if err := m.store.Save(v); err != nil {
 		abort()
-		return fmt.Errorf(vmmName+" start %s: record running state: %w", id, err)
+		return fmt.Errorf("start VM %s: record running state: %w", id, err)
 	}
 
 	prepareNativeFCHealth(v)
@@ -381,7 +381,7 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 func (m *FirecrackerManager) Stop(ctx context.Context, id string) error {
 	v, release, err := m.claimVM(id, "stop")
 	if err != nil {
-		return fmt.Errorf(vmmName+" stop %s: %w", id, err)
+		return fmt.Errorf("stop VM %s: %w", id, err)
 	}
 	defer release()
 	// Stopping an already-stopped VM is a no-op (idempotent), like `docker stop`.
@@ -390,7 +390,7 @@ func (m *FirecrackerManager) Stop(ctx context.Context, id string) error {
 	}
 	progress, err := m.beginStopping(v)
 	if err != nil {
-		return fmt.Errorf(vmmName+" stop %s: %w", id, err)
+		return fmt.Errorf("stop VM %s: %w", id, err)
 	}
 	if progress == stopDone {
 		return nil
@@ -412,7 +412,7 @@ func (m *FirecrackerManager) Stop(ctx context.Context, id string) error {
 		case <-ctx.Done():
 		}
 		if err := proc.kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
-			return fmt.Errorf(vmmName+" stop %s: kill after grace: %w", id, err)
+			return fmt.Errorf("stop VM %s: kill after grace: %w", id, err)
 		}
 		return nil
 	}
@@ -440,7 +440,7 @@ func (m *FirecrackerManager) Stop(ctx context.Context, id string) error {
 	case <-ctx.Done():
 	}
 	if err := proc.kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
-		return fmt.Errorf(vmmName+" stop %s: kill after grace: %w", id, err)
+		return fmt.Errorf("stop VM %s: kill after grace: %w", id, err)
 	}
 	return nil
 }
@@ -449,7 +449,7 @@ func (m *FirecrackerManager) Stop(ctx context.Context, id string) error {
 func (m *FirecrackerManager) Kill(_ context.Context, id string) error {
 	v, release, err := m.claimVM(id, "kill")
 	if err != nil {
-		return fmt.Errorf(vmmName+" kill %s: %w", id, err)
+		return fmt.Errorf("kill VM %s: %w", id, err)
 	}
 	defer release()
 	// Killing an already-stopped VM is a no-op (idempotent).
@@ -458,7 +458,7 @@ func (m *FirecrackerManager) Kill(_ context.Context, id string) error {
 	}
 	progress, err := m.beginStopping(v)
 	if err != nil {
-		return fmt.Errorf(vmmName+" kill %s: %w", id, err)
+		return fmt.Errorf("kill VM %s: %w", id, err)
 	}
 	if progress == stopDone {
 		return nil
@@ -469,7 +469,7 @@ func (m *FirecrackerManager) Kill(_ context.Context, id string) error {
 	v.mu.RUnlock()
 	if proc != nil {
 		if err := proc.kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
-			return fmt.Errorf(vmmName+" kill %s: %w", id, err)
+			return fmt.Errorf("kill VM %s: %w", id, err)
 		}
 	}
 	return nil
@@ -524,7 +524,7 @@ func (m *FirecrackerManager) Signal(ctx context.Context, id string, sig os.Signa
 func (m *FirecrackerManager) Remove(_ context.Context, id string) error {
 	v, release, err := m.claimVM(id, "remove")
 	if err != nil {
-		return fmt.Errorf(vmmName+" remove %s: %w", id, err)
+		return fmt.Errorf("remove VM %s: %w", id, err)
 	}
 	defer release()
 	return m.removeClaimed(id, v)
@@ -534,7 +534,7 @@ func (m *FirecrackerManager) Remove(_ context.Context, id string) error {
 func (m *FirecrackerManager) RemoveVM(_ context.Context, v *VM) error {
 	release, err := m.claimExact(v, "remove")
 	if err != nil {
-		return fmt.Errorf(vmmName+" remove %s: %w", v.ID, err)
+		return fmt.Errorf("remove VM %s: %w", v.ID, err)
 	}
 	defer release()
 	return m.removeClaimed(v.ID, v)
@@ -543,11 +543,11 @@ func (m *FirecrackerManager) RemoveVM(_ context.Context, v *VM) error {
 // removeClaimed removes v, on which the caller holds the remove claim.
 func (m *FirecrackerManager) removeClaimed(id string, v *VM) error {
 	if st := v.GetState(); st != StateStopped && st != StateCreated {
-		return fmt.Errorf(vmmName+" remove %s: vm is %s, must be stopped first", id, st)
+		return fmt.Errorf("remove VM %s: vm is %s, must be stopped first", id, st)
 	}
 	m.hchecker.Stop(v.ID)
 	if err := m.store.Remove(v.ID); err != nil {
-		return fmt.Errorf(vmmName+" remove %s: %w", id, err)
+		return fmt.Errorf("remove VM %s: %w", id, err)
 	}
 	return nil
 }
@@ -556,7 +556,7 @@ func (m *FirecrackerManager) removeClaimed(id string, v *VM) error {
 func (m *FirecrackerManager) Get(id string) (*VM, error) {
 	v, err := m.store.Resolve(id)
 	if err != nil {
-		return nil, fmt.Errorf(vmmName+" get %s: %w", id, err)
+		return nil, fmt.Errorf("get VM %s: %w", id, err)
 	}
 	return v, nil
 }
@@ -755,42 +755,46 @@ func guestMACFromIP(ip string) string {
 	return fmt.Sprintf("AA:FC:%02X:%02X:%02X:%02X", octets[0], octets[1], octets[2], octets[3])
 }
 
-// parseMiB converts a QEMU-style memory string ("256M", "1G", "512") to MiB.
+// parseMiB converts a memory size ("256M", "1G", "2GiB", "512", in MiB
+// without a unit) to MiB: every spelling memoryRe accepts. The error is
+// for the user, who wrote the size with --memory or in [run].
 func parseMiB(mem string) (int, error) {
 	mem = strings.TrimSpace(mem)
 	if mem == "" {
 		return 128, nil
 	}
-	suffix := mem[len(mem)-1]
-	switch suffix {
-	case 'M', 'm':
-		n, err := strconv.Atoi(mem[:len(mem)-1])
-		if err != nil {
-			return 0, fmt.Errorf("parseMiB: %w", err)
-		}
-		return n, nil
-	case 'G', 'g':
-		n, err := strconv.Atoi(mem[:len(mem)-1])
-		if err != nil {
-			return 0, fmt.Errorf("parseMiB: %w", err)
-		}
-		return n * 1024, nil
-	case 'K', 'k':
-		n, err := strconv.Atoi(mem[:len(mem)-1])
-		if err != nil {
-			return 0, fmt.Errorf("parseMiB: %w", err)
-		}
-		if n < 1024 {
-			return 0, fmt.Errorf("parseMiB: %q is less than 1 MiB", mem)
-		}
-		return n / 1024, nil
-	default:
-		n, err := strconv.Atoi(mem)
-		if err != nil {
-			return 0, fmt.Errorf("parseMiB: %w", err)
-		}
-		return n, nil
+	bad := fmt.Errorf("memory %q is not a size like 256M or 1G", mem)
+	digits := strings.TrimRightFunc(mem, func(r rune) bool { return r < '0' || r > '9' })
+	unit := strings.ToUpper(mem[len(digits):])
+	unit = strings.TrimSuffix(strings.TrimSuffix(unit, "B"), "I")
+	n, err := strconv.ParseInt(digits, 10, 64)
+	if err != nil || n <= 0 {
+		return 0, bad
 	}
+	// No VM has a million of any unit: bounding n keeps the shifts below
+	// from overflowing.
+	if n > 1<<20 {
+		return 0, fmt.Errorf("memory %q is too large", mem)
+	}
+	var kib int64
+	switch unit {
+	case "":
+		return int(n), nil
+	case "K":
+		kib = n
+	case "M":
+		kib = n << 10
+	case "G":
+		kib = n << 20
+	case "T":
+		kib = n << 30
+	default:
+		return 0, bad
+	}
+	if kib < 1024 {
+		return 0, fmt.Errorf("memory %q is less than 1 MiB", mem)
+	}
+	return int(kib >> 10), nil
 }
 
 // rootfsPath returns the per-VM ephemeral root disk path. Spark has no
