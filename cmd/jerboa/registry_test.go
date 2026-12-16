@@ -145,6 +145,7 @@ func TestRepoRmDeletesATagOrTheRepository(t *testing.T) {
 	}
 	run := func(args ...string) (string, error) {
 		cmd := newRegistryCmd()
+		cmd.SilenceUsage, cmd.SilenceErrors = true, true
 		var out strings.Builder
 		cmd.SetOut(&out)
 		cmd.SetErr(&out)
@@ -164,8 +165,8 @@ func TestRepoRmDeletesATagOrTheRepository(t *testing.T) {
 	for _, text := range []string{"", "n\n"} {
 		answer(text)
 		out, err = run(host + "/acme/web")
-		require.NoError(t, err)
-		require.Equal(t, "Aborted.\n", out)
+		require.ErrorContains(t, err, "aborted: nothing was deleted", "an abort must not exit 0")
+		require.Empty(t, out)
 		require.Empty(t, calls)
 	}
 	answer("y\n")
@@ -201,4 +202,52 @@ func TestPushTokenExpiredOnlyAfterTheTokenHadTimeToExpire(t *testing.T) {
 	require.False(t, pushTokenExpired(expired, time.Second), "a token refused at once was never valid")
 	require.False(t, pushTokenExpired(errors.New("registry: DENIED: no (HTTP 403)"), time.Hour))
 	require.False(t, pushTokenExpired(nil, time.Hour))
+}
+
+// Registry commands that cannot succeed say so before asking anything: a
+// repo rm without a credential does not prompt, and repo edit refuses more
+// categories than the hub takes before a login is needed. logout without a
+// session writes no credentials file.
+func TestRegistryCommandsCheckBeforeAsking(t *testing.T) {
+	fdIsolate(t)
+	t.Setenv(credentials.EnvToken, "")
+	t.Setenv(credentials.EnvHost, "")
+	run := func(stdin string, args ...string) (string, error) {
+		orig := os.Stdin
+		r, w, err := os.Pipe()
+		require.NoError(t, err)
+		_, err = w.WriteString(stdin)
+		require.NoError(t, err)
+		require.NoError(t, w.Close())
+		os.Stdin = r
+		defer func() { os.Stdin = orig }()
+		origErr := os.Stderr
+		er, ew, err := os.Pipe()
+		require.NoError(t, err)
+		os.Stderr = ew
+		root := newRootCmd()
+		var out strings.Builder
+		root.SetOut(&out)
+		root.SetErr(&out)
+		root.SetArgs(args)
+		runErr := root.Execute()
+		os.Stderr = origErr
+		require.NoError(t, ew.Close())
+		prompt, _ := io.ReadAll(er)
+		return out.String() + string(prompt), runErr
+	}
+
+	out, err := run("y\n", "registry", "repo", "rm", "acme/web")
+	require.ErrorContains(t, err, "not logged in")
+	require.NotContains(t, out, "[y/N]", "asked to confirm a delete that cannot happen")
+
+	_, err = run("", "registry", "repo", "edit", "acme/web", "--categories", "databases,web-servers,networking,examples")
+	require.ErrorContains(t, err, "at most 3 categories, got 4")
+
+	path, err := credentials.Path()
+	require.NoError(t, err)
+	out, err = run("", "logout")
+	require.NoError(t, err)
+	require.Contains(t, out, "Not logged in to")
+	require.NoFileExists(t, path, "logout without a session wrote a credentials file")
 }
