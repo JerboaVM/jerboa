@@ -123,6 +123,16 @@ func nativeFCShutdown(socket string) error {
 	return nil
 }
 
+// nativeFCSignal asks the VMM to pass sig to the guest program (Spark's
+// SendSignal action, which takes Linux numbers on every host). Spark answers
+// 409 when the VM is not running.
+func nativeFCSignal(ctx context.Context, socket string, sig GuestSignal) error {
+	ctx, cancel := context.WithTimeout(ctx, nativeFCControlTimeout)
+	defer cancel()
+	_, err := nativeFCAccepted(ctx, socket, "/actions", map[string]any{"action_type": "SendSignal", "signal": int(sig)})
+	return err
+}
+
 // preflightFCConfig asks the VMM about a config before starting it only when
 // the answer changes what is started: a config that offers a direct VM-to-VM
 // link to a VMM too old to declare its capabilities, until that VMM has

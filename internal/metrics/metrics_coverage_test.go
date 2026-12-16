@@ -70,7 +70,7 @@ func (m *mockManager) Stop(_ context.Context, _ string) error { return nil }
 
 func (m *mockManager) Kill(_ context.Context, _ string) error { return nil }
 
-func (m *mockManager) Signal(_ context.Context, _ string, _ os.Signal) error {
+func (m *mockManager) Signal(_ context.Context, _ string, _ vm.GuestSignal) error {
 	return nil
 }
 

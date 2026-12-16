@@ -231,14 +231,28 @@ stop the others and fails the command.
 
 ### `jerboa exec <id>`
 
-Send a signal through the daemon.
+Send a signal to the program in a running VM, through the daemon.
 
 Flag:
 
 - `--signal`, default `SIGTERM`
 
-The signal is a name (`SIGTERM`, `SIGINT`, `SIGKILL`, `SIGHUP`, `SIGQUIT`,
-`SIGUSR1`, `SIGUSR2`) or a number as the daemon's host numbers it.
+What happens depends on the signal:
+
+| Signal | Effect |
+|---|---|
+| `SIGTERM`, `SIGINT` | The VM stops in order, as with `jerboa stop`: the program gets `SIGTERM` and a grace period |
+| `SIGKILL` | The VM is killed at once, as with `jerboa kill` |
+| any other (`SIGHUP`, `SIGUSR1`, `SIGUSR2`, `SIGQUIT`, …) | Passed to the program; the VM keeps running whatever the program does with it |
+
+The signal is a name, with or without `SIG` and in any case (`SIGHUP`, `hup`),
+or a number from 1 to 64 as Linux numbers it. The program in the VM sees Linux
+numbers on every host, so `10` is `SIGUSR1` on macOS and Windows too. Any other
+number, and a VM that is not running, is an error.
+
+A signal is passed on only to a kernel that takes it (every Rust kernel image
+does). If the program has not started yet, or exits before the signal arrives,
+the signal is lost; the VMM logs it.
 
 ---
 

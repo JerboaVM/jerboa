@@ -4,7 +4,6 @@ package vm
 
 import (
 	"context"
-	"os"
 )
 
 // Manager manages the lifecycle of unikernel VMs.
@@ -17,8 +16,8 @@ type Manager interface {
 	Stop(ctx context.Context, id string) error
 	// Kill immediately sends SIGKILL to the VM process.
 	Kill(ctx context.Context, id string) error
-	// Signal sends an arbitrary OS signal to the VM process.
-	Signal(ctx context.Context, id string, sig os.Signal) error
+	// Signal sends sig to the program in the VM (see FirecrackerManager.Signal).
+	Signal(ctx context.Context, id string, sig GuestSignal) error
 	// Remove deletes a stopped VM from the registry.
 	Remove(ctx context.Context, id string) error
 	// RemoveVM deletes v, which must be stopped, only while v itself is

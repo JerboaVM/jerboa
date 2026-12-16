@@ -455,6 +455,35 @@ func TestServer_SignalInvalid(t *testing.T) {
 	require.Contains(t, err.Error(), "unknown signal")
 }
 
+// A number that is not a signal is refused, not silently accepted.
+func TestServer_SignalOutOfRange(t *testing.T) {
+	client, _ := startTestServer(t)
+	info, err := client.Run(context.Background(), api.RunParams{ImagePath: "test.img", Memory: "256M"})
+	require.NoError(t, err)
+	for _, sig := range []string{"0", "-5", "99", "999"} {
+		err := client.Signal(context.Background(), info.ID, sig)
+		require.Error(t, err, sig)
+		require.Contains(t, err.Error(), "signal", sig)
+	}
+	got, err := client.Get(context.Background(), info.ID)
+	require.NoError(t, err)
+	require.Equal(t, "running", got.State, "a refused signal must leave the VM alone")
+}
+
+// Signaling a VM that has stopped is an error, not a silent success.
+func TestServer_SignalStoppedVM(t *testing.T) {
+	client, _ := startTestServer(t)
+	info, err := client.Run(context.Background(), api.RunParams{ImagePath: "test.img", Memory: "256M"})
+	require.NoError(t, err)
+	require.NoError(t, client.Kill(context.Background(), info.ID))
+	require.Eventually(t, func() bool {
+		got, err := client.Get(context.Background(), info.ID)
+		return err == nil && got.State == "stopped"
+	}, 5*time.Second, 50*time.Millisecond)
+	err = client.Signal(context.Background(), info.ID, "SIGHUP")
+	require.ErrorContains(t, err, "not running")
+}
+
 // --- Remove ---
 
 func TestServer_Remove(t *testing.T) {

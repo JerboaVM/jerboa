@@ -103,13 +103,14 @@ type FirecrackerManager struct {
 	mkCmd         CommandFunc
 	hchecker      *HealthChecker
 	// Platform hooks for the VMM control and runtime paths.
-	vmSockPath        func(id string) string            // socket path as seen by the firecracker process
-	cfgPathForProcess func(path string) string          // translates config file path for the FC process
-	shutdownAPI       func(path string) error           // asks the guest to power down
-	shutdownPath      func(id string) string            // endpoint handed to shutdownAPI
-	vmmLogPath        func(id string) string            // path for Firecracker's --log-path arg
-	readVMMLog        func(path string) ([]byte, error) // reads the VMM log
-	shutdownGrace     time.Duration                     // outer bound after requesting guest shutdown
+	vmSockPath        func(id string) string                                        // socket path as seen by the firecracker process
+	cfgPathForProcess func(path string) string                                      // translates config file path for the FC process
+	shutdownAPI       func(path string) error                                       // asks the guest to power down
+	shutdownPath      func(id string) string                                        // endpoint handed to shutdownAPI
+	signalAPI         func(ctx context.Context, path string, sig GuestSignal) error // passes a signal to the guest program
+	vmmLogPath        func(id string) string                                        // path for Firecracker's --log-path arg
+	readVMMLog        func(path string) ([]byte, error)                             // reads the VMM log
+	shutdownGrace     time.Duration                                                 // outer bound after requesting guest shutdown
 	metrics           MetricsSink
 	diskDir           string
 	metricsDir        string
@@ -141,6 +142,7 @@ func NewFirecrackerManager(fcBin, kernelImage string, opts ...FCOption) *Firecra
 		vmSockPath:        nativeFCSocketPath,
 		cfgPathForProcess: func(p string) string { return p },
 		shutdownAPI:       nativeFCShutdown,
+		signalAPI:         nativeFCSignal,
 		// Spark raises a power button, which the guest handles.
 		shutdownPath:  nativeFCSocketPath,
 		vmmLogPath:    func(id string) string { return filepath.Join(runtimeDirPath(), "fc-"+id+"-vmm.log") },
@@ -510,15 +512,34 @@ func (m *FirecrackerManager) beginStopping(v *VM) (stopProgress, error) {
 	return stopStarted, nil
 }
 
-// Signal sends sig to the VM. SIGKILL kills the host process immediately;
-// all other signals use the normal graceful Stop lifecycle, including its
-// exclusive claim, stopping state, timeout and OS-level fallback.
-func (m *FirecrackerManager) Signal(ctx context.Context, id string, sig os.Signal) error {
-	if sig == syscall.SIGKILL {
-		return m.Kill(ctx, id)
+// Signal sends sig to the VM's program. SIGKILL kills the VMM at once, and
+// SIGTERM and SIGINT stop the VM in order (the guest signals its program,
+// waits for it and settles its disks), with Stop's claim, grace and
+// fallback. Every other signal is passed to the program through the VMM;
+// the VM keeps running whatever the program does with it. A VM that is not
+// running has no program to signal, and that is an error.
+func (m *FirecrackerManager) Signal(ctx context.Context, id string, sig GuestSignal) error {
+	v, err := m.store.Resolve(id)
+	if err != nil {
+		return fmt.Errorf(vmmName+" signal %s: %w", id, err)
 	}
-	return m.Stop(ctx, id)
+	if st := v.GetState(); st != StateRunning {
+		return fmt.Errorf(vmmName+" signal %s: %w: vm is %s", id, ErrNotRunning, st)
+	}
+	switch sig {
+	case SigKILL:
+		return m.Kill(ctx, id)
+	case SigTERM, SigINT:
+		return m.Stop(ctx, id)
+	}
+	if err := m.signalAPI(ctx, m.shutdownPath(v.ID), sig); err != nil {
+		return fmt.Errorf(vmmName+" signal %s: send %s: %w", id, sig, err)
+	}
+	return nil
 }
+
+// ErrNotRunning is returned for an operation that needs a running VM.
+var ErrNotRunning = errors.New("vm is not running")
 
 // Remove deletes a stopped VM from the registry.
 func (m *FirecrackerManager) Remove(_ context.Context, id string) error {

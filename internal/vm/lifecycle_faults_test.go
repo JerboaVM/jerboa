@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -441,7 +440,7 @@ func TestFaults_ControlCallsOnVMsThatAreNotRunning(t *testing.T) {
 		func(id string) error { return mgr.Start(ctx, id) },
 		func(id string) error { return mgr.Stop(ctx, id) },
 		func(id string) error { return mgr.Kill(ctx, id) },
-		func(id string) error { return mgr.Signal(ctx, id, syscall.SIGTERM) },
+		func(id string) error { return mgr.Signal(ctx, id, SigTERM) },
 		func(id string) error { return mgr.Remove(ctx, id) },
 	} {
 		require.Error(t, call("no-such-vm"))
@@ -450,8 +449,8 @@ func TestFaults_ControlCallsOnVMsThatAreNotRunning(t *testing.T) {
 	v, err := mgr.Create(ctx, faultCfg(t))
 	require.NoError(t, err)
 	// Never started: there is no process to signal or stop.
-	require.Error(t, mgr.Signal(ctx, v.ID, syscall.SIGTERM))
-	require.Error(t, mgr.Signal(ctx, v.ID, syscall.SIGKILL))
+	require.Error(t, mgr.Signal(ctx, v.ID, SigTERM))
+	require.Error(t, mgr.Signal(ctx, v.ID, SigKILL))
 	require.ErrorIs(t, mgr.Stop(ctx, v.ID), ErrInvalidTransition)
 	require.ErrorIs(t, mgr.Kill(ctx, v.ID), ErrInvalidTransition)
 	assert.Equal(t, StateCreated, v.GetState())
@@ -467,9 +466,10 @@ func TestFaults_SignalAfterTheProcessIsGone(t *testing.T) {
 	waitDone(t, v)
 	requireReaped(t, vmPID(v))
 	// The pid may already belong to someone else: signaling a finished
-	// process must be a no-op, never an error and never a signal sent.
-	require.NoError(t, mgr.Signal(context.Background(), v.ID, syscall.SIGKILL))
-	require.NoError(t, mgr.Signal(context.Background(), v.ID, syscall.SIGTERM))
+	// process must never send a signal. It is an error for the caller, who
+	// asked to signal a program that is no longer there.
+	require.ErrorIs(t, mgr.Signal(context.Background(), v.ID, SigKILL), ErrNotRunning)
+	require.ErrorIs(t, mgr.Signal(context.Background(), v.ID, SigTERM), ErrNotRunning)
 }
 
 func TestFaults_CrashLoopIsBoundedByMaxRetries(t *testing.T) {
