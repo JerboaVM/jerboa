@@ -347,3 +347,27 @@ func TestBuildRefusesRunDefaultsARunWouldRefuse(t *testing.T) {
 		})
 	}
 }
+
+// A --size-report or --lang that cannot be honoured is refused before the
+// build runs, not after it has compiled everything.
+func TestBuildRefusesBadReportAndLanguageBeforeBuilding(t *testing.T) {
+	e := afIsolate(t)
+	marker := filepath.Join(t.TempDir(), "built")
+	dir := t.TempDir()
+	toml := "[build]\nrun = [\"touch " + filepath.ToSlash(marker) + "\"]\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "unikernel.toml"), []byte(toml), 0o600))
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"size report", []string{"build", "--size-report=xml", dir}, "--size-report must be text or json"},
+		{"language", []string{"build", "--lang", "cobol", dir}, `unsupported language "cobol"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := e.run(tc.args...)
+			afCleanError(t, res.err, tc.want)
+			require.NoFileExists(t, marker, "the build ran")
+		})
+	}
+}
