@@ -578,6 +578,12 @@ with it, and every version of each package it finds, newest first.
 - `--platform` — the Docker platform to export (default: this host's, `linux/arm64` or `linux/amd64`).
 - `--description`, `--runtime` — metadata.
 
+`pkg from-docker` runs the `docker` CLI with your environment. The CLI finds
+its context (Docker Desktop, Colima, OrbStack, a remote host) in
+`$HOME/.docker`, so with `HOME` pointed elsewhere it cannot reach the daemon:
+set `DOCKER_CONFIG` to your Docker configuration directory, or `DOCKER_HOST`
+to the daemon's socket.
+
 ```sh
 # redis is a shell-launcher image, so name the real binary with --file.
 jerboa pkg from-docker redis:7.2 redis:7.2 --file /usr/local/bin/redis-server

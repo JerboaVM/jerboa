@@ -1,6 +1,9 @@
 package pkg
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestParseDockerConfig(t *testing.T) {
 	data := []byte(`{"Entrypoint":["/usr/local/bin/redis-server"],"Cmd":["--appendonly","yes"],"Env":["PATH=/usr/local/bin","REDIS_VERSION=7.2"]}`)
@@ -85,5 +88,17 @@ func TestIsShellLauncher(t *testing.T) {
 		if IsShellLauncher(s) {
 			t.Errorf("IsShellLauncher(%q) = true, want false", s)
 		}
+	}
+}
+
+// A docker CLI that cannot reach its daemon is explained: the CLI reads its
+// context from $HOME/.docker, which a changed HOME hides.
+func TestDockerDaemonHint(t *testing.T) {
+	hint := dockerDaemonHint("Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?")
+	if !strings.Contains(hint, "DOCKER_CONFIG") || !strings.Contains(hint, "DOCKER_HOST") {
+		t.Fatalf("hint = %q", hint)
+	}
+	if got := dockerDaemonHint("manifest unknown"); got != "" {
+		t.Fatalf("a hint for another failure: %q", got)
 	}
 }
