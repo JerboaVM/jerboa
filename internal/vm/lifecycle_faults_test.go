@@ -706,3 +706,30 @@ func readJSONFile(t *testing.T, path string, into any) {
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(data, into))
 }
+
+// A restart whose start fails before the VM reaches starting (its kernel
+// went away) leaves the VM stopped, not created with nothing to run it.
+func TestFaults_RestartThatFailsBeforeLaunchLeavesTheVMStopped(t *testing.T) {
+	spawns := always("exit:3")
+	store := NewMemoryStore()
+	sink := &countingSink{}
+	mgr := newFakeSparkManager(t, spawns.cmd, WithFCStore(store), WithFCMetrics(sink))
+	cfg := faultCfg(t)
+	cfg.Restart = RestartConfig{Policy: RestartAlways}
+	v, err := mgr.Create(context.Background(), cfg)
+	require.NoError(t, err)
+	require.NoError(t, mgr.Start(context.Background(), v.ID))
+	waitDone(t, v)
+	// Before the restart's backoff (1 s) runs out.
+	require.NoError(t, os.Remove(mgr.kernelImage))
+
+	require.Eventually(t, func() bool { return sink.errs.Load() == 1 }, 30*time.Second, 10*time.Millisecond,
+		"the failed restart was not reported")
+	assert.Equal(t, StateStopped, v.GetState())
+	select {
+	case <-v.Done():
+	default:
+		t.Fatal("a VM left stopped must have its done channel closed")
+	}
+	assert.Equal(t, int32(1), spawns.n.Load(), "nothing was launched for the failed restart")
+}

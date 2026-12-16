@@ -757,6 +757,14 @@ func (m *FirecrackerManager) restartVM(old *VM) {
 	old.RestartCount = restartCount + 1
 	old.mu.Unlock()
 	if err := m.startClaimed(context.Background(), old.ID, old); err != nil {
+		// A start that failed before it got the VM to starting leaves it
+		// created, with nothing to run or stop it: it goes back to stopped,
+		// where the user sees the crash it never recovered from.
+		if old.abandonRestart() {
+			if serr := m.store.Save(old); serr != nil {
+				slog.Warn(vmmName+" monitor: record a failed restart", "vm_id", old.ID, "err", serr)
+			}
+		}
 		slog.Error(vmmName+" monitor: failed to restart vm", "vm_id", old.ID, "err", err)
 		if m.metrics != nil {
 			m.metrics.RecordError()
