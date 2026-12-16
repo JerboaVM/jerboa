@@ -50,10 +50,17 @@ jobs:
           "::warning::ACTIONS_RUNNER_HOOK_JOB_STARTED is not visible to this job; check on the runner that scripts/release/whp-runner-guard.ps1 is installed as its header says"
           exit 0
         }
-        $installed = (Get-FileHash -Algorithm SHA256 -LiteralPath $hook).Hash
-        $current = (Get-FileHash -Algorithm SHA256 -LiteralPath scripts/release/whp-runner-guard.ps1).Hash
+        # Compared as text with LF line ends: git on Windows checks the file
+        # out with CRLF, and the installed copy may have either.
+        function TextHash([string]$path) {
+          $text = [IO.File]::ReadAllText($path) -replace "`r`n", "`n"
+          $bytes = [Text.UTF8Encoding]::new($false).GetBytes($text)
+          [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
+        }
+        $installed = TextHash $hook
+        $current = TextHash scripts/release/whp-runner-guard.ps1
         if ($installed -ne $current) {
-          "::error::the WHP runner guard installed at $hook is not scripts/release/whp-runner-guard.ps1 of this revision; reinstall it from main as its header says and re-run this job"
+          "::error::the WHP runner guard installed at $hook (text SHA-256 $installed) is not scripts/release/whp-runner-guard.ps1 of this revision ($current); reinstall it from main as its header says and re-run this job"
           exit 1
         }
     # Everything the job writes lives under its temporary directory: the Go
