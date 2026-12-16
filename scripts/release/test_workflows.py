@@ -668,6 +668,10 @@ class WorkflowContracts(unittest.TestCase):
   step=text.split('- name: The installed runner guard is this revision\'s\n',1)[1].split('    - ',1)[0]
   self.assertIn('scripts/release/whp-runner-guard.ps1',step)
   self.assertIn('exit 1',step)
+  # git on Windows checks the file out with CRLF: comparing raw bytes failed
+  # every job against a copy installed with LF.
+  self.assertIn('-replace "`r`n", "`n"',step)
+  self.assertNotIn('Get-FileHash',step)
   self.assertLess(text.index('The installed runner guard is this revision'),text.index('actions/setup-go'))
  def test_release_reaches_no_cloud_runner(self):
   # The per-run Windows runner (and its cloud role) left with WSL: no job of
