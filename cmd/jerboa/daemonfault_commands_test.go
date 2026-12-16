@@ -620,13 +620,20 @@ func TestDaemonFault_ComposeLs(t *testing.T) {
 	require.NoError(t, res.err)
 	assert.Contains(t, res.stdout, "/a/compose.yaml")
 	assert.Regexp(t, `/a/compose.yaml\s+2\s+1`, res.stdout)
-	assert.Contains(t, res.stdout, "/b/.jerboa-compose-2.json", "a project without a name is shown by its identifier")
+	assert.Contains(t, res.stdout, filepath.FromSlash("/b")+string(filepath.Separator), "a project without a name is shown by its directory")
+	assert.NotContains(t, res.stdout, ".jerboa-compose-", "a state file that does not exist is shown")
 
 	res = fdRunHere(t, d.endpoint, "--output", "json", "compose", "ls")
 	require.NoError(t, res.err)
 	list, ok := fdRequireJSON(t, res).([]any)
 	require.True(t, ok)
 	require.Len(t, list, 2)
+	assert.NotContains(t, res.stdout, ".jerboa-compose-")
+	first, ok := list[0].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "/a/compose.yaml", first["file"])
+	assert.Equal(t, filepath.Dir("/a/.jerboa-compose-1.json"), first["dir"])
+	assert.Regexp(t, `^compose-[0-9a-f]+$`, first["id"])
 }
 
 // --- authentication and endpoint selection ---
