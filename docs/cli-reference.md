@@ -122,7 +122,7 @@ Key flags:
 | `--health-check` | `tcp:PORT` or `http:PORT:/path`. Probed every 10 s with a 3 s timeout; 3 failures in a row mark the VM unhealthy. An HTTP probe is healthy on any 2xx or 3xx status and does not follow redirects: a redirect is the answer |
 | `--restart` | `never`, `on-failure`, `always[:max-retries]` |
 | `--pull` | When to pull the image from its registry: `missing` (default; only when the daemon does not store it), `always` (pull the tag again first) or `never` (run only a stored image) |
-| `--verify` | Signature verification mode: `off`, `warn`, `enforce` |
+| `--verify` | Signature verification mode: `off`, `warn`, `enforce`. An image signed with `jerboa sign` is checked against that signature; any other image pulled from a registry is checked against its Sigstore signatures as `jerboa pull --verify` checks them (the policy's rule, the remembered signer, else the registry's record of the publisher), which needs the registry to be reachable. `enforce` refuses an image that passes neither, and pulls a missing image only if it is signed; `warn` runs it with a warning. See [`jerboa verify`](#jerboa-verify-image) |
 | `--cpu-shares` | CPU weight of the VM's Spark process, 1-10000. Linux: a cgroup v2 `cpu.weight`; macOS: process priority; Windows: refused |
 | `--memory-max` | Memory limit of the VM's Spark process. Linux: a cgroup v2 `memory.max`; macOS: the VM is stopped when its resident memory exceeds it (checked every 100 ms); Windows: refused |
 | `--emulate-x86` | Refused: Spark has no x86 emulation (`x86 emulation is not available`). An image runs only on a host of its own architecture |
@@ -483,7 +483,14 @@ Resolve the image through the daemon and sign its disk digest with the default E
 ### `jerboa verify <image>`
 
 Resolve the image through the daemon, hash its actual disk contents, and verify the
-signature against that digest. `run --verify enforce` pins the verified digest:
+signature against that digest. This is the signature `jerboa sign` makes on
+this machine; images from a registry carry Sigstore signatures instead, which
+`jerboa pull` and `jerboa registry verify` check. `run --verify warn|enforce`
+accepts either: a `jerboa sign` signature of the disk, or, without one, the
+Sigstore signatures of the recipe the image was pulled from, checked against
+the registry as a `pull --verify` checks them (so an official `jerboa/` image
+must be signed by its publishing workflow). An image built locally and never
+pulled has only the first kind. `run --verify enforce` pins the verified digest:
 the VM runs the named tag, with that tag's own defaults, and the daemon refuses
 it if the tag no longer names the verified disk; the daemon verifies the
 bytes while writing its private boot copy and starts the VM only if the digest

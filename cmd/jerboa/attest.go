@@ -141,7 +141,8 @@ func unsigned(predicates []attest.Predicate, listed []client.AttestationRef, wor
 
 // signingStore is where this client keeps the policy, the remembered
 // signers and the Sigstore cache; the daemon checks pulls from the same one.
-func signingStore() attest.Store {
+// A variable so tests can verify against a private Sigstore instance.
+var signingStore = func() attest.Store {
 	return attest.Store{Policy: policyPath(), Signers: signersPath(), SigstoreCache: sigstoreCacheDir()}
 }
 

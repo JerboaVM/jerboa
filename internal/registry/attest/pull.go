@@ -215,3 +215,27 @@ func ResolveSubject(ctx context.Context, ref naming.ImageReference, platform str
 	recipe, _, err := ix.Choose(platform)
 	return recipe, err
 }
+
+// VerifyStored checks the Sigstore signatures of an image already in the
+// image store, pulled from the repository ref names as the recipe subject:
+// against the same checks a pull with --verify makes (the policy's rule, the
+// remembered signer, else the registry's record of the publisher), with an
+// unsigned image failing. It remembers nothing: only pulls do.
+func (st Store) VerifyStored(ctx context.Context, ref naming.ImageReference, subject string) ([]Result, error) {
+	checks, err := st.PullVerifications(ref, "", true)
+	if err != nil {
+		return nil, err
+	}
+	var first []Result
+	for _, v := range checks {
+		v.Required, v.Remember = true, false
+		results, _, err := st.VerifySubject(ctx, ref, subject, v)
+		if err != nil {
+			return nil, err
+		}
+		if first == nil {
+			first = results
+		}
+	}
+	return first, nil
+}
