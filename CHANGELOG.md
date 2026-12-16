@@ -195,8 +195,8 @@ upgraded in place: their history is in the git history of this file.
   path, as the docs say, instead of failing the first `run`. A
   `--log-format` other than `text` or `json` is refused. A
   `--spark-security` policy with a field the daemon does not know, an
-  unsupported version or mode, or a malformed `egress` or `dns` entry is
-  refused with what is wrong, instead of being misread. A flag error is
+  unsupported version or mode, `listeners`, more than 64 `egress` rules,
+  or a malformed `egress` or `dns` entry is refused with what is wrong, instead of being misread. A flag error is
   one line that points to `jerboad --help`, without the whole usage, and
   the error for a TCP endpoint without a token names `--auth-token-file`
   or `JERBOA_AUTH_TOKEN` instead of the deprecated `--auth-token`.

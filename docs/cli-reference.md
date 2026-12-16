@@ -1005,7 +1005,7 @@ Spark, saying why.
 | `--spark-bin` | Spark executable (default: `spark` on PATH, else beside `jerboad`) |
 | `--jerboa-kernel` | The Rust kernel (an ELF for the host's architecture) that boots every image (default: `jkernel` beside `jerboad`). Required: the daemon does not start without it (`no kernel to boot: put jkernel beside jerboad or pass --jerboa-kernel PATH`), nor when the file is missing, unreadable, empty or not a regular file |
 | `--burrow` | The `burrow` tool that builds images and formats volumes (default: `burrow` beside `jerboad`, else on PATH). Without it `build` and `volume seed` are refused with that reason |
-| `--spark-security` | A JSON policy with the outbound and DNS permissions of guests, replacing the default (public addresses only). It is checked at startup: a field the daemon does not know, a `version` other than `1`, or a malformed `egress` or `dns` entry stops it with the reason. See [Using Jerboa on macOS]({% link macos-guide.md %}#restricting-or-widening-outbound-access) |
+| `--spark-security` | A JSON policy with the outbound and DNS permissions of guests, replacing the default (public addresses only). It is checked at startup: a field the daemon does not know, a `version` other than `1`, `listeners` (published ports declare those), more than 64 `egress` rules, or a malformed `egress` or `dns` entry stops it with the reason. See [Using Jerboa on macOS]({% link macos-guide.md %}#restricting-or-widening-outbound-access) |
 | `--snapshot-dir` | The private snapshot store |
 | `--snapshot-max-count` | Maximum number of stored snapshots (default `16`; `0` disables the limit) |
 | `--snapshot-max-bytes` | Maximum total bytes of stored snapshots (default 32 GiB; `0` disables the limit) |
