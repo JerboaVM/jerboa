@@ -152,22 +152,28 @@ func TestPublishedTCPAcceptChargesTheRemoteClient(t *testing.T) {
 	n.egress.activateSource("172.29.1.2")
 	n.publishCountsLoopback = true
 	// No guest answers 172.29.1.2: each flow holds its slot until its dial to
-	// the guest gives up. Keep that past the test, or on a slow host the first
-	// flows are freed before the last are accepted and 128 are never held.
+	// the guest gives up, so keep that past the test.
 	defer func(d time.Duration) { publishedDialTimeout = d }(publishedDialTimeout)
 	publishedDialTimeout = time.Minute
 	require.NoError(t, n.Expose("tcp", "127.0.0.1:0", "172.29.1.2:8080"))
-	addr := n.published["tcp/127.0.0.1:0"].listener.(net.Listener).Addr().String()
+	pub := n.published["tcp/127.0.0.1:0"]
+	addr := pub.listener.(net.Listener).Addr().String()
 	held := func() int {
 		n.egress.mu.Lock()
 		defer n.egress.mu.Unlock()
 		return n.egress.publishedClients["127.0.0.1"]
 	}
-	for range maxPublishedFlowsPerClient {
-		c, err := net.Dial("tcp", addr)
-		require.NoError(t, err)
-		defer c.Close()
+	// Take all but one of the client's slots directly: 128 real connections
+	// overflow the accept queue of a slow macOS host, which drops some before
+	// they are accepted. The last slot goes to a connection through accept.
+	for range maxPublishedFlowsPerClient - 1 {
+		f := pub.reserve(net.ParseIP("127.0.0.1"))
+		require.NotNil(t, f)
+		defer f.close()
 	}
+	c, err := net.Dial("tcp", addr)
+	require.NoError(t, err)
+	defer c.Close()
 	require.Eventually(t, func() bool { return held() == maxPublishedFlowsPerClient }, 10*time.Second, time.Millisecond)
 	// One more from the same address is closed at once.
 	extra, err := net.Dial("tcp", addr)
