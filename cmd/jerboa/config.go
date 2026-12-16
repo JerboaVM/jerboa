@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"unicode"
@@ -210,7 +211,7 @@ process list and the shell history:
 The settings of the [daemon] table other than endpoint reach a daemon that
 jerboa starts (macOS and Windows) the next time it
 starts it: jerboa daemon restart. A Linux daemon run by systemd has its own
-flags.`,
+flags (sudo systemctl edit jerboad) and its own token (/etc/jerboa/daemon.env).`,
 		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			key, err := lookupConfigKey(args[0])
@@ -253,12 +254,31 @@ flags.`,
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "%s = %s\n", key.name, key.display(stored))
-			if key.launch {
-				fmt.Fprintln(cmd.ErrOrStderr(), "Applies the next time jerboa starts the daemon: jerboa daemon restart")
+			if hint := launchHint(key, runtime.GOOS); hint != "" {
+				fmt.Fprintln(cmd.ErrOrStderr(), hint)
 			}
 			return nil
 		},
 	}
+}
+
+// launchHint says when a changed setting reaches the daemon. On macOS and
+// Windows jerboa starts the daemon and hands it the [daemon] settings; on
+// Linux the daemon is a systemd service that jerboa never starts, so only
+// the CLI's own use of a setting applies.
+func launchHint(key configKey, goos string) string {
+	if !key.launch {
+		return ""
+	}
+	if goos != "linux" {
+		return "Applies the next time jerboa starts the daemon: jerboa daemon restart"
+	}
+	if key.name == "daemon.token" {
+		return "The CLI authenticates with it from now on. The jerboad service keeps its own token " +
+			"(/etc/jerboa/daemon.env): both must match."
+	}
+	return "On Linux this does not reach the jerboad service, which jerboa does not start: give it the matching " +
+		"flag with sudo systemctl edit jerboad, then sudo systemctl restart jerboad."
 }
 
 func newConfigGetCmd() *cobra.Command {
@@ -311,8 +331,8 @@ func newConfigUnsetCmd() *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "%s unset\n", key.name)
-			if key.launch {
-				fmt.Fprintln(cmd.ErrOrStderr(), "Applies the next time jerboa starts the daemon: jerboa daemon restart")
+			if hint := launchHint(key, runtime.GOOS); hint != "" {
+				fmt.Fprintln(cmd.ErrOrStderr(), hint)
 			}
 			return nil
 		},

@@ -41,7 +41,13 @@ func newVolumeMigrateCmd(endpoint, storePath *string) *cobra.Command {
 		Long:  "Copy a legacy client-owned volume into the daemon's store. Stop all VMs using the source first. The source is preserved and an existing destination is never overwritten.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			store, err := volume.NewStore(volumeStorePath(*storePath))
+			dir := volumeStorePath(*storePath)
+			// Opening a store creates its directory; a source that is not
+			// there has nothing to migrate.
+			if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+				return fmt.Errorf("volume migrate %s: no legacy volumes at %s (the volumes directory beside --store %s)", args[0], dir, *storePath)
+			}
+			store, err := volume.NewStore(dir)
 			if err != nil {
 				return err
 			}

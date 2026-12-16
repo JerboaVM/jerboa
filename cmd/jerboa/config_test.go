@@ -199,3 +199,23 @@ func TestConfigUnsetObservabilityTokenWhileItIsNeeded(t *testing.T) {
 	assert.Empty(t, cfg.Daemon.UIAddr)
 	assert.Empty(t, cfg.Daemon.ObservabilityToken)
 }
+
+// On Linux jerboa never starts the daemon, so the hint after config set must
+// not send the user to `jerboa daemon restart`, which does not apply there.
+func TestLaunchHintPerPlatform(t *testing.T) {
+	byName := map[string]configKey{}
+	for _, k := range configKeys {
+		byName[k.name] = k
+	}
+	require.Empty(t, launchHint(byName["daemon.endpoint"], "linux"))
+	require.Empty(t, launchHint(byName["daemon.endpoint"], "darwin"))
+	for _, goos := range []string{"darwin", "windows"} {
+		require.Contains(t, launchHint(byName["daemon.token"], goos), "jerboa daemon restart")
+	}
+	tok := launchHint(byName["daemon.token"], "linux")
+	require.NotContains(t, tok, "jerboa daemon")
+	require.Contains(t, tok, "/etc/jerboa/daemon.env")
+	metrics := launchHint(byName["daemon.metrics_addr"], "linux")
+	require.NotContains(t, metrics, "jerboa daemon")
+	require.Contains(t, metrics, "systemctl edit jerboad")
+}

@@ -41,8 +41,28 @@ func TestDaemonWindowsOnly_ErrorsOffWindows(t *testing.T) {
 		cmd.SetErr(&buf)
 		err := cmd.RunE(cmd, nil)
 		require.Error(t, err, name)
-		require.Contains(t, err.Error(), "runs on macOS and Windows", name)
+		// The answer says how to do it on Linux, not only that it cannot.
+		require.Contains(t, err.Error(), "sudo systemctl "+name+" jerboad", name)
+		require.Contains(t, err.Error(), "jerboa daemon status", name)
 	}
+}
+
+// The docs promise `jerboa daemon status` on every platform: it must be
+// reachable from the root command, and honor --host like every command.
+func TestDaemonStatus_FromTheRootCommand(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("on Windows the root command starts the native daemon first")
+	}
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("JERBOA_HOST", "")
+	t.Setenv("JERBOA_AUTH_TOKEN", "")
+	root := newRootCmd()
+	var buf bytes.Buffer
+	root.SetOut(&buf)
+	root.SetErr(&buf)
+	root.SetArgs([]string{"--host", "tcp://127.0.0.1:1", "daemon", "status"})
+	require.NoError(t, root.Execute())
+	require.Contains(t, buf.String(), "not running (tcp://127.0.0.1:1)")
 }
 
 func TestDaemonStatus_NotRunning(t *testing.T) {

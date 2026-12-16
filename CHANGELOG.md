@@ -138,6 +138,14 @@ upgraded in place: their history is in the git history of this file.
   or UNC path is refused when the package is loaded, and `jerboa pkg load`
   takes the program only from a regular file inside the package directory.
 
+- **`jerboa daemon start` on macOS keeps to the HOME it runs with.** The
+  launchd job now sets `HOME`, so the daemon keeps its store, signing
+  policy and socket under that home's `.jerboa`. A daemon started with a
+  HOME other than the account's own gets a launchd label of its own
+  (`dev.jerboa.daemon.home-<hash>`), so `start`, `restart` and `stop` from
+  a sandbox, CI or a test never replace or stop the user's daemon or the
+  one Jerboa Desktop manages.
+
 ### Fixed
 
 - **Names in `jerboa dns`, `doctor`, `system df`, `system prune` and
@@ -177,6 +185,36 @@ upgraded in place: their history is in the git history of this file.
   another one, for a daemon that runs as a different user. Without a home
   directory or with a relative signing directory, push and pull are
   disabled.
+
+- **`jerboad --trace-addr` starts.** The daemon's tracing resource no
+  longer conflicts with the OpenTelemetry SDK's default one (`conflicting
+  Schema URL`), which kept the daemon from starting, with or without a
+  collector.
+- **`jerboad` checks its flags at startup.** A `--jerboa-kernel` that is
+  missing, unreadable, empty or not a regular file stops startup with the
+  path, as the docs say, instead of failing the first `run`. A
+  `--log-format` other than `text` or `json` is refused. A
+  `--spark-security` policy with a field the daemon does not know, an
+  unsupported version or mode, or a malformed `egress` or `dns` entry is
+  refused with what is wrong, instead of being misread. A flag error is
+  one line that points to `jerboad --help`, without the whole usage, and
+  the error for a TCP endpoint without a token names `--auth-token-file`
+  or `JERBOA_AUTH_TOKEN` instead of the deprecated `--auth-token`.
+- **Disabled pulls say why.** When the daemon's signing directory cannot be
+  used (no home directory, or a relative `--signing-dir` or
+  `JERBOA_SIGNING_DIR`), `jerboa pull` and `push` now get the reason, not
+  only `registry push and pull are disabled`.
+- **`jerboa daemon status` on Linux.** The `daemon` group now exists on
+  Linux as documented: `status` reports whether the jerboad service answers
+  (and honours `--host`), and `start`, `stop`, `restart` and `logs` name the
+  `systemctl` or `journalctl` command to use. `jerboa config set` on Linux
+  no longer suggests `jerboa daemon restart`: for `daemon.token` it says the
+  service keeps its own token, and for the other daemon settings how to
+  give the service the flag.
+- **`--store` is documented as what it is.** The CLI's global `--store`
+  only tells `jerboa volume migrate` where an older CLI kept its volumes;
+  a store with no volumes beside it now fails the migration with that path
+  instead of creating an empty directory.
 
 ## [0.1.1] - 2026-12-13
 
