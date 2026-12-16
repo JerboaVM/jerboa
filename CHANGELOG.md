@@ -140,6 +140,12 @@ upgraded in place: their history is in the git history of this file.
 
 ### Fixed
 
+- **No system-call hint for a program that is still running.** Programs
+  that probe for an optional system call and fall back (MySQL 8.4 does at
+  startup) make the kernel log `unimplemented system call`. `jerboa logs`
+  and the `build --smoke` test no longer present that line as the cause of a
+  failure while the VM is running; it is explained once the program stops.
+
 - **Names in `jerboa dns`, `doctor`, `system df`, `system prune` and
   `pkg from-docker` print clean.** VM names, image references, daemon
   messages and a Docker image's Entrypoint and Cmd lose terminal control

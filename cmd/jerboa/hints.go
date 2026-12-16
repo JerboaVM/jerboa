@@ -15,6 +15,11 @@ type nanosHint struct {
 	pattern string
 	// hint explains the cause and the fix, shown to the user on stderr.
 	hint string
+	// onlyIfEnded marks a signature that is also printed by healthy programs:
+	// many probe for an optional system call and fall back when it is
+	// missing. It only explains a failure once the program has stopped, so
+	// it is not shown for a VM that is still running.
+	onlyIfEnded bool
 }
 
 // nanosHintTable lists the known failure signatures, most specific first: the
@@ -33,7 +38,10 @@ var nanosHintTable = []nanosHint{
 		pattern: "unimplemented system call",
 		hint: "The program used a Linux system call the Jerboa kernel does not implement — most often process\n" +
 			"management (fork/exec/clone) or an exotic ioctl. Unikernels run exactly one process;\n" +
-			"check whether the program can be configured not to spawn helpers or daemonize.",
+			"check whether the program can be configured not to spawn helpers or daemonize.\n" +
+			"Programs that probe for an optional call and fall back print this line too, so it\n" +
+			"only matters if the program stopped right after it.",
+		onlyIfEnded: true,
 	},
 	{
 		pattern: "could not locate my own executable",
@@ -83,11 +91,16 @@ var nanosHintTable = []nanosHint{
 }
 
 // scanNanosHints returns the hints whose pattern appears in logs, in table
-// order, at most once each.
-func scanNanosHints(logs string) []nanosHint {
+// order, at most once each. ended reports whether the program has stopped;
+// while it is still running, signatures that healthy programs also print
+// (onlyIfEnded) are left out.
+func scanNanosHints(logs string, ended bool) []nanosHint {
 	lower := strings.ToLower(logs)
 	var matched []nanosHint
 	for _, h := range nanosHintTable {
+		if h.onlyIfEnded && !ended {
+			continue
+		}
 		if strings.Contains(lower, strings.ToLower(h.pattern)) {
 			matched = append(matched, h)
 		}
@@ -96,9 +109,10 @@ func scanNanosHints(logs string) []nanosHint {
 }
 
 // printNanosHints scans logs for known failure signatures and prints an
-// explanation block for each match. No output when nothing matches.
-func printNanosHints(w io.Writer, logs string) {
-	for _, h := range scanNanosHints(logs) {
+// explanation block for each match. No output when nothing matches. ended is
+// as for scanNanosHints.
+func printNanosHints(w io.Writer, logs string, ended bool) {
+	for _, h := range scanNanosHints(logs, ended) {
 		fmt.Fprintf(w, "\nhint: matched %q\n", h.pattern)
 		for _, line := range strings.Split(h.hint, "\n") {
 			fmt.Fprintf(w, "  %s\n", line)
@@ -132,7 +146,8 @@ func (h *hintCollector) Write(p []byte) (int, error) {
 	return h.inner.Write(p) //nolint:wrapcheck // io.Writer pass-through: callers need the inner writer's error as-is
 }
 
-// PrintHints scans the retained output and prints matched hints to w.
+// PrintHints scans the retained output and prints matched hints to w. The
+// stream it collected ends when the VM stops, so the program has ended.
 func (h *hintCollector) PrintHints(w io.Writer) {
-	printNanosHints(w, string(h.buf))
+	printNanosHints(w, string(h.buf), true)
 }
