@@ -43,12 +43,7 @@ const overflowSource = "\x00overflow"
 type FailureLimiter struct {
 	mu      sync.Mutex
 	sources map[string]*failureBudget
-	// loopback lists the sources charged for loopback requests that have
-	// not recovered their whole budget. While it is empty, a loopback
-	// request with the right token is let in without naming its source,
-	// which on Linux means reading the socket tables.
-	loopback map[string]bool
-	now      func() time.Time
+	now     func() time.Time
 }
 
 type failureBudget struct {
@@ -58,7 +53,7 @@ type failureBudget struct {
 
 // NewFailureLimiter returns an empty limiter.
 func NewFailureLimiter() *FailureLimiter {
-	return &FailureLimiter{sources: make(map[string]*failureBudget), loopback: make(map[string]bool), now: time.Now}
+	return &FailureLimiter{sources: make(map[string]*failureBudget), now: time.Now}
 }
 
 // ipv6SourceBits is the prefix an IPv6 source is counted by: one customer
@@ -164,13 +159,6 @@ func (l *FailureLimiter) Take(r *http.Request) bool {
 		return false
 	}
 	b.tokens--
-	if loopbackRequest(r) {
-		// A full table charges the shared overflow budget instead.
-		if l.sources[source] != b {
-			source = overflowSource
-		}
-		l.loopback[source] = true
-	}
 	return true
 }
 
@@ -195,49 +183,18 @@ func (l *FailureLimiter) Refund(r *http.Request) {
 // charged, and a source out of failures never has its token compared. right
 // must be cheap and must not block: a constant-time comparison.
 //
-// Naming a loopback source may read the socket tables, which is done
-// outside the lock and only when needed: while no loopback source owes
-// failures, no loopback budget can be short, so the token is compared
-// without naming the source, and the source is named only to charge a wrong
-// token. After a lookup the state is checked again under the lock.
+// The source is named before the lock is taken: naming a loopback client may
+// read the socket tables, once per connection on a server using
+// peercred.ConnContext.
 func (l *FailureLimiter) Attempt(r *http.Request, right func() bool) bool {
-	isLoopback := loopbackRequest(r)
-	source, named := "", false
-	if !isLoopback {
-		source, named = sourceOf(r), true
-	}
-	wrong := false // the token was compared, and was wrong
-	for {
-		l.mu.Lock()
-		now := l.now()
-		if !named {
-			if l.loopbackOwedLocked(now) {
-				l.mu.Unlock()
-				source, named = sourceOf(r), true
-				continue
-			}
-			if right() {
-				l.mu.Unlock()
-				return true
-			}
-			l.mu.Unlock()
-			wrong = true
-			source, named = sourceOf(r), true
-			continue
-		}
-		ok := l.attemptLocked(source, now, isLoopback, wrong, right)
-		l.mu.Unlock()
-		return ok
-	}
-}
-
-// attemptLocked is Attempt for a named source. With wrong, the token is
-// already known to be wrong and is only charged. l.mu must be held.
-func (l *FailureLimiter) attemptLocked(source string, now time.Time, isLoopback, wrong bool, right func() bool) bool {
+	source := sourceOf(r)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
 	if b := l.budgetLocked(source, now, false); b != nil && b.tokens < 1 {
 		return false
 	}
-	if !wrong && right() {
+	if right() {
 		return true
 	}
 	b := l.budgetLocked(source, now, true)
@@ -245,36 +202,7 @@ func (l *FailureLimiter) attemptLocked(source string, now time.Time, isLoopback,
 		return false
 	}
 	b.tokens--
-	if isLoopback {
-		// A full table charges the shared overflow budget instead.
-		if l.sources[source] != b {
-			source = overflowSource
-		}
-		l.loopback[source] = true
-	}
 	return true
-}
-
-// loopbackOwedLocked reports whether a loopback source has not recovered its
-// whole budget, forgetting those that have.
-func (l *FailureLimiter) loopbackOwedLocked(now time.Time) bool {
-	for source := range l.loopback {
-		b, ok := l.sources[source]
-		if !ok || refill(b, now).tokens >= failureBurst {
-			delete(l.loopback, source)
-		}
-	}
-	return len(l.loopback) > 0
-}
-
-// loopbackRequest reports whether r came over loopback.
-func loopbackRequest(r *http.Request) bool {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
 }
 
 // Refuse answers a request from a source over its budget.
