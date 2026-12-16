@@ -6,12 +6,16 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
 	"github.com/AitorConS/jerboa/internal/api"
+	"github.com/AitorConS/jerboa/internal/builder"
+	"github.com/AitorConS/jerboa/internal/naming"
 	pkg "github.com/AitorConS/jerboa/internal/package"
 )
 
@@ -27,6 +31,12 @@ func newPkgCmd(endpoint *string) *cobra.Command {
 		if p != "" {
 			if err := pkg.ValidatePlatform(p); err != nil {
 				return err
+			}
+		}
+		// Any other value used to mean the jerboa source in silence.
+		if f := leaf.Flags().Lookup("source"); f != nil {
+			if err := builder.ValidatePkgSource(f.Value.String()); err != nil {
+				return fmt.Errorf("pkg %s: --source: %w", leaf.Name(), err)
 			}
 		}
 		for parent := cmd.Parent(); parent != nil; parent = parent.Parent() {
@@ -371,9 +381,9 @@ func newPkgRemoveCmd() *cobra.Command {
 				return fmt.Errorf("pkg remove: %w", err)
 			}
 
-			store, err = selectPkgStore(cmd, store)
+			store, err = selectRemoveStore(cmd, store, name, version)
 			if err != nil {
-				return err
+				return fmt.Errorf("pkg remove: %w", err)
 			}
 
 			if version == "" {
@@ -786,8 +796,10 @@ Examples:
 
 			pr := buildContextReader(pkg.File{HostPath: binaryPath}, programPath, pkgFiles)
 			defer func() { _ = pr.Close() }()
+			imgName, imgTag := pkgLoadImageName(source, args[0])
 			res, err := client.ImageBuild(cmd.Context(), api.BuildParams{
-				Name:        "pkg-load",
+				Name:        imgName,
+				Tag:         imgTag,
 				ProgramPath: programPath,
 				Platform:    platform, Packages: packageReferences(pkgFiles),
 				Program: buildProgramPath,
@@ -816,12 +828,69 @@ Examples:
 	return cmd
 }
 
+// pkgLoadImageName is the name:tag pkg load stores its image under: the
+// package's name and version, so loading two packages does not replace
+// one image with the other. pkg-load:latest when they cannot name an image.
+func pkgLoadImageName(source, ref string) (string, string) {
+	var name, version string
+	if source == "ops" {
+		id, err := pkg.ParseOpsIdentifier(ref)
+		if err != nil {
+			return "pkg-load", "latest"
+		}
+		name, version = id.Name, id.Version
+	} else {
+		name, version = parsePkgRef(ref)
+	}
+	if version == "" {
+		version = "latest"
+	}
+	if naming.ValidateResourceName("image", name) != nil || naming.ValidateResourceName("tag", version) != nil {
+		return "pkg-load", "latest"
+	}
+	return name, version
+}
+
 func selectPkgStore(cmd *cobra.Command, store *pkg.Store) (*pkg.Store, error) {
 	platform, _ := cmd.Flags().GetString("platform")
 	if platform == "" {
 		return store, nil
 	}
 	return store.ForPlatform(platform)
+}
+
+// selectRemoveStore is the store pkg remove removes from: the --platform
+// variant, or, without --platform, the only platform the package has. A
+// package downloaded for more than one platform is not removed for all of
+// them by a command that named none.
+func selectRemoveStore(cmd *cobra.Command, store *pkg.Store, name, version string) (*pkg.Store, error) {
+	if p, _ := cmd.Flags().GetString("platform"); p != "" {
+		return store.ForPlatform(p)
+	}
+	list, err := store.List()
+	if err != nil {
+		return nil, err
+	}
+	var platforms []string
+	for _, p := range list {
+		if p.Name != name || (version != "" && p.Version != version) || slices.Contains(platforms, p.Platform) {
+			continue
+		}
+		platforms = append(platforms, p.Platform)
+	}
+	switch {
+	case len(platforms) > 1:
+		sort.Strings(platforms)
+		for i, p := range platforms {
+			if p == "" {
+				platforms[i] = "no platform (legacy)"
+			}
+		}
+		return nil, fmt.Errorf("%s is downloaded for %s: name one with --platform", name, strings.Join(platforms, " and "))
+	case len(platforms) == 1 && platforms[0] != "":
+		return store.ForPlatform(platforms[0])
+	}
+	return store, nil
 }
 
 func cmdPackageArch(cmd *cobra.Command) string {

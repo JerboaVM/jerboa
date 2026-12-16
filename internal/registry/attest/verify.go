@@ -228,7 +228,7 @@ func (c Checks) verify(trusted root.TrustedMaterial, name, subject string, id Id
 		if len(entities) == 0 {
 			return nil, fmt.Errorf("%s %w", subject, ErrUnsigned)
 		}
-		return nil, fmt.Errorf("no attestation of %s is signed by %s: %w", subject, id, errors.Join(errs...))
+		return nil, fmt.Errorf("no attestation of %s is signed by %s: %w", subject, id, joinDistinct(errs))
 	}
 	return out, nil
 }
@@ -255,4 +255,38 @@ func checkStatement(st *in_toto.Statement, name, subject string) error {
 	default:
 		return fmt.Errorf("attest: unexpected predicate type %q", t)
 	}
+}
+
+// distinctErrors is errors.Join on one line, with each distinct message
+// once: the attestations of one image (its provenance and its SBOM) usually
+// fail a check for the same reason, which is worth reading once.
+type distinctErrors []error
+
+func (e distinctErrors) Error() string {
+	seen := map[string]bool{}
+	var msgs []string
+	for _, err := range e {
+		m := strings.Join(strings.Fields(err.Error()), " ")
+		if !seen[m] {
+			seen[m] = true
+			msgs = append(msgs, m)
+		}
+	}
+	return strings.Join(msgs, "; ")
+}
+
+func (e distinctErrors) Unwrap() []error { return e }
+
+// joinDistinct joins errs as distinctErrors, nil when there are none.
+func joinDistinct(errs []error) error {
+	var out distinctErrors
+	for _, err := range errs {
+		if err != nil {
+			out = append(out, err)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }

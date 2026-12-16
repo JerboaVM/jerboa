@@ -14,6 +14,16 @@ import (
 // CodeNotFound is returned when a requested resource does not exist.
 const CodeNotFound = -32004
 
+// CodeSignatureRefused is returned when a pull is refused by its signature
+// check, before anything was fetched.
+const CodeSignatureRefused = -32006
+
+// IsSignatureRefused identifies a pull refused by its signature check.
+func IsSignatureRefused(err error) bool {
+	var rpc *RPCError
+	return errors.As(err, &rpc) && rpc != nil && rpc.Code == CodeSignatureRefused
+}
+
 // IsNotFound identifies a missing resource without interpreting server messages.
 func IsNotFound(err error) bool {
 	var rpc *RPCError

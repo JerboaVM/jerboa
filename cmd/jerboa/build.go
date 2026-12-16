@@ -77,6 +77,16 @@ project markers (go.mod, package.json, etc.).`,
 			buildStart := time.Now()
 			sp := newSpinner(cmd.ErrOrStderr(), *verbose)
 
+			// Flags that need nothing built are refused before anything is.
+			if sizeReportF != "" && sizeReportF != "text" && sizeReportF != "json" {
+				return fmt.Errorf("build: --size-report must be text or json, not %q", sizeReportF)
+			}
+			if lang != "" {
+				if _, err := builder.ParseLang(lang); err != nil {
+					return fmt.Errorf("build: --lang: %w", err)
+				}
+			}
+
 			srcPath := absPath(args[0])
 
 			var binaryPath string
@@ -328,9 +338,6 @@ project markers (go.mod, package.json, etc.).`,
 			}
 
 			if sizeReportF != "" {
-				if sizeReportF != "text" && sizeReportF != "json" {
-					return fmt.Errorf("build: --size-report must be text or json")
-				}
 				report, err := buildSizeReport(binaryPath, programPath, pkgFiles)
 				if err != nil {
 					return fmt.Errorf("build: %w", err)

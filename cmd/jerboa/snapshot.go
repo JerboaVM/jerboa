@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/AitorConS/jerboa/internal/api"
+	"github.com/AitorConS/jerboa/internal/snapshot"
 )
 
 func newSnapshotCmd(socketPath *string, outputFmt *string) *cobra.Command {
@@ -54,6 +55,19 @@ func newSnapshotCreateCmd(socketPath *string, outputFmt *string) *cobra.Command 
 				return err
 			}
 			defer client.Close()
+			// What can be checked before the guest is paused is checked
+			// first, so the message below is printed only for a capture
+			// that starts.
+			if err := snapshot.ValidateName(args[1]); err != nil {
+				return fmt.Errorf("snapshot create: %w", err)
+			}
+			vmInfo, err := client.Get(cmd.Context(), args[0])
+			if err != nil {
+				return fmt.Errorf("snapshot create: %w", err)
+			}
+			if vmInfo.State != "running" {
+				return fmt.Errorf("snapshot create: VM %s is %s; a snapshot is taken of a running VM", args[0], vmInfo.State)
+			}
 			fmt.Fprintf(cmd.ErrOrStderr(), "Capturing snapshot %s of VM %s (guest paused during capture)...\n", args[1], args[0])
 			info, err := client.SnapshotCreate(context.Background(), args[0], args[1])
 			if err != nil {
@@ -62,7 +76,7 @@ func newSnapshotCreateCmd(socketPath *string, outputFmt *string) *cobra.Command 
 			if *outputFmt == "json" {
 				return printJSON(os.Stdout, info)
 			}
-			fmt.Printf("created %s (%d bytes) from VM %s\n", info.Name, info.SizeBytes, info.VMID)
+			fmt.Printf("created %s (%s) from VM %s\n", info.Name, humanBytes(info.SizeBytes), snapshotVM(info))
 			return nil
 		},
 	}
@@ -125,7 +139,7 @@ func newSnapshotListCmd(socketPath *string, outputFmt *string) *cobra.Command {
 			w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 			fmt.Fprintln(w, "NAME\tVM\tNETWORK\tIP\tSIZE\tCREATED\tERROR")
 			for _, s := range list {
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%s\t%s\n", s.Name, s.VMID, s.Network, s.IPAddress, s.SizeBytes, s.CreatedAt, s.Error)
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", s.Name, snapshotVM(s), s.Network, s.IPAddress, humanBytes(s.SizeBytes), s.CreatedAt, s.Error)
 			}
 			return w.Flush()
 		},
@@ -171,4 +185,13 @@ func newSnapshotRemoveCmd(socketPath *string) *cobra.Command {
 			return nil
 		},
 	}
+}
+
+// snapshotVM names the VM of a snapshot as jerboa ps does: by its name when
+// it has one, else by its ID.
+func snapshotVM(s api.SnapshotInfo) string {
+	if s.VMName != "" {
+		return s.VMName
+	}
+	return s.VMID
 }

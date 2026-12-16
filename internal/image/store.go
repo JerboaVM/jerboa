@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -354,6 +355,65 @@ func (s *Store) CKernelRefs() ([]string, error) {
 	return out, nil
 }
 
+// Removal is what removing a reference does: the tags it drops and
+// whether the disk they name goes with them.
+type Removal struct {
+	// Digest is the hex sha256 of the disk the reference names.
+	Digest string
+	// Tags are the name:tag references removed: the one named, or every
+	// tag of the disk for a digest reference.
+	Tags []string
+	// RemovesDisk is true when no other tag keeps the disk.
+	RemovesDisk bool
+}
+
+// PlanRemove returns what Remove(ref) would remove, without removing it.
+func (s *Store) PlanRemove(ref string) (Removal, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	refs, err := s.readRefs()
+	if err != nil {
+		return Removal{}, fmt.Errorf("image store remove: %w", err)
+	}
+	return s.planRemove(refs, ref)
+}
+
+func (s *Store) planRemove(refs map[string]string, ref string) (Removal, error) {
+	sha, ok := refs[ref]
+	if !ok && !strings.Contains(ref, ":") {
+		// Bare name without tag → try :latest (mirrors Resolve behavior).
+		sha, ok = refs[ref+":latest"]
+		if ok {
+			ref += ":latest"
+		}
+	}
+	r := Removal{}
+	if ok {
+		r.Digest, r.Tags = sha, []string{ref}
+	} else {
+		// Try resolving as sha256 prefix: every tag of the disk goes.
+		var err error
+		if sha, err = s.findBySHA(refs, ref); err != nil {
+			return Removal{}, fmt.Errorf("image store remove: %w", err)
+		}
+		r.Digest = sha
+		for name, digest := range refs {
+			if digest == sha {
+				r.Tags = append(r.Tags, name)
+			}
+		}
+		sort.Strings(r.Tags)
+	}
+	r.RemovesDisk = true
+	for name, digest := range refs {
+		if digest == sha && !slices.Contains(r.Tags, name) {
+			r.RemovesDisk = false
+			break
+		}
+	}
+	return r, nil
+}
+
 // Remove removes the ref from the index. Deletes the image dir if no refs remain.
 func (s *Store) Remove(ref string) error {
 	s.mu.Lock()
@@ -363,42 +423,21 @@ func (s *Store) Remove(ref string) error {
 	if err != nil {
 		return fmt.Errorf("image store remove: %w", err)
 	}
-	sha, ok := refs[ref]
-	if !ok && !strings.Contains(ref, ":") {
-		// Bare name without tag → try :latest (mirrors Resolve behavior).
-		sha, ok = refs[ref+":latest"]
-		if ok {
-			ref += ":latest"
-		}
+	r, err := s.planRemove(refs, ref)
+	if err != nil {
+		return err
 	}
-	if !ok {
-		// Try resolving as sha256 prefix.
-		sha, ok = s.findBySHA(refs, ref)
-	}
-	if !ok {
-		return fmt.Errorf("image store remove: %s not found", ref)
-	}
-	if _, named := refs[ref]; named {
-		delete(refs, ref)
-		_ = os.Remove(tagManifestPath(filepath.Join(s.root, sha), ref))
-	} else {
-		for name, digest := range refs {
-			if digest == sha {
-				delete(refs, name)
-				_ = os.Remove(tagManifestPath(filepath.Join(s.root, sha), name))
-			}
-		}
+	for _, name := range r.Tags {
+		delete(refs, name)
+		_ = os.Remove(tagManifestPath(filepath.Join(s.root, r.Digest), name))
 	}
 	if err := s.writeRefs(refs); err != nil {
 		return fmt.Errorf("image store remove write refs: %w", err)
 	}
-	// Remove image dir if no remaining refs point to this sha.
-	for _, v := range refs {
-		if v == sha {
-			return nil
-		}
+	if !r.RemovesDisk {
+		return nil
 	}
-	if err := os.RemoveAll(filepath.Join(s.root, sha)); err != nil {
+	if err := os.RemoveAll(filepath.Join(s.root, r.Digest)); err != nil {
 		return fmt.Errorf("image store remove dir: %w", err)
 	}
 	return nil
@@ -411,6 +450,14 @@ func (s *Store) DiskPath(ref string) (string, error) {
 		return "", fmt.Errorf("image store disk path: %w", err)
 	}
 	return path, nil
+}
+
+// ResolveRef returns the hex digest of the disk ref names and, when ref
+// names a tag, the name:tag it matched (empty for a digest reference).
+func (s *Store) ResolveRef(ref string) (string, string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.resolveRefName(ref)
 }
 
 // resolveRefName resolves ref to a disk digest and, when ref names a tag, the
@@ -430,10 +477,11 @@ func (s *Store) resolveRefName(ref string) (string, string, error) {
 		}
 	}
 	// Try direct sha256 match or prefix.
-	if sha, ok := s.findBySHA(refs, ref); ok {
-		return sha, "", nil
+	sha, err := s.findBySHA(refs, ref)
+	if err != nil {
+		return "", "", err
 	}
-	return "", "", fmt.Errorf("%s %w", ref, ErrNotFound)
+	return sha, "", nil
 }
 
 // Tag gives the image ref resolves to another name:tag, as a second tag of
@@ -516,6 +564,10 @@ var ErrNoSBOM = errors.New("image has no SBOM")
 
 // ErrNotFound is the error for a reference the store holds no image for.
 var ErrNotFound = errors.New("not found")
+
+// ErrAmbiguous is the error of a digest prefix that more than one stored
+// image starts with.
+var ErrAmbiguous = errors.New("is the start of more than one image's digest")
 
 const sbomFile = "sbom.cdx.json"
 
@@ -609,18 +661,23 @@ func writeFileAtomic(path string, data []byte) error {
 	return durable.WriteFile(path, data, 0o644) //nolint:wrapcheck // callers add context
 }
 
-func (s *Store) findBySHA(refs map[string]string, ref string) (string, bool) {
+func (s *Store) findBySHA(refs map[string]string, ref string) (string, error) {
 	needle := strings.TrimPrefix(ref, "sha256:")
 	match := ""
-	for _, sha := range refs {
-		if sha == needle || strings.HasPrefix(sha, needle) {
-			if match != "" && match != sha {
-				return "", false
+	if needle != "" {
+		for _, sha := range refs {
+			if sha == needle || strings.HasPrefix(sha, needle) {
+				if match != "" && match != sha {
+					return "", fmt.Errorf("%s %w: give more of the digest", ref, ErrAmbiguous)
+				}
+				match = sha
 			}
-			match = sha
 		}
 	}
-	return match, match != ""
+	if match == "" {
+		return "", fmt.Errorf("%s %w", ref, ErrNotFound)
+	}
+	return match, nil
 }
 
 func (s *Store) readManifest(sha string) (Manifest, error) {
