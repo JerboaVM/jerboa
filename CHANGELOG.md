@@ -178,8 +178,8 @@ upgraded in place: their history is in the git history of this file.
   path of its `meta.json`, a bad memory size says so instead of
   `parseMiB: strconv.Atoi`, an image that was never pulled says to pull it
   (with `--pull never`) instead of asking for an absolute path, a port
-  published twice names the port, and `POSTGRES_PASSWORD initializes` agrees
-  with its verb.
+  published twice names the port, a refused request no longer ends in
+  `(rpc -32602)`, and `POSTGRES_PASSWORD initializes` agrees with its verb.
 - **Names in `jerboa dns`, `doctor`, `system df`, `system prune` and
   `pkg from-docker` print clean.** VM names, image references, daemon
   messages and a Docker image's Entrypoint and Cmd lose terminal control

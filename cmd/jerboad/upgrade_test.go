@@ -20,10 +20,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/AitorConS/jerboa/internal/api"
-	"github.com/AitorConS/jerboa/internal/imageconfig"
 	"github.com/AitorConS/jerboa/internal/config"
 	"github.com/AitorConS/jerboa/internal/durable"
 	"github.com/AitorConS/jerboa/internal/durable/durabletest"
+	"github.com/AitorConS/jerboa/internal/imageconfig"
 	"github.com/AitorConS/jerboa/internal/snapshot"
 	"github.com/AitorConS/jerboa/internal/upgradetest"
 )
