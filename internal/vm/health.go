@@ -143,6 +143,13 @@ func (h *HealthChecker) probe(p *healthProbe) {
 		p.vm.SetHealthStatus(HealthUnknown)
 		return
 	}
+	// A probe that was stopped while it ran (its VM stopped) must not
+	// report on the VM any more.
+	select {
+	case <-p.done:
+		return
+	default:
+	}
 	if ok {
 		p.failures = 0
 		p.vm.SetHealthStatus(HealthHealthy)

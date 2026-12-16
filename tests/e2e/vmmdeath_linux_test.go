@@ -33,7 +33,10 @@ func (e *env) vmmChain(id string) (relay, vmm int) {
 }
 
 // vmmChildOf returns a child of pid started as spark --vmm-child, or 0.
-func vmmChildOf(pid int) int {
+func vmmChildOf(pid int) int { return childWith(pid, "--vmm-child") }
+
+// childWith returns a child of pid whose command line has arg, or 0.
+func childWith(pid int, arg string) int {
 	if pid == 0 {
 		return 0
 	}
@@ -47,8 +50,10 @@ func vmmChildOf(pid int) int {
 			continue
 		}
 		cmdline, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", child))
-		if strings.Contains(string(cmdline), "--vmm-child") {
-			return child
+		for _, a := range strings.Split(string(cmdline), "\x00") {
+			if a == arg {
+				return child
+			}
 		}
 	}
 	return 0
@@ -95,6 +100,29 @@ func TestVMMDeathBehindTheSupervisorIsNoticed(t *testing.T) {
 		case <-time.After(time.Minute):
 			t.Fatalf("run --attach is still waiting a minute after its VMM died; output:\n%s", out.String())
 		}
+		e.waitState(id, "stopped", 30*time.Second)
+		e.waitNoVMM(id, 30*time.Second)
+	})
+
+	// The report's case: without a Jerboa network the VM's user-mode network
+	// runs in a helper (spark usernet) under the VMM; when it dies, Spark
+	// 0.3.0 keeps the VM running with no network and says nothing.
+	t.Run("network helper", func(t *testing.T) {
+		id := strings.TrimSpace(e.ok("run", "probe", "--network", "none", "--name", "helper"))
+		e.vmIDs[id] = true
+		e.waitState(id, "running", time.Minute)
+		var helper int
+		require.Eventually(t, func() bool {
+			sup := vmmPIDs(id)
+			if len(sup) == 0 {
+				return false
+			}
+			for pid := vmmChildOf(sup[0]); pid != 0 && helper == 0; pid = vmmChildOf(pid) {
+				helper = childWith(pid, "usernet")
+			}
+			return helper != 0
+		}, 30*time.Second, 100*time.Millisecond)
+		require.NoError(t, killPID(helper))
 		e.waitState(id, "stopped", 30*time.Second)
 		e.waitNoVMM(id, 30*time.Second)
 	})

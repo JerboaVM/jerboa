@@ -133,6 +133,7 @@ func adoptMonitor(s Store, v *VM) {
 		if err := v.transition(StateStopped); err != nil {
 			slog.Debug("adopt monitor: transition to stopped", "vm_id", v.ID, "err", err)
 		}
+		v.SetHealthStatus("")
 		_ = s.Save(v)
 		return
 	}

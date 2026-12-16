@@ -342,7 +342,7 @@ func waitFCProcess(cmd *exec.Cmd, exit *fcExit, socket string, countVMMs func(in
 				// The supervisor still says Running, but its VMM is gone
 				// (killed, or crashed past the supervisor's notice): the
 				// guest is dead, and the supervisor is ended with it.
-				slog.Warn("spark: the VMM process ended while its supervisor reports the guest running", "pid", cmd.Process.Pid)
+				slog.Warn("spark: a process of the VM (the VMM or its network helper) ended while its supervisor reports the guest running; ending the VM", "pid", cmd.Process.Pid)
 				terminal = true
 				guestErr = errVMMGone
 				_, _ = nativeFCAccepted(context.Background(), socket, "/actions", map[string]string{"action_type": "ForceStop"})
@@ -377,9 +377,9 @@ func waitFCProcess(cmd *exec.Cmd, exit *fcExit, socket string, countVMMs func(in
 	}
 }
 
-// errVMMGone is the failure of a VM whose VMM process ended while its
-// supervisor went on reporting the guest running.
-var errVMMGone = errors.New("the VMM process ended unexpectedly")
+// errVMMGone is the failure of a VM whose VMM, or the helper its network
+// runs in, ended while its supervisor went on reporting the guest running.
+var errVMMGone = errors.New("the VMM or its network helper ended unexpectedly")
 
 // vmmGrace is how long fewer VMM processes than were running may be seen
 // before the VM counts as dead: a supervisor that saw its VMM end reports it

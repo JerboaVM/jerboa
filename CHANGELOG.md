@@ -287,11 +287,15 @@ upgraded in place: their history is in the git history of this file.
 - **`jerboa stats` and the dashboard measure the VM on Linux.** They read the
   whole Spark process tree, VMM included, instead of the supervisor alone,
   and CPU is measured in the right unit: an idle VM no longer reads 200%.
-- **A VM whose VMM dies is noticed.** When Spark's VMM process ends while its
-  supervisor goes on reporting the guest running (its relay outlived it),
-  the daemon now marks the VM stopped as a failure within a few seconds,
-  ends the supervisor, applies `--restart`, and `jerboa run --attach` exits
-  with an error instead of waiting for ever.
+- **A VM whose VMM dies is noticed.** When Spark's VMM process, or the
+  helper its network runs in, ends while the supervisor goes on reporting
+  the guest running (Linux, Spark 0.3.0), the daemon now marks the VM
+  stopped as a failure within a few seconds, ends the supervisor, applies
+  `--restart`, and `jerboa run --attach` exits with an error instead of
+  waiting for ever. The failure no longer reads `HVF guest exit` on Linux
+  and Windows.
+- **A stopped VM shows no health.** `jerboa ps` and the dashboard no longer
+  keep showing the last `healthy` of a VM's health check after it stops.
 - **Health checks report the guest.** A `tcp:` check of a VM on the
   user-mode network (no `--network`) no longer reports a closed guest port
   as healthy because the host side of the published port accepts: a

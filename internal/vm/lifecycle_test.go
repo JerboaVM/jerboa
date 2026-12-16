@@ -373,3 +373,25 @@ func TestOsProcess_Signal_NilProcess(t *testing.T) {
 	o := &osProcess{p: nil}
 	require.Panics(t, func() { _ = o.signal(syscall.SIGTERM) })
 }
+
+// A stopped VM shows no health: the last answer of its probe is not current.
+func TestManager_StoppedVMHasNoHealth(t *testing.T) {
+	for _, explicit := range []bool{true, false} {
+		mgr := newFakeSparkManager(t, fakeVMM("block"))
+		v, err := mgr.Create(context.Background(), faultCfg(t))
+		require.NoError(t, err)
+		require.NoError(t, mgr.Start(context.Background(), v.ID))
+		v.SetHealthStatus(HealthHealthy)
+		if explicit {
+			require.NoError(t, mgr.Stop(context.Background(), v.ID))
+		} else {
+			v.mu.RLock()
+			proc := v.proc
+			v.mu.RUnlock()
+			require.NoError(t, proc.kill()) // the VMM crashes
+		}
+		<-v.Done()
+		require.Eventually(t, func() bool { return v.GetHealthStatus() == "" }, 5*time.Second, 10*time.Millisecond,
+			"explicit stop %v: health %q", explicit, v.GetHealthStatus())
+	}
+}

@@ -684,12 +684,14 @@ func (m *FirecrackerManager) monitor(v *VM, cmd *exec.Cmd, exit *fcExit, sockPat
 	if err := v.transition(StateStopped); err != nil {
 		slog.Debug(vmmName+" monitor: transition to stopped", "vm_id", v.ID, "err", err)
 	}
+	// A stopped VM has no health: the last probe's answer is not current.
+	m.hchecker.Stop(v.ID)
+	v.SetHealthStatus("")
 	if err := m.store.Save(v); err != nil {
 		// Not fatal: the next daemon start finds the process gone and marks
 		// the VM stopped. Until then the registry on disk says it runs.
 		slog.Warn("monitor: record stopped state", "vm_id", v.ID, "err", err)
 	}
-	m.hchecker.Stop(v.ID)
 
 	if explicitStop {
 		return
