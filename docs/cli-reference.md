@@ -120,11 +120,11 @@ Key flags:
 | `--network` | Managed network name, or `none` for no network (Linux): image ports are then not published, with a notice. On Linux, a VM that publishes ports without `--network` joins the [`default` network](#the-default-network), and `--network default` works before that network exists |
 | `--ip` | Static guest IP, requires `--network`; omitted, the daemon allocates one from the network's subnet |
 | `--health-check` | `tcp:PORT` or `http:PORT:/path`. Probed every 10 s with a 3 s timeout; 3 failures in a row mark the VM unhealthy. An HTTP probe is healthy on any 2xx or 3xx status and does not follow redirects: a redirect is the answer. A TCP probe of a VM on the user-mode network (no `--network`) goes through the published port, whose host side accepts on its own: the port counts as open when the connection then stays open for 0.3 s or the guest sends something, and as closed when it is closed or reset first |
-| `--restart` | `never`, `on-failure`, `always[:max-retries]` |
+| `--restart` | `never`, `on-failure`, `always[:max-retries]`. The VM restarts as itself: same ID, name and console log |
 | `--pull` | When to pull the image from its registry: `missing` (default; only when the daemon does not store it), `always` (pull the tag again first) or `never` (run only a stored image) |
 | `--verify` | Signature verification mode: `off`, `warn`, `enforce`. An image signed with `jerboa sign` is checked against that signature; any other image pulled from a registry is checked against its Sigstore signatures as `jerboa pull --verify` checks them (the policy's rule, the remembered signer, else the registry's record of the publisher), which needs the registry to be reachable. `enforce` refuses an image that passes neither, and pulls a missing image only if it is signed; `warn` runs it with a warning. See [`jerboa verify`](#jerboa-verify-image) |
 | `--cpu-shares` | CPU weight of the VM's Spark process, 1-10000 (0 and larger values are refused). Linux: a cgroup v2 `cpu.weight`; macOS: process priority; Windows: refused |
-| `--memory-max` | Memory limit of the VM's Spark process. Linux: a cgroup v2 `memory.max`; macOS: the VM is stopped when its resident memory exceeds it (checked every 100 ms); Windows: refused |
+| `--memory-max` | Memory limit of the VM's Spark process. Linux: a cgroup v2 `memory.max`; macOS: the VM is stopped when the resident memory of its Spark processes, the guest's memory included, exceeds it (checked every 100 ms); Windows: refused |
 | `--emulate-x86` | Refused: Spark has no x86 emulation (`x86 emulation is not available`). An image runs only on a host of its own architecture |
 | `--disk-iops` | Boot-disk IOPS throttle |
 | `--disk-bps` | Boot-disk throughput throttle |
