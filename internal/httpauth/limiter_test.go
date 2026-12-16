@@ -149,7 +149,6 @@ func TestBearer_LoopbackUsersHaveTheirOwnBudget(t *testing.T) {
 	require.Equal(t, "127.0.0.1", sourceOf(from("127.0.0.1:4000", "")))
 }
 
-func yes() bool { return true }
 func no() bool  { return false }
 
 // A source out of failures is refused before its token is compared.
