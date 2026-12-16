@@ -29,16 +29,16 @@ func Bearer(token string, next http.Handler) http.Handler {
 	}
 	limiter := NewFailureLimiter()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !limiter.Take(r) {
+		right := false
+		if !limiter.Attempt(r, func() bool { right = Authorized(token, r); return right }) {
 			Refuse(w)
 			return
 		}
-		if !Authorized(token, r) {
+		if !right {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		limiter.Refund(r)
 		next.ServeHTTP(w, r)
 	})
 }

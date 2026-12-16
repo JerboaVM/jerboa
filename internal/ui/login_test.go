@@ -194,6 +194,43 @@ func TestServer_LoopbackAddressesShareASession(t *testing.T) {
 	require.Equal(t, http.StatusOK, getVMs(h, "127.0.0.1:50001", cookie))
 }
 
+// Where loopback sockets have a known owner, a session is bound to that user:
+// another local user replaying the cookie from loopback is refused.
+func TestServer_LoopbackSessionIsBoundToItsUser(t *testing.T) {
+	owners := map[string]string{"127.0.0.1:50000": "uid:1000", "[::1]:50001": "uid:1000", "127.0.0.1:60000": "uid:1001"}
+	prev := loopbackOwner
+	loopbackOwner = func(r *http.Request) string { return owners[r.RemoteAddr] }
+	t.Cleanup(func() { loopbackOwner = prev })
+
+	h := NewServer(":8080", "s3cret", vm.NewMockManager(), "test")
+	cookie := signIn(t, h, "127.0.0.1:50000")
+	require.Equal(t, http.StatusOK, getVMs(h, "[::1]:50001", cookie), "same user over ::1")
+	require.Equal(t, http.StatusUnauthorized, getVMs(h, "127.0.0.1:60000", cookie), "another local user")
+	require.Equal(t, http.StatusUnauthorized, getVMs(h, "127.0.0.1:61000", cookie), "a loopback client whose owner is unknown")
+}
+
+// A loopback request whose owner is not found is the shared loopback client,
+// as before owners were looked up: a session bound to a user does not match
+// it, and a sign-in from it is bound to the shared client.
+func TestServer_UnknownLoopbackOwnerIsTheSharedClient(t *testing.T) {
+	owner := "uid:1000"
+	prev := loopbackOwner
+	loopbackOwner = func(*http.Request) string { return owner }
+	t.Cleanup(func() { loopbackOwner = prev })
+
+	h := NewServer(":8080", "s3cret", vm.NewMockManager(), "test")
+	cookie := signIn(t, h, "127.0.0.1:50000")
+	require.Equal(t, http.StatusOK, getVMs(h, "127.0.0.1:50001", cookie))
+
+	owner = ""
+	require.Equal(t, http.StatusUnauthorized, getVMs(h, "127.0.0.1:50002", cookie), "a user's session needs that user")
+	shared := signIn(t, h, "127.0.0.1:50003")
+	require.Equal(t, http.StatusOK, getVMs(h, "[::1]:50004", shared))
+	owner = "uid:1000"
+	require.Equal(t, http.StatusUnauthorized, getVMs(h, "127.0.0.1:50005", shared))
+	require.Equal(t, http.StatusOK, getVMs(h, "127.0.0.1:50006", cookie))
+}
+
 func TestServer_GuestSourcesAreRefused(t *testing.T) {
 	_, guestNet, err := net.ParseCIDR("10.100.0.0/24")
 	require.NoError(t, err)

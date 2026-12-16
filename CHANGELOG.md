@@ -153,6 +153,13 @@ upgraded in place: their history is in the git history of this file.
   more) instead of being answered
   `daemon busy`, and IPv6 peers count by their /64.
 
+- **Dashboard and metrics failure budgets per local user (Linux).** Wrong
+  tokens sent from loopback to the dashboard or `/metrics` count against the
+  local user that owns the client socket rather than against every loopback
+  client, and a dashboard sign-in from loopback is bound to that user. When
+  the owner of a loopback socket cannot be found, the client counts as the
+  shared loopback client, as before.
+
 - **One spelling for each registry.** A registry in an image reference or a
   rule of `~/.jerboa/policy.json` is read in a single canonical form:
   lowercase, without a trailing dot and without the `:443` port, so every

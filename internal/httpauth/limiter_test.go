@@ -130,3 +130,69 @@ func TestFailureLimiter_RefundRestoresTheBudget(t *testing.T) {
 	}
 	require.False(t, l.Take(req))
 }
+
+// Loopback clients whose owner is known each get their own budget, so one
+// local user that keeps failing leaves the operator's sign-in alone.
+func TestBearer_LoopbackUsersHaveTheirOwnBudget(t *testing.T) {
+	owners := map[string]string{"127.0.0.1:2000": "uid:1001", "127.0.0.1:3000": "uid:1000"}
+	prev := loopbackOwner
+	loopbackOwner = func(r *http.Request) string { return owners[r.RemoteAddr] }
+	t.Cleanup(func() { loopbackOwner = prev })
+
+	h := Bearer("s3cret", okHandler())
+	for i := range failureBurst {
+		require.Equal(t, http.StatusUnauthorized, serve(h, from("127.0.0.1:2000", fmt.Sprintf("guess-%d", i))))
+	}
+	require.Equal(t, http.StatusTooManyRequests, serve(h, from("127.0.0.1:2000", "s3cret")))
+	require.Equal(t, http.StatusOK, serve(h, from("127.0.0.1:3000", "s3cret")))
+	// A loopback client whose owner is unknown falls back to its address.
+	require.Equal(t, "127.0.0.1", sourceOf(from("127.0.0.1:4000", "")))
+}
+
+func no() bool { return false }
+
+// A source out of failures is refused before its token is compared.
+func TestFailureLimiter_RefusedSourceTokenIsNotChecked(t *testing.T) {
+	l := NewFailureLimiter()
+	l.now = func() time.Time { return time.Unix(1_700_000_000, 0) }
+	req := from("192.0.2.7:1000", "")
+	for range failureBurst {
+		require.True(t, l.Attempt(req, no))
+	}
+	checked := false
+	require.False(t, l.Attempt(req, func() bool { checked = true; return true }))
+	require.False(t, checked, "the token of a refused source was compared")
+}
+
+// Parallel wrong attempts from one loopback source, starting with no
+// failures owed, are compared and charged one by one: no more than the budget
+// get past the limiter or have their token compared, and the rest are
+// refused. Run with -race.
+func TestFailureLimiter_ConcurrentLoopbackAttemptsAreAtomic(t *testing.T) {
+	prev := loopbackOwner
+	// The lookup takes a while, as reading the socket tables does, so that
+	// the attempts overlap it.
+	loopbackOwner = func(*http.Request) string { time.Sleep(time.Millisecond); return "uid:1001" }
+	t.Cleanup(func() { loopbackOwner = prev })
+	l := NewFailureLimiter()
+	l.now = func() time.Time { return time.Unix(1_700_000_000, 0) }
+
+	var passed, compared atomic.Int64
+	var wg sync.WaitGroup
+	for range 64 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if l.Attempt(from("127.0.0.1:2000", ""), func() bool { compared.Add(1); return false }) {
+				passed.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	require.Equal(t, int64(failureBurst), passed.Load())
+	require.Equal(t, int64(failureBurst), compared.Load(), "more tokens were compared than the budget allows")
+	// Once the budget is used up, a token is no longer compared.
+	checked := false
+	require.False(t, l.Attempt(from("127.0.0.1:2000", ""), func() bool { checked = true; return true }))
+	require.False(t, checked)
+}

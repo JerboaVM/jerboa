@@ -39,7 +39,9 @@ or `JERBOA_OBSERVABILITY_TOKEN`; without one the daemon refuses to start, unless
 you pass `--insecure`. Off loopback the token must be at least 32 characters
 (`openssl rand -hex 32`). Scrapers send it as `Authorization: Bearer <token>`.
 An address that sends 10 wrong tokens gets `429 Too Many Requests`, without
-its token being checked, until it slows down to one try a second.
+its token being checked, until it slows down to one try a second. On Linux a
+loopback client counts as the user that owns its socket, not as `127.0.0.1`,
+so another local user's wrong tokens do not use up yours.
 `jerboa daemon start --metrics-addr ... --ui-addr ...` generates the token and
 stores it as `observability_token` in `~/.jerboa/config.toml`.
 
@@ -108,7 +110,8 @@ holds the token: browsers send a cookie to every port of a host, so it only
 opens this dashboard, for 12 hours or until the daemon restarts, and is not
 accepted by `/metrics`, which takes the token only as
 `Authorization: Bearer`. The session is also bound to the address the browser
-signed in from (all loopback addresses count as one), so a cookie replayed
+signed in from (all loopback addresses count as one; on Linux a loopback
+browser counts as the user that owns its socket when it can be found), so a cookie replayed
 from anywhere else is refused with 401; a browser whose address changes signs
 in again. Requests from an address inside a jerboa network's subnet, which is
 where guests connect from, are refused with 403 whatever they carry. The
@@ -116,7 +119,8 @@ dashboard lists which environment variables a VM has, not their values.
 
 Wrong sign-ins and bearer tokens sent to the dashboard are limited per
 address, as on `/metrics`: after 10 wrong tokens an address gets `429` until
-it slows down to one try a second (IPv6 addresses count by their /56). Other
+it slows down to one try a second (IPv6 addresses count by their /56, and on
+Linux loopback clients by the user that owns their socket). Other
 addresses are not affected, so one client guessing cannot keep you from
 signing in.
 

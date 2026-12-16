@@ -5,7 +5,12 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/AitorConS/jerboa/internal/peercred"
 )
+
+// loopbackOwner names the local user behind a loopback request; tests swap it.
+var loopbackOwner = peercred.HTTPLoopbackOwner
 
 // Failure budget per source address: a burst of failureBurst wrong tokens,
 // then one more every failureRefill. An honest client with a stale token
@@ -57,8 +62,14 @@ func NewFailureLimiter() *FailureLimiter {
 const ipv6SourceBits = 56
 
 // sourceOf is the connection's source address, never a forwarded header: an
-// IPv4 address, or the /56 an IPv6 address lies in.
+// IPv4 address, or the /56 an IPv6 address lies in. A loopback client is
+// named by the user owning its socket where the platform can tell (Linux),
+// so one local user that keeps failing does not use up the budget of the
+// others on the same host, the operator's included.
 func sourceOf(r *http.Request) string {
+	if owner := loopbackOwner(r); owner != "" {
+		return owner
+	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
@@ -132,14 +143,18 @@ func (l *FailureLimiter) fullLocked() bool {
 // request without checking the token. Checking and charging under one lock
 // means parallel attempts from one source cannot all be checked before any is
 // charged. Call Refund when the token was right.
+//
+// The source is resolved before the lock is taken: naming a loopback client
+// may read the socket tables.
 func (l *FailureLimiter) Take(r *http.Request) bool {
+	source := sourceOf(r)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
-	if b := l.budgetLocked(sourceOf(r), now, false); b != nil && b.tokens < 1 {
+	if b := l.budgetLocked(source, now, false); b != nil && b.tokens < 1 {
 		return false
 	}
-	b := l.budgetLocked(sourceOf(r), now, true)
+	b := l.budgetLocked(source, now, true)
 	if b.tokens < 1 {
 		return false
 	}
@@ -150,11 +165,44 @@ func (l *FailureLimiter) Take(r *http.Request) bool {
 // Refund gives back the attempt Take charged to r's source, whose token was
 // right.
 func (l *FailureLimiter) Refund(r *http.Request) {
+	source := sourceOf(r)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if b := l.budgetLocked(sourceOf(r), l.now(), false); b != nil {
+	if b := l.budgetLocked(source, l.now(), false); b != nil {
 		b.tokens = min(b.tokens+1, failureBurst)
 	}
+}
+
+// Attempt checks one token attempt from r and reports whether to go on:
+// false means refuse the request (Refuse), and then right is never called.
+// Otherwise right has compared the token, and its result is the caller's to
+// act on; a wrong token has been charged to r's source.
+//
+// The decision, the comparison and the charge are made under one lock, so
+// parallel attempts from one source cannot all be compared before any is
+// charged, and a source out of failures never has its token compared. right
+// must be cheap and must not block: a constant-time comparison.
+//
+// The source is named before the lock is taken: naming a loopback client may
+// read the socket tables, once per connection on a server using
+// peercred.ConnContext.
+func (l *FailureLimiter) Attempt(r *http.Request, right func() bool) bool {
+	source := sourceOf(r)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	if b := l.budgetLocked(source, now, false); b != nil && b.tokens < 1 {
+		return false
+	}
+	if right() {
+		return true
+	}
+	b := l.budgetLocked(source, now, true)
+	if b.tokens < 1 {
+		return false
+	}
+	b.tokens--
+	return true
 }
 
 // Refuse answers a request from a source over its budget.
