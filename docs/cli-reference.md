@@ -183,6 +183,11 @@ of the cause and the fix is printed after the logs. The same detection runs on
 `jerboa run --attach` output. See
 [Troubleshooting]({% link troubleshooting.md %}) for the full catalogue.
 
+The console is kept by the daemon that started the VM. A VM that keeps
+running while the daemon restarts is taken over by the new daemon, but its
+console output, from before the restart and after it, is not available:
+`jerboa logs` says so instead. Stop and run the VM again to see its console.
+
 ### `jerboa inspect <id>`
 
 Return full VM detail as JSON.
