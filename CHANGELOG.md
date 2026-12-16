@@ -74,6 +74,16 @@ upgraded in place: their history is in the git history of this file.
   (`192.0.0.0/24`, `192.0.2.0/24`, `192.88.99.0/24`, `198.18.0.0/15`,
   `198.51.100.0/24`, `203.0.113.0/24`). An explicit `--spark-security`
   egress rule still opens any of them.
+- **`jerboad --spark-security` is checked when the daemon starts.** The
+  policy must hold only the documented fields (`version`, `mode`,
+  `egress`, `dns`, `public_egress`), with `version` 1, `mode` `hardened`
+  or left out, at most 64 well-formed `egress` rules and a well-formed
+  `dns`; the daemon refuses to start otherwise and says what is wrong.
+  These are the rules a VM on a named network already applied; a VM on no
+  network used to pass other fields to Spark unchecked, and a misspelled
+  field was dropped without a word. **A policy with other fields, such as
+  `listeners`, now stops the daemon:** remove them (published ports
+  declare a VM's listeners).
 
 ### Added
 
@@ -193,10 +203,7 @@ upgraded in place: their history is in the git history of this file.
 - **`jerboad` checks its flags at startup.** A `--jerboa-kernel` that is
   missing, unreadable, empty or not a regular file stops startup with the
   path, as the docs say, instead of failing the first `run`. A
-  `--log-format` other than `text` or `json` is refused. A
-  `--spark-security` policy with a field the daemon does not know, an
-  unsupported version or mode, `listeners`, more than 64 `egress` rules,
-  or a malformed `egress` or `dns` entry is refused with what is wrong, instead of being misread. A flag error is
+  `--log-format` other than `text` or `json` is refused. A flag error is
   one line that points to `jerboad --help`, without the whole usage, and
   the error for a TCP endpoint without a token names `--auth-token-file`
   or `JERBOA_AUTH_TOKEN` instead of the deprecated `--auth-token`.
