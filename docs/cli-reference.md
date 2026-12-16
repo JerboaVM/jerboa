@@ -201,7 +201,7 @@ predate it; read again a moment later.
 Flags:
 
 - `-w, --watch`: refresh continuously
-- `-i, --interval`: refresh interval with `--watch` (default `2s`)
+- `-i, --interval`: refresh interval with `--watch` (default `2s`, at least `1s`)
 
 ### `jerboa stop <id>...`
 
