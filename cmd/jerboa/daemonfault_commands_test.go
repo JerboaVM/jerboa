@@ -969,3 +969,12 @@ func TestDNSListShowsAliases(t *testing.T) {
 	assert.Regexp(t, `stack-web-1\s+web\s+front`, res.stdout)
 	assert.Regexp(t, `db\s+-\s+front`, res.stdout)
 }
+
+// prune --dry-run -a asks the daemon once and prints its list once.
+func TestDaemonFault_PruneDryRunAllPrintsOneList(t *testing.T) {
+	d := fdNew(t).on("System.Prune", fdOK(fdPrunePreview()))
+	res := fdRun(t, d.endpoint, "system", "prune", "--dry-run", "-a")
+	require.NoError(t, res.err)
+	assert.Equal(t, 1, d.count("System.Prune"))
+	assert.Equal(t, 1, strings.Count(res.stdout+res.stderr, "Would reclaim"), res.stdout+res.stderr)
+}
