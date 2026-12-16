@@ -122,3 +122,32 @@ func ComposeLocalName(scoped string) string {
 	}
 	return rest[composeScopeLen+1:]
 }
+
+// ValidateVMName reports whether name can name a VM (jerboa run --name, a
+// compose service): what every listing prints and a command takes back as
+// its argument, so it has the shape of a resource name. Empty is no name.
+func ValidateVMName(name string) error {
+	if name == "" {
+		return nil
+	}
+	if len(name) > MaxResourceNameLen {
+		return fmt.Errorf("invalid name %q: at most %d characters", name, MaxResourceNameLen)
+	}
+	if !resourceNameRe.MatchString(name) {
+		return fmt.Errorf("invalid name %q: use letters, digits and _.- , starting with a letter or digit", name)
+	}
+	return nil
+}
+
+// NotFoundError says a named resource does not exist, without the path of
+// the file that was missing, which is the store's business and not the
+// user's. It unwraps to the error it hides, so errors.Is(err,
+// fs.ErrNotExist) still holds.
+type NotFoundError struct {
+	Kind, Name string
+	Err        error
+}
+
+func (e *NotFoundError) Error() string { return fmt.Sprintf("%s %q not found", e.Kind, e.Name) }
+
+func (e *NotFoundError) Unwrap() error { return e.Err }

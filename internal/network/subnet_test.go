@@ -152,3 +152,12 @@ func TestHoldsAddressSeesOutsideChangesAfterTheTTL(t *testing.T) {
 		return err == nil && held
 	}, 5*time.Second, 10*time.Millisecond)
 }
+
+// A missing network is reported by name, not by the path of its record.
+func TestGetMissingNetworkHidesThePath(t *testing.T) {
+	s, err := NewStore(t.TempDir())
+	require.NoError(t, err)
+	_, err = s.Get("nope")
+	require.EqualError(t, err, `network "nope" not found`)
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
