@@ -19,6 +19,8 @@ upgraded in place: their history is in the git history of this file.
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-16
+
 ### Changed
 
 - **One address for the installer.** `https://releases.jerboa.dev/install.sh`
@@ -88,7 +90,6 @@ upgraded in place: their history is in the git history of this file.
   Spark 0.3.0 does; with an older one the run is refused and points at
   `:copy`. A VM with
   shared folders cannot be snapshotted.
-
 - **Configuration templates.** An image names configuration files as
   templates in `unikernel.toml` (`[templates] files`) and declares the
   variables they take (`[templates.vars.NAME]`: a default, required or
@@ -152,33 +153,12 @@ upgraded in place: their history is in the git history of this file.
   the oldest slot of the peer holding the most (when it holds at least two
   more) instead of being answered
   `daemon busy`, and IPv6 peers count by their /64.
-
 - **Dashboard and metrics failure budgets per local user (Linux).** Wrong
   tokens sent from loopback to the dashboard or `/metrics` count against the
   local user that owns the client socket rather than against every loopback
   client, and a dashboard sign-in from loopback is bound to that user. When
   the owner of a loopback socket cannot be found, the client counts as the
   shared loopback client, as before.
-
-- **One spelling for each registry.** A registry in an image reference or a
-  rule of `~/.jerboa/policy.json` is read in a single canonical form:
-  lowercase, without a trailing dot and without the `:443` port, so every
-  spelling of a registry is held to the same signing rules and remembered
-  signers. A port written with leading zeros, out of range or followed by
-  anything else is refused instead of read as another registry. **An
-  existing rule in `policy.json` with such a registry now makes the policy
-  fail to load**, and every pull and `jerboa registry verify` fails until it
-  is fixed; the error names the file and the rule. Write the registry as
-  `host` or `host:port` with the port in plain decimal (`localhost:8787`,
-  not `localhost:08787`).
-- **Remembered signers survive concurrent pulls.** `~/.jerboa/signers.json`
-  is now read, changed and written under a lock (`signers.json.lock` beside
-  it), so two pulls at once keep both of the signers they remember. When
-  two first pulls of one repository are signed by different workflows, the
-  first to finish is remembered and the other pull fails, pointing at
-  `jerboa registry signers forget`. Entries
-  written with another spelling of a registry are read under the canonical
-  one.
 - **`--identity` adds to the signing rules instead of replacing them.**
   `jerboa pull --identity` and `jerboa registry verify --identity` now
   require the image to be signed by that identity *and* by the rule of
@@ -557,5 +537,6 @@ upgraded in place: their history is in the git history of this file.
   GO-2026-7052 (excessive CPU when an HTTP response carries many trailers).
 
 [Unreleased]: https://github.com/JerboaVM/jerboa/commits/main
+[0.1.2]: https://github.com/JerboaVM/jerboa/tree/main/docs/releases/v0.1.2
 [0.1.1]: https://github.com/JerboaVM/jerboa/tree/main/docs/releases/v0.1.1
 [0.1.0]: https://github.com/JerboaVM/jerboa/tree/main/docs/releases/v0.1.0
