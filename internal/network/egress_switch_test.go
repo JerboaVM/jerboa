@@ -151,6 +151,11 @@ func TestPublishedTCPAcceptChargesTheRemoteClient(t *testing.T) {
 	defer n.Close()
 	n.egress.activateSource("172.29.1.2")
 	n.publishCountsLoopback = true
+	// No guest answers 172.29.1.2: each flow holds its slot until its dial to
+	// the guest gives up. Keep that past the test, or on a slow host the first
+	// flows are freed before the last are accepted and 128 are never held.
+	defer func(d time.Duration) { publishedDialTimeout = d }(publishedDialTimeout)
+	publishedDialTimeout = time.Minute
 	require.NoError(t, n.Expose("tcp", "127.0.0.1:0", "172.29.1.2:8080"))
 	addr := n.published["tcp/127.0.0.1:0"].listener.(net.Listener).Addr().String()
 	held := func() int {
@@ -163,7 +168,7 @@ func TestPublishedTCPAcceptChargesTheRemoteClient(t *testing.T) {
 		require.NoError(t, err)
 		defer c.Close()
 	}
-	require.Eventually(t, func() bool { return held() == maxPublishedFlowsPerClient }, 2*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return held() == maxPublishedFlowsPerClient }, 10*time.Second, time.Millisecond)
 	// One more from the same address is closed at once.
 	extra, err := net.Dial("tcp", addr)
 	require.NoError(t, err)

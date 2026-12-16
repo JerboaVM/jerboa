@@ -15,6 +15,10 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
 )
 
+// publishedDialTimeout bounds the dial to the guest behind a published TCP
+// connection; the flow and its client's slot are freed when it runs out.
+var publishedDialTimeout = 5 * time.Second
+
 type nativePublication struct {
 	mu          sync.Mutex
 	closed      bool
@@ -87,6 +91,7 @@ func (n *NativeNetwork) exposeOwned(proto, local, remote string) error {
 			return fmt.Errorf("listen on published tcp address %s: %w", local, err)
 		}
 		p.listener = listener
+		dialTimeout := publishedDialTimeout
 		go func() {
 			for {
 				host, err := listener.Accept()
@@ -106,7 +111,7 @@ func (n *NativeNetwork) exposeOwned(proto, local, remote string) error {
 					continue
 				}
 				go func() {
-					ctx, cancel := context.WithTimeout(f.ctx, 5*time.Second)
+					ctx, cancel := context.WithTimeout(f.ctx, dialTimeout)
 					defer cancel()
 					guest, err := n.DialContext(ctx, "tcp", remote)
 					if err != nil {
