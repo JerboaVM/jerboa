@@ -35,6 +35,7 @@ type daemon struct {
 	jerboaKernel string
 	store        string
 	disks        string
+	traceAddr    string
 }
 
 // fakeSparkHost makes this host one that runs Spark, for a daemon that runs
@@ -79,7 +80,7 @@ func newDaemon(t *testing.T) *daemon {
 
 func (d *daemon) serve(ctx context.Context) error {
 	return serve(ctx, d.endpoint, d.token, "", d.store, d.vmStore,
-		"", "", "text", "", d.sparkBin, d.jerboaKernel, d.disks)
+		"", "", "text", d.traceAddr, d.sparkBin, d.jerboaKernel, d.disks)
 }
 
 // fails runs a startup that must not get as far as serving and returns its error.
@@ -171,6 +172,56 @@ func TestFaults_ServeWithoutWhatSparkNeeds(t *testing.T) {
 	require.ErrorContains(t, err, "no kernel to boot")
 	assert.Contains(t, err.Error(), "--jerboa-kernel")
 	assert.NoFileExists(t, socketPath(d.endpoint))
+}
+
+// The docs say the daemon does not start without its kernel: a
+// --jerboa-kernel that names nothing usable stops startup, not the first run.
+func TestFaults_ServeWithAnUnusableKernel(t *testing.T) {
+	for name, c := range map[string]struct {
+		kernel func(t *testing.T) string
+		want   string
+	}{
+		"missing":   {func(t *testing.T) string { return filepath.Join(t.TempDir(), "noexiste") }, "cannot be read"},
+		"directory": {func(t *testing.T) string { return t.TempDir() }, "not a regular file"},
+		"empty": {func(t *testing.T) string {
+			path := filepath.Join(t.TempDir(), "jkernel")
+			require.NoError(t, os.WriteFile(path, nil, 0o600))
+			return path
+		}, "is empty"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newDaemon(t)
+			d.jerboaKernel = c.kernel(t)
+			err := d.fails()
+			require.ErrorContains(t, err, c.want)
+			assert.Contains(t, err.Error(), d.jerboaKernel)
+			assert.NoFileExists(t, socketPath(d.endpoint))
+		})
+	}
+}
+
+// Tracing to a collector that does not answer must not keep the daemon from
+// starting: the exporter connects in the background.
+func TestFaults_ServeWithTracingToAnAbsentCollector(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	d := newDaemon(t)
+	d.traceAddr = ln.Addr().String()
+	require.NoError(t, ln.Close())
+	_, err = d.start().DaemonInfo(context.Background())
+	require.NoError(t, err)
+}
+
+// With a signing directory that cannot be used, pulls are refused, and the
+// client is told why.
+func TestFaults_ServeWithARelativeSigningDir(t *testing.T) {
+	prev := signingDir
+	signingDir = "relative/signing"
+	t.Cleanup(func() { signingDir = prev })
+	d := newDaemon(t)
+	_, err := d.start().ImagePull(context.Background(), api.ImagePullParams{Reference: "r.example/a/b:c"})
+	require.ErrorContains(t, err, "registry push and pull are disabled")
+	require.ErrorContains(t, err, `"relative/signing" (from --signing-dir) is not an absolute path`)
 }
 
 // A config that does not parse does not keep the daemon down: the daemon

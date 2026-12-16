@@ -201,7 +201,11 @@ func TestFaults_ObservabilityTokenDoesNotOpenTheAPI(t *testing.T) {
 	isolateHome(t)
 	t.Setenv("JERBOA_OBSERVABILITY_TOKEN", strongToken)
 	t.Setenv("JERBOA_CLUSTER_TOKEN", strongToken)
-	requireRefused(t, execute(t, "--host", "tcp://127.0.0.1:0"), "refusing to serve TCP endpoint")
+	err := execute(t, "--host", "tcp://127.0.0.1:0")
+	requireRefused(t, err, "refusing to serve TCP endpoint")
+	// --auth-token is deprecated: the advice names what replaces it.
+	assert.Contains(t, err.Error(), "--auth-token-file or JERBOA_AUTH_TOKEN")
+	assert.NotContains(t, err.Error(), "set --auth-token ")
 }
 
 func TestFaults_SparkSecurityPolicy(t *testing.T) {
@@ -225,6 +229,57 @@ func TestFaults_SparkSecurityPolicy(t *testing.T) {
 			// one, which is more permissive than what the operator intended.
 			requireRefused(t, validate(t, append(sock, "--spark-security", policy(content))...), "must be valid JSON")
 		})
+	}
+	// Valid JSON that does not say what the operator meant: a misspelled or
+	// unknown field would be dropped and guests would run under another
+	// policy, so it stops startup with the field named.
+	for name, c := range map[string]struct{ content, want string }{
+		"unknown field":  {`{"version": 1, "egres": [{"protocol": "tcp", "address": "203.0.113.10", "port": 443}]}`, `unknown field "egres"`},
+		"unknown nested": {`{"version": 1, "dns": {"address": "1.1.1.1", "port": 53, "proto": "udp"}}`, `unknown field "proto"`},
+		"version":        {`{"version": 2}`, "version 2 is not supported"},
+		"mode":           {`{"version": 1, "mode": "open"}`, `mode "open" is not supported`},
+		"bad egress":     {`{"version": 1, "egress": [{"protocol": "icmp", "address": "203.0.113.10", "port": 1}]}`, "egress[0]"},
+		"bad dns":        {`{"version": 1, "dns": {"address": "dns.example", "port": 53}}`, "dns must name one IPv4 address"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			requireRefused(t, validate(t, append(sock, "--spark-security", policy(c.content))...), c.want)
+		})
+	}
+	for name, content := range map[string]string{
+		"closed": `{"version": 1}`,
+		"documented": `{"version": 1, "egress": [{"protocol": "tcp", "address": "203.0.113.10", "port": 443}], ` +
+			`"dns": {"address": "1.1.1.1", "port": 53}, "public_egress": true}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			requirePassed(t, validate(t, append(sock, "--spark-security", policy(content))...))
+		})
+	}
+}
+
+func TestFaults_LogFormat(t *testing.T) {
+	sock := []string{"--host", "unix:///tmp/never-bound.sock"}
+	for _, format := range []string{"yaml", "bogus", "JSON", ""} {
+		requireRefused(t, validate(t, append(sock, "--log-format", format)...), "--log-format")
+	}
+	for _, format := range []string{"text", "json"} {
+		requirePassed(t, validate(t, append(sock, "--log-format", format)...))
+	}
+}
+
+// A flag error is one line that points to --help, not the whole usage.
+func TestFaults_FlagErrorsDoNotPrintUsage(t *testing.T) {
+	isolateHome(t)
+	for _, args := range [][]string{{"--no-such-flag"}, {"--snapshot-max-count", "many"}, {"--host"}} {
+		cmd := newRootCmd()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs(args)
+		err := cmd.Execute()
+		require.Error(t, err, "%v", args)
+		assert.Contains(t, err.Error(), "jerboad --help", "%v", args)
+		assert.NotContains(t, out.String(), "Usage:", "%v", args)
+		assert.NotContains(t, out.String(), "Flags:", "%v", args)
 	}
 }
 

@@ -58,11 +58,9 @@ func (p fcHostPolicy) permits(address string, port uint16, udp bool) bool {
 func (m *FirecrackerManager) sharedPolicy() (fcHostPolicy, error) {
 	p := m.defaultFCPolicy()
 	if len(m.fcSecurity) > 0 {
-		p = fcHostPolicy{Version: 1}
-		d := json.NewDecoder(bytes.NewReader(m.fcSecurity))
-		d.DisallowUnknownFields()
-		if err := d.Decode(&p); err != nil {
-			return p, fmt.Errorf("decode Spark security policy: %w", err)
+		var err error
+		if p, err = parseSecurityPolicy(m.fcSecurity); err != nil {
+			return p, err
 		}
 	}
 	if p.Version != 1 || (p.Mode != "" && p.Mode != "hardened") {
@@ -80,6 +78,48 @@ func (m *FirecrackerManager) sharedPolicy() (fcHostPolicy, error) {
 		return p, fmt.Errorf("invalid shared network DNS endpoint")
 	}
 	return p, nil
+}
+
+// parseSecurityPolicy decodes a supplied security object strictly: a field
+// this daemon does not know (a misspelled "egres", say) would otherwise be
+// dropped, and guests would run under a policy other than the one written.
+func parseSecurityPolicy(data []byte) (fcHostPolicy, error) {
+	p := fcHostPolicy{Version: 1}
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&p); err != nil {
+		return p, fmt.Errorf("decode Spark security policy: %w", err)
+	}
+	if d.More() {
+		return p, fmt.Errorf("decode Spark security policy: more than one JSON value")
+	}
+	return p, nil
+}
+
+// ValidateSecurityPolicy checks a --spark-security object when the daemon
+// starts, so a policy that would be refused or misread fails startup with
+// the reason instead of the first VM that uses it.
+func ValidateSecurityPolicy(data []byte) error {
+	p, err := parseSecurityPolicy(data)
+	if err != nil {
+		return err
+	}
+	if p.Version != 1 {
+		return fmt.Errorf("the Spark security policy: version %d is not supported (want 1)", p.Version)
+	}
+	if p.Mode != "" && p.Mode != "hardened" {
+		return fmt.Errorf("the Spark security policy: mode %q is not supported (want hardened, or leave it out)", p.Mode)
+	}
+	for i, e := range p.Egress {
+		if (e.Protocol != "tcp" && e.Protocol != "udp") || !concreteIPv4(e.Address) || e.Port == 0 {
+			return fmt.Errorf("the Spark security policy: egress[%d] must name protocol tcp or udp, one IPv4 address and a port, got %q %q %d",
+				i, e.Protocol, e.Address, e.Port)
+		}
+	}
+	if p.DNS != nil && (!concreteIPv4(p.DNS.Address) || p.DNS.Port == 0) {
+		return fmt.Errorf("the Spark security policy: dns must name one IPv4 address and a port, got %q %d", p.DNS.Address, p.DNS.Port)
+	}
+	return nil
 }
 func concreteIPv4(value string) bool {
 	ip := net.ParseIP(value).To4()

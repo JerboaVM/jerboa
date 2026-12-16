@@ -28,9 +28,20 @@ func (s *Server) EnableRegistry(signing attest.Store) {
 	s.signing = signing
 }
 
+// DisableRegistry records why Image.Push and Image.Pull stay off, so the
+// client that asks for one is told the reason, not only the daemon's log.
+func (s *Server) DisableRegistry(reason string) {
+	s.registry = false
+	s.registryOff = reason
+}
+
 func (s *Server) registryEnabled() *api.RPCError {
 	if s.imgStore == nil || s.recipes == nil || !s.registry {
-		return &api.RPCError{Code: -32601, Message: "registry push and pull are disabled on this daemon"}
+		msg := "registry push and pull are disabled on this daemon"
+		if s.registryOff != "" {
+			msg += ": " + s.registryOff
+		}
+		return &api.RPCError{Code: -32601, Message: msg}
 	}
 	return nil
 }
