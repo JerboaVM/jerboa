@@ -31,7 +31,7 @@ func TestRenderDF(t *testing.T) {
 	assert.Equal(t, []string{"Images", "5", "2", "4.0GB", "1.0GB", "(25%)"}, strings.Fields(lines[1]))
 	assert.Equal(t, []string{"Volumes", "1", "1", "2.0MB", "0B"}, strings.Fields(lines[2]))
 	assert.Equal(t, "future-kind", strings.Fields(lines[3])[0], "a kind this CLI does not know is still shown")
-	assert.Contains(t, got, "Total: 4.0GB, of which 1.0GB can be reclaimed with `jerboa system prune`.")
+	assert.Contains(t, got, "Total: 4.0GB, of which 1.0GB is unused: `jerboa system prune --all --volumes` frees it (without flags, prune keeps images with a name and volumes).")
 	assert.Contains(t, got, "Disk:  120.0GB free of 500.0GB (/home/ana/.jerboa)")
 }
 

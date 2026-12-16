@@ -623,6 +623,10 @@ are kept once each in the daemon's blob store (`~/.jerboa/blobs`). A recipe
 rebuilds the same disk byte-for-byte on any host, which is how registry pushes
 and pulls transfer images. `jerboa images inspect`
 shows the recipe digest and `jerboa images recipe <ref>` prints the recipe.
+Its `toolset` is `jerboa-disk/1` with `boot` and `kernel` set to the SHA-256 of
+no bytes (`sha256:e3b0c442…`): on purpose, since the image carries no kernel
+and the daemon boots it with its own (see the
+[registry protocol]({% link registry-protocol.md %}#objects)).
 `jerboa images sbom <ref>` prints the image's software bill of materials, a
 CycloneDX 1.6 document the build stores with the disk (see
 [What a build produces]({% link build-concepts.md %}#software-bill-of-materials)).
@@ -701,7 +705,9 @@ holds for every client of the daemon, not only the CLI.
 ### `jerboa dns resolve-all <name>`
 ### `jerboa dns list`
 
-Each DNS command accepts `--network` where relevant.
+Each DNS command accepts `--network` where relevant. `dns list` shows each
+running VM on a network with the other names it answers to (ALIASES, such as
+a compose service's name).
 
 ### Published ports on Linux
 
@@ -880,7 +886,9 @@ Volumes       3      2       1.2GB    80.0MB (6%)
 Build cache   418    260     900.0MB  310.0MB (34%)
 ```
 
-Snapshots are listed as a row of their own when the daemon keeps any. Sizes are what the files occupy on disk: a 10 GB volume holding 80 MB counts as 80 MB. Images are counted per stored disk, so two tags of the same build are one. An image counts as active while any VM, running or stopped, was created from it. Build cache written or reused in the last hour, and leftovers of an interrupted volume operation from the last hour, count toward the size but not toward what can be reclaimed: `jerboa system prune` leaves them for a build or operation that may still be running, so the reclaimable column is what a prune frees now.
+Snapshots are listed as a row of their own when the daemon keeps any. Sizes are what the files occupy on disk: a 10 GB volume holding 80 MB counts as 80 MB. Images are counted per stored disk, so two tags of the same build are one. An image counts as active while any VM, running or stopped, was created from it. Build cache written or reused in the last hour, and leftovers of an interrupted volume operation from the last hour, count toward the size but not toward what can be reclaimed: `jerboa system prune` leaves them for a build or operation that may still be running.
+
+RECLAIMABLE is what nothing uses now, which is not all what a plain `jerboa system prune` removes: unused images that still have a name need `--all`, and unmounted volumes need `--volumes`. A plain prune frees the reclaimable build cache, boot disks of VMs that are gone and images left without a name; `jerboa system prune --all --volumes` frees the whole column.
 
 ### `jerboa system prune`
 

@@ -555,7 +555,7 @@ A folder of this machine reaches a VM in one of two ways.
 **Live, as a Docker bind mount: `-v DIR:/path[:ro]`.**
 
 ```sh
-jerboa run jerboa/nginx -v ./site:/usr/share/nginx/html:ro -p 8080:80
+jerboa run jerboa/nginx -v ./site:/etc/nginx/html:ro -p 8080:80
 ```
 
 - **Live.** Nothing is copied. Every file operation of the guest goes to the

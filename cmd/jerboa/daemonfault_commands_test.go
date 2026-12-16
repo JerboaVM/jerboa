@@ -955,3 +955,17 @@ func TestVolumeJSONIsIndentedWithoutDiskPath(t *testing.T) {
 		assert.Contains(t, res.stdout, `"id": "data"`)
 	}
 }
+
+// dns list shows the aliases each VM answers to, such as compose service
+// names, which dns resolve already resolves.
+func TestDNSListShowsAliases(t *testing.T) {
+	d := fdNew(t).on("DNS.List", fdOK([]api.DNSRecord{
+		{Name: "stack-web-1", Aliases: []string{"web"}, Network: "front", IP: "10.0.0.2", VMID: "vm-1"},
+		{Name: "db", Network: "front", IP: "10.0.0.3", VMID: "vm-2"},
+	}))
+	res := fdRun(t, d.endpoint, "dns", "list")
+	require.NoError(t, res.err)
+	assert.Contains(t, res.stdout, "ALIASES")
+	assert.Regexp(t, `stack-web-1\s+web\s+front`, res.stdout)
+	assert.Regexp(t, `db\s+-\s+front`, res.stdout)
+}
