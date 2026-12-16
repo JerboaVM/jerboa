@@ -42,7 +42,7 @@ func newLogsCmd(socketPath *string) *cobra.Command {
 			fmt.Fprint(guestOutput(cmd.OutOrStdout(), raw), resp.Logs)
 			// Explain known guest failure signatures (fork/exec attempts, missing
 			// shared libraries...) so the user does not have to decode them.
-			printNanosHints(cmd.ErrOrStderr(), resp.Logs)
+			printNanosHints(cmd.ErrOrStderr(), resp.Logs, programEnded(cmd.Context(), client, args[0]))
 			return nil
 		},
 	}
@@ -89,4 +89,15 @@ func followLogs(ctx context.Context, client *api.Client, id string, out io.Write
 		case <-ticker.C:
 		}
 	}
+}
+
+// programEnded reports whether the VM's program has stopped. When the state
+// cannot be read it answers false, which only holds back the hints that
+// healthy programs can trigger too.
+func programEnded(ctx context.Context, client *api.Client, id string) bool {
+	info, err := client.Get(ctx, id)
+	if err != nil {
+		return false
+	}
+	return info.State == "stopped"
 }
