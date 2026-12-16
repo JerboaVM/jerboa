@@ -546,13 +546,13 @@ Subcommands:
 | `pkg list` | List locally cached packages; with no `--source` it lists **both** the ops and jerboa sources (so `pkg create` packages are visible), `--source ops\|jerboa` filters to one |
 | `pkg search <query>` | Search remote index |
 | `pkg get <ref>` | Download package |
-| `pkg remove <ref>` | Remove cached package |
+| `pkg remove <ref>` | Remove cached package (every version without `:version`). A package downloaded for more than one platform needs `--platform` to say which variant goes |
 | `pkg create <name>[:version] <binary>` | Create a local package |
 | `pkg from-docker <name>[:version] <image>` | Extract a binary and libraries from a Docker image |
 | `pkg push <name>:<version> <index-url>` | Push a local package to a remote index |
-| `pkg load <package>` | Download a package, build an image from it, and run it in one step (`-d/--detach` runs in the background; `--raw` keeps terminal control sequences in the console output) |
+| `pkg load <package>` | Download a package, build an image from it, and run it in one step (`-d/--detach` runs in the background; `--raw` keeps terminal control sequences in the console output). The image is stored as `<name>:<version>` of the package |
 
-Supported package sources (`--source`, default `ops`):
+Supported package sources (`--source`, default `ops`; any other value is refused):
 
 - `ops` — the [nanovms/ops](https://ops.city) ecosystem at `repo.ops.city`;
   refs are `<namespace>/<name>:<version>` (e.g. `eyberg/postgresql:11.3.0`)
