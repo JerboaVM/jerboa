@@ -216,7 +216,7 @@ func TestDBInit_Refusals(t *testing.T) {
 	require.Nil(t, rpcErr)
 
 	_, rpcErr = e.run(api.RunParams{ImagePath: disk, Env: []string{"POSTGRES_PASSWORD=x"}})
-	requireRPCError(t, rpcErr, -32602, "mount one on /var/lib/db")
+	requireRPCError(t, rpcErr, -32602, "POSTGRES_PASSWORD initializes the database on its volume: mount one on /var/lib/db")
 	_, rpcErr = e.run(api.RunParams{ImagePath: disk, Volumes: []api.VolumeMountSpec{{Name: "data", GuestPath: "/var/lib/db", ReadOnly: true}}, Env: []string{"POSTGRES_PASSWORD=x"}})
 	requireRPCError(t, rpcErr, -32602, "read-only")
 	_, rpcErr = e.run(api.RunParams{ImagePath: disk, Volumes: dataVolume(), Env: []string{"POSTGRES_USER=app"}})

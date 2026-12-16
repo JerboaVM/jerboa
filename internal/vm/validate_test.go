@@ -29,6 +29,8 @@ func TestValidateVMConfig(t *testing.T) {
 		{"bad memory", func(c *Config) { c.Memory = "lots" }, true},
 		{"memory plain int", func(c *Config) { c.Memory = "512" }, false},
 		{"negative cpus", func(c *Config) { c.CPUs = -1 }, true},
+		{"cpu weight at its bound", func(c *Config) { c.CPUShares = 10000 }, false},
+		{"cpu weight too large", func(c *Config) { c.CPUShares = 20000 }, true},
 		{"bad network name chars", func(c *Config) { c.NetworkName = "tap 0!" }, true},
 		{"network name too long", func(c *Config) { c.NetworkName = "a" + strings.Repeat("b", 128) }, true},
 		{"bad protocol", func(c *Config) {
@@ -70,12 +72,16 @@ func TestValidateVMConfig(t *testing.T) {
 		{"valid env", func(c *Config) { c.Env = []string{"FOO=bar", "PORT=8080"} }, false},
 		{"env missing equals", func(c *Config) { c.Env = []string{"FOO"} }, true},
 		{"env bad key", func(c *Config) { c.Env = []string{"1BAD=x"} }, true},
-		{"env value with space (boot-arg injection)", func(c *Config) {
-			c.Env = []string{"X=val en1.gateway=10.0.0.66"}
-		}, true},
+		// The environment reaches the guest one KEY=VALUE per line of
+		// Spark's env firmware file, which becomes the control channel's
+		// CONFIG: a space cannot start another variable, a line break can.
+		{"env value with spaces and tabs", func(c *Config) {
+			c.Env = []string{"MOTD=hello world", "JAVA_OPTS=-Xmx1g\t-Dx=y", "X=val en1.gateway=10.0.0.66"}
+		}, false},
 		{"env value with newline", func(c *Config) { c.Env = []string{"X=a\nb"} }, true},
-		{"env value with vertical tab", func(c *Config) { c.Env = []string{"X=a\vb"} }, true},
-		{"env value with form feed", func(c *Config) { c.Env = []string{"X=a\fb"} }, true},
+		{"env value with carriage return", func(c *Config) { c.Env = []string{"X=a\rb"} }, true},
+		{"env value with NUL", func(c *Config) { c.Env = []string{"X=a\x00b"} }, true},
+		{"env value not UTF-8", func(c *Config) { c.Env = []string{"X=a\xffb"} }, true},
 		{"valid volume label and path", func(c *Config) {
 			c.Volumes = []VolumeMount{{DiskPath: "d.img", Label: "pgdata", GuestPath: "/db"}}
 		}, false},
@@ -114,5 +120,13 @@ func TestValidateVMConfig(t *testing.T) {
 				t.Fatalf("unexpected error: %v", err)
 			}
 		})
+	}
+}
+
+// The error names the variable and says why, never the value.
+func TestValidateVMConfig_EnvLineBreakError(t *testing.T) {
+	err := validateVMConfig(Config{ImagePath: "img.raw", Memory: "256M", Env: []string{"MOTD=first\nsecond"}})
+	if err == nil || !strings.Contains(err.Error(), "MOTD") || !strings.Contains(err.Error(), "line break") || strings.Contains(err.Error(), "first") {
+		t.Fatalf("err = %v", err)
 	}
 }

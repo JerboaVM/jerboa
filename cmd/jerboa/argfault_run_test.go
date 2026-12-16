@@ -34,6 +34,10 @@ func TestRunRejectsBadInputBeforeReachingTheDaemon(t *testing.T) {
 		{"cpus zero", []string{"run", "--cpus", "0", "web:latest"}, "--cpus must be at least 1"},
 		{"cpus negative", []string{"run", "--cpus", "-2", "web:latest"}, "--cpus must be at least 1"},
 		{"cpu shares negative", []string{"run", "--cpu-shares", "-1", "web:latest"}, `invalid argument "-1" for "--cpu-shares"`},
+		{"cpu shares zero", []string{"run", "--cpu-shares", "0", "web:latest"}, "--cpu-shares 0 is out of range: want 1-10000"},
+		{"cpu shares too large", []string{"run", "--cpu-shares", "20000", "web:latest"}, "--cpu-shares 20000 is out of range: want 1-10000"},
+		{"name with a space", []string{"run", "--name", "my vm", "web:latest"}, `invalid name "my vm"`},
+		{"env file with export", []string{"run", "--env-file", afWrite(t, filepath.Join(envDir, "export.env"), "export A=1\n"), "web:latest"}, `drop "export"`},
 		{"disk iops not a number", []string{"run", "--disk-iops", "fast", "web:latest"}, `invalid argument "fast" for "--disk-iops"`},
 
 		{"port without guest", []string{"run", "-p", "8080", "web:latest"}, "expected [bindaddr:]host:guest format"},
@@ -253,6 +257,30 @@ func TestBuildEnvFromFile(t *testing.T) {
 		require.NoError(t, os.Chmod(path, 0o000))
 		_, err := buildEnv(nil, path)
 		require.ErrorIs(t, err, os.ErrPermission)
+	})
+
+	// As in Docker: "export" is shell syntax, not part of the format, and
+	// the error says which line and why.
+	t.Run("export is refused with the line and a hint", func(t *testing.T) {
+		path := afWrite(t, filepath.Join(dir, "export.env"), "A=1\nexport B=2\n")
+		_, err := buildEnv(nil, path)
+		require.ErrorContains(t, err, "line 2")
+		require.ErrorContains(t, err, `"export B"`)
+		require.ErrorContains(t, err, `drop "export"`)
+	})
+
+	t.Run("quotes are kept literally", func(t *testing.T) {
+		env, err := buildEnv(nil, afWrite(t, filepath.Join(dir, "quotes.env"), `A="quoted value"`+"\n"))
+		require.NoError(t, err)
+		require.Equal(t, []string{`A="quoted value"`}, env)
+	})
+
+	// As in Docker: a name alone takes this shell's value, or is left out.
+	t.Run("a name without a value comes from the host", func(t *testing.T) {
+		t.Setenv("JERBOA_TEST_FROM_HOST", "from host")
+		env, err := buildEnv([]string{"JERBOA_TEST_UNSET_VAR"}, afWrite(t, filepath.Join(dir, "host.env"), "JERBOA_TEST_FROM_HOST\nA=1\n"))
+		require.NoError(t, err)
+		require.Equal(t, []string{"JERBOA_TEST_FROM_HOST=from host", "A=1"}, env)
 	})
 
 	t.Run("no file leaves flags alone", func(t *testing.T) {

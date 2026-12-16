@@ -164,6 +164,9 @@ type Config struct {
 	// "flaskapp:latest"), preserved for display. Empty when the VM was started
 	// from a raw ImagePath with no registered image.
 	ImageRef string
+	// ImageName is the name the user ran the image by ("jerboa/redis:7.2"),
+	// for display only: ImageRef and ImageDigest say which image it is.
+	ImageName string `json:"image_name,omitempty"`
 	// Memory is the QEMU memory string (e.g. "256M").
 	Memory string
 	// CPUs is the number of virtual CPUs; 0 uses QEMU default.
@@ -525,4 +528,16 @@ func (v *VM) transition(to State) error {
 		close(v.done)
 	}
 	return nil
+}
+
+// DisplayImage is how listings show the image a VM runs: the name it was run
+// by, else its reference, else the disk path the user gave.
+func (c Config) DisplayImage() string {
+	switch {
+	case c.ImageName != "":
+		return c.ImageName
+	case c.ImageRef != "":
+		return c.ImageRef
+	}
+	return c.ImagePath
 }

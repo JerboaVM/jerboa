@@ -44,8 +44,11 @@ func (s *Spec) Resolve(env []string) (Values, []string, error) {
 	}
 	keep := make([]string, 0, len(env))
 	for _, kv := range env {
-		k, _, _ := strings.Cut(kv, "=")
-		if v, ok := s.Vars[k]; ok && v.Secret {
+		k, val, _ := strings.Cut(kv, "=")
+		if v, ok := s.Vars[k]; ok && (v.Secret || strings.ContainsAny(val, "\r\n")) {
+			// A value on several lines (a multiline variable) reaches the
+			// rendered files only: the program's environment cannot carry
+			// a line break, one variable per line.
 			continue
 		}
 		keep = append(keep, kv)

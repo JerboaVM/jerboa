@@ -85,9 +85,26 @@ func TestResolve_Refusals(t *testing.T) {
 		require.Contains(t, err.Error(), "PASSWORD")
 		require.NotContains(t, err.Error(), bad)
 	}
-	// A multiline variable takes line breaks.
-	_, _, err = s.Resolve([]string{"PASSWORD=p", "TOKEN=t", "MOTD=x\ny"})
+	// A multiline variable takes line breaks; the value reaches the
+	// rendered files, not the program's environment, which cannot carry
+	// one. A value with spaces stays in the environment.
+	values, env, err := s.Resolve([]string{"PASSWORD=p", "TOKEN=t", "MOTD=x\ny", "NAME=a b"})
 	require.NoError(t, err)
+	require.Equal(t, "x\ny", values["MOTD"])
+	require.Equal(t, "a b", values["NAME"])
+	require.Equal(t, []string{"TOKEN=t", "NAME=a b"}, env)
+}
+
+func TestLooksSecret(t *testing.T) {
+	for _, n := range []string{"POSTGRES_PASSWORD", "REDIS_PASSWORD", "db_passwd", "API_TOKEN", "AWS_SECRET_ACCESS_KEY",
+		"SSH_KEY", "KEY", "GITHUB_PAT_TOKEN", "MYSQL_ROOT_PASSWORD", "DB_PASS", "APIKEY", "STRIPE_APIKEY", "TLS_PRIVATE_KEY", "BASIC_AUTH", "CREDENTIALS"} {
+		require.True(t, LooksSecret(n), n)
+	}
+	for _, n := range []string{"PORT", "NGINX_PORT", "PWD", "PATH", "HOME", "KEYBOARD_LAYOUT", "MONKEY", "POSTGRES_USER", "LANG"} {
+		require.False(t, LooksSecret(n), n)
+	}
+	require.Equal(t, []string{"A=1", "DB_PASSWORD=****", "B_TOKEN=****", "C"}, MaskEnv([]string{"A=1", "DB_PASSWORD=hunter2", "B_TOKEN=", "C"}))
+	require.Nil(t, MaskEnv(nil))
 }
 
 func TestDefaults(t *testing.T) {
