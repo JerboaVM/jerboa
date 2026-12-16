@@ -19,7 +19,8 @@ func PinDocker(ctx context.Context, reference, platform string) (*Provenance, er
 	data, err := inspect()
 	if err != nil {
 		if out, pullErr := exec.CommandContext(ctx, "docker", "pull", "--platform", platform, reference).CombinedOutput(); pullErr != nil {
-			return nil, fmt.Errorf("docker pull: %w: %s", pullErr, out)
+			text := strings.TrimSpace(string(out))
+			return nil, fmt.Errorf("docker pull: %w: %s%s", pullErr, text, dockerDaemonHint(text))
 		}
 		data, err = inspect()
 		if err != nil {

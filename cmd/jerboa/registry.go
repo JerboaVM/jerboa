@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -182,6 +183,12 @@ func newLogoutCmd() *cobra.Command {
 			f, err := credentials.Load()
 			if err != nil {
 				return err
+			}
+			if _, ok := f.Registries[registry]; !ok {
+				// Nothing to forget: writing the file would create an
+				// empty credentials file that looks like a login.
+				fmt.Fprintf(cmd.OutOrStdout(), "Not logged in to %s\n", registry)
+				return nil
 			}
 			delete(f.Registries, registry)
 			if err := f.Save(); err != nil {
@@ -545,9 +552,14 @@ func newRepoCmd(registry *string) *cobra.Command {
 			if cmd.Flags().Changed("categories") {
 				list := []string{}
 				for _, c := range strings.Split(categories, ",") {
-					if c = strings.TrimSpace(c); c != "" {
+					if c = strings.TrimSpace(c); c != "" && !slices.Contains(list, c) {
 						list = append(list, c)
 					}
+				}
+				// Refused here, before a login is asked for, rather than by
+				// the registry afterwards.
+				if len(list) > maxRepoCategories {
+					return fmt.Errorf("repo edit: --categories takes at most %d categories, got %d", maxRepoCategories, len(list))
 				}
 				changes.Categories = &list
 			}
@@ -577,6 +589,9 @@ func newRepoCmd(registry *string) *cobra.Command {
 	return repo
 }
 
+// maxRepoCategories is how many categories the hub files a repository under.
+const maxRepoCategories = 3
+
 func newRepoRmCmd(registry *string) *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
@@ -603,13 +618,14 @@ admin, or a personal access token created with --delete.`,
 				ref.Registry = *registry
 			}
 			name := ref.Namespace + "/" + ref.Repository
-			if !tagged && !yes && !confirmPrompt(fmt.Sprintf("Delete %s with all its tags from %s? [y/N] ", name, ref.Registry)) {
-				fmt.Fprintln(cmd.OutOrStdout(), "Aborted.")
-				return nil
-			}
+			// Without a credential nothing can be deleted: say so before
+			// asking for a confirmation that would be for nothing.
 			cred, err := credentials.For(ref.Registry)
 			if err != nil {
 				return fmt.Errorf("repo rm: %w", err)
+			}
+			if !tagged && !yes && !confirmPrompt(fmt.Sprintf("Delete %s with all its tags from %s? [y/N] ", name, ref.Registry)) {
+				return fmt.Errorf("repo rm: aborted: nothing was deleted")
 			}
 			c := client.New(ref.Registry)
 			token, err := c.DeleteToken(cmd.Context(), cred, ref.Namespace, ref.Repository)

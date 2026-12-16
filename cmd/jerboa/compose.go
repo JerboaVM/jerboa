@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
@@ -208,7 +209,11 @@ func newComposeLsCmd(socketPath *string, outputFmt *string) *cobra.Command {
 				return errOldDaemon("compose ls", err)
 			}
 			if *outputFmt == "json" {
-				return printJSON(cmd.OutOrStdout(), projects)
+				views := make([]composeProjectView, 0, len(projects))
+				for _, p := range projects {
+					views = append(views, viewOfComposeProject(p))
+				}
+				return printJSON(cmd.OutOrStdout(), views)
 			}
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 			fmt.Fprintln(w, "NAME\tSERVICES\tRUNNING")
@@ -221,12 +226,44 @@ func newComposeLsCmd(socketPath *string, outputFmt *string) *cobra.Command {
 				}
 				name := p.Name
 				if name == "" {
-					name = p.Project
+					// The key is a state file that no longer exists; its
+					// directory is the compose file's.
+					name = filepath.Dir(p.Project) + string(filepath.Separator)
 				}
 				fmt.Fprintf(w, "%s\t%d\t%s\n", termField(name), len(p.Services), strconv.Itoa(running))
 			}
 			return w.Flush()
 		},
+	}
+}
+
+// composeProjectView is what compose ls --output json prints of a project.
+// The daemon's key for a project is the path where earlier versions kept
+// its state file, which no longer exists: it is shown as the prefix of the
+// networks and volumes the project owns, beside the compose file.
+type composeProjectView struct {
+	// File is the compose file the project was brought up from; empty for
+	// a project an old version recorded without it.
+	File string `json:"file"`
+	// Dir is the compose file's directory.
+	Dir string `json:"dir"`
+	// ID is what the project's networks and volumes are named after.
+	ID       string               `json:"id"`
+	Services []api.ComposeService `json:"services"`
+	Volumes  []string             `json:"volumes,omitempty"`
+	Networks []string             `json:"networks,omitempty"`
+}
+
+func viewOfComposeProject(p api.ComposeProject) composeProjectView {
+	services := p.Services
+	if services == nil {
+		services = []api.ComposeService{}
+	}
+	return composeProjectView{
+		File:     p.Name,
+		Dir:      filepath.Dir(p.Project),
+		ID:       strings.TrimSuffix(compose.ScopePrefix(p.Project), "-"),
+		Services: services, Volumes: p.Volumes, Networks: p.Networks,
 	}
 }
 

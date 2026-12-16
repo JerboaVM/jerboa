@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
@@ -112,9 +113,13 @@ func newDNSResolveAllCmd(socketPath, outputFmt *string) *cobra.Command {
 // from the daemon, which stores VM names as their clients gave them.
 func printDNSRecords(out io.Writer, recs []api.DNSRecord) error {
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "NAME\tNETWORK\tIP\tVM")
+	fmt.Fprintln(w, "NAME\tALIASES\tNETWORK\tIP\tVM")
 	for _, rec := range recs {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", termField(rec.Name), termField(rec.Network), termField(rec.IP), termField(rec.VMID))
+		aliases := "-"
+		if len(rec.Aliases) > 0 {
+			aliases = strings.Join(rec.Aliases, ",")
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", termField(rec.Name), termField(aliases), termField(rec.Network), termField(rec.IP), termField(rec.VMID))
 	}
 	if err := w.Flush(); err != nil {
 		return fmt.Errorf("write dns records: %w", err)

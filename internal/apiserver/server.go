@@ -1927,7 +1927,7 @@ func (s *Server) handleDNSResolve(params json.RawMessage) (any, *api.RPCError) {
 	if err != nil {
 		return nil, &api.RPCError{Code: -32000, Message: err.Error()}
 	}
-	return api.DNSRecord{Name: rec.Name, Network: rec.Network, IP: rec.IP, VMID: rec.VMID}, nil
+	return api.DNSRecord{Name: rec.Name, Aliases: rec.Aliases, Network: rec.Network, IP: rec.IP, VMID: rec.VMID}, nil
 }
 
 func (s *Server) handleDNSList(params json.RawMessage) (any, *api.RPCError) {
@@ -1942,7 +1942,7 @@ func (s *Server) handleDNSList(params json.RawMessage) (any, *api.RPCError) {
 	recs := s.resolver.List(p.Network)
 	out := make([]api.DNSRecord, len(recs))
 	for i, rec := range recs {
-		out[i] = api.DNSRecord{Name: rec.Name, Network: rec.Network, IP: rec.IP, VMID: rec.VMID}
+		out[i] = api.DNSRecord{Name: rec.Name, Aliases: rec.Aliases, Network: rec.Network, IP: rec.IP, VMID: rec.VMID}
 	}
 	return out, nil
 }
@@ -1958,7 +1958,7 @@ func (s *Server) handleDNSResolveAll(params json.RawMessage) (any, *api.RPCError
 	}
 	out := make([]api.DNSRecord, len(recs))
 	for i, rec := range recs {
-		out[i] = api.DNSRecord{Name: rec.Name, Network: rec.Network, IP: rec.IP, VMID: rec.VMID}
+		out[i] = api.DNSRecord{Name: rec.Name, Aliases: rec.Aliases, Network: rec.Network, IP: rec.IP, VMID: rec.VMID}
 	}
 	return out, nil
 }

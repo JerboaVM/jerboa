@@ -620,13 +620,20 @@ func TestDaemonFault_ComposeLs(t *testing.T) {
 	require.NoError(t, res.err)
 	assert.Contains(t, res.stdout, "/a/compose.yaml")
 	assert.Regexp(t, `/a/compose.yaml\s+2\s+1`, res.stdout)
-	assert.Contains(t, res.stdout, "/b/.jerboa-compose-2.json", "a project without a name is shown by its identifier")
+	assert.Contains(t, res.stdout, filepath.FromSlash("/b")+string(filepath.Separator), "a project without a name is shown by its directory")
+	assert.NotContains(t, res.stdout, ".jerboa-compose-", "a state file that does not exist is shown")
 
 	res = fdRunHere(t, d.endpoint, "--output", "json", "compose", "ls")
 	require.NoError(t, res.err)
 	list, ok := fdRequireJSON(t, res).([]any)
 	require.True(t, ok)
 	require.Len(t, list, 2)
+	assert.NotContains(t, res.stdout, ".jerboa-compose-")
+	first, ok := list[0].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "/a/compose.yaml", first["file"])
+	assert.Equal(t, filepath.Dir("/a/.jerboa-compose-1.json"), first["dir"])
+	assert.Regexp(t, `^compose-[0-9a-f]+$`, first["id"])
 }
 
 // --- authentication and endpoint selection ---
@@ -929,4 +936,43 @@ func TestDaemonFault_VolumeListOddValues(t *testing.T) {
 	d.on("Volume.List", fdOK([]any{nil, map[string]any{"id": "data"}}))
 	res = fdRun(t, d.endpoint, "volume", "ls")
 	require.Nil(t, res.panicked, "a null entry in the daemon's list crashed the listing")
+}
+
+// volume ls and inspect print JSON as the other listings do, indented. The
+// disk path stays: scripts and the upgrade suite read it.
+func TestVolumeJSONIsIndented(t *testing.T) {
+	vol := map[string]any{"id": "data", "disk_path": "/var/lib/jerboa/volumes/data/disk.img", "size_bytes": 1 << 20, "created_at": "2026-01-02T03:04:05Z"}
+	d := fdNew(t).
+		on("Volume.List", fdOK([]any{vol})).
+		on("Volume.Get", fdOK(vol))
+	for _, args := range [][]string{{"--output", "json", "volume", "ls"}, {"volume", "inspect", "data"}} {
+		res := fdRun(t, d.endpoint, args...)
+		require.NoError(t, res.err)
+		fdRequireJSON(t, res)
+		assert.Contains(t, res.stdout, "\n  ", "the JSON is not indented: %s", res.stdout)
+		assert.Contains(t, res.stdout, `"id": "data"`)
+	}
+}
+
+// dns list shows the aliases each VM answers to, such as compose service
+// names, which dns resolve already resolves.
+func TestDNSListShowsAliases(t *testing.T) {
+	d := fdNew(t).on("DNS.List", fdOK([]api.DNSRecord{
+		{Name: "stack-web-1", Aliases: []string{"web"}, Network: "front", IP: "10.0.0.2", VMID: "vm-1"},
+		{Name: "db", Network: "front", IP: "10.0.0.3", VMID: "vm-2"},
+	}))
+	res := fdRun(t, d.endpoint, "dns", "list")
+	require.NoError(t, res.err)
+	assert.Contains(t, res.stdout, "ALIASES")
+	assert.Regexp(t, `stack-web-1\s+web\s+front`, res.stdout)
+	assert.Regexp(t, `db\s+-\s+front`, res.stdout)
+}
+
+// prune --dry-run -a asks the daemon once and prints its list once.
+func TestDaemonFault_PruneDryRunAllPrintsOneList(t *testing.T) {
+	d := fdNew(t).on("System.Prune", fdOK(fdPrunePreview()))
+	res := fdRun(t, d.endpoint, "system", "prune", "--dry-run", "-a")
+	require.NoError(t, res.err)
+	assert.Equal(t, 1, d.count("System.Prune"))
+	assert.Equal(t, 1, strings.Count(res.stdout+res.stderr, "Would reclaim"), res.stdout+res.stderr)
 }

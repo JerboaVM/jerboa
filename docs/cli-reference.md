@@ -122,7 +122,7 @@ Key flags:
 | `--health-check` | `tcp:PORT` or `http:PORT:/path`. Probed every 10 s with a 3 s timeout; 3 failures in a row mark the VM unhealthy. An HTTP probe is healthy on any 2xx or 3xx status and does not follow redirects: a redirect is the answer |
 | `--restart` | `never`, `on-failure`, `always[:max-retries]` |
 | `--pull` | When to pull the image from its registry: `missing` (default; only when the daemon does not store it), `always` (pull the tag again first) or `never` (run only a stored image) |
-| `--verify` | Signature verification mode: `off`, `warn`, `enforce` |
+| `--verify` | Signature verification mode: `off`, `warn`, `enforce`. An image signed with `jerboa sign` is checked against that signature; any other image pulled from a registry is checked against its Sigstore signatures as `jerboa pull --verify` checks them (the policy's rule, the remembered signer, else the registry's record of the publisher), which needs the registry to be reachable. `enforce` refuses an image that passes neither, and pulls a missing image only if it is signed; `warn` runs it with a warning. See [`jerboa verify`](#jerboa-verify-image) |
 | `--cpu-shares` | CPU weight of the VM's Spark process, 1-10000 (0 and larger values are refused). Linux: a cgroup v2 `cpu.weight`; macOS: process priority; Windows: refused |
 | `--memory-max` | Memory limit of the VM's Spark process. Linux: a cgroup v2 `memory.max`; macOS: the VM is stopped when its resident memory exceeds it (checked every 100 ms); Windows: refused |
 | `--emulate-x86` | Refused: Spark has no x86 emulation (`x86 emulation is not available`). An image runs only on a host of its own architecture |
@@ -476,10 +476,12 @@ that room is not stored; `--output json` gives both, `stored_size` and
 ### `jerboa rmi <ref>`
 
 Remove an image from the daemon store. Refused with an error if any VM (running
-or stopped) still references the image; remove those VMs first. This mirrors
-`docker rmi` and prevents leaving a VM pointing at a disk that no longer exists.
-Removing by digest removes all tags pointing to that image. Ambiguous digest
-prefixes are rejected.
+or stopped) still uses what would be removed: the tag it was run by, or the
+disk when no other tag keeps it; remove those VMs first. Removing another tag
+of the same disk is allowed. This mirrors `docker rmi` and prevents leaving a
+VM pointing at an image that no longer exists. Removing by digest removes all
+tags pointing to that image. A digest prefix that more than one image starts
+with is rejected as ambiguous.
 
 ### `jerboa sign <image>`
 
@@ -488,7 +490,14 @@ Resolve the image through the daemon and sign its disk digest with the default E
 ### `jerboa verify <image>`
 
 Resolve the image through the daemon, hash its actual disk contents, and verify the
-signature against that digest. `run --verify enforce` pins the verified digest:
+signature against that digest. This is the signature `jerboa sign` makes on
+this machine; images from a registry carry Sigstore signatures instead, which
+`jerboa pull` and `jerboa registry verify` check. `run --verify warn|enforce`
+accepts either: a `jerboa sign` signature of the disk, or, without one, the
+Sigstore signatures of the recipe the image was pulled from, checked against
+the registry as a `pull --verify` checks them (so an official `jerboa/` image
+must be signed by its publishing workflow). An image built locally and never
+pulled has only the first kind. `run --verify enforce` pins the verified digest:
 the VM runs the named tag, with that tag's own defaults, and the daemon refuses
 it if the tag no longer names the verified disk; the daemon verifies the
 bytes while writing its private boot copy and starts the VM only if the digest
@@ -542,13 +551,13 @@ Subcommands:
 | `pkg list` | List locally cached packages; with no `--source` it lists **both** the ops and jerboa sources (so `pkg create` packages are visible), `--source ops\|jerboa` filters to one |
 | `pkg search <query>` | Search remote index |
 | `pkg get <ref>` | Download package |
-| `pkg remove <ref>` | Remove cached package |
+| `pkg remove <ref>` | Remove cached package (every version without `:version`). A package downloaded for more than one platform needs `--platform` to say which variant goes |
 | `pkg create <name>[:version] <binary>` | Create a local package |
 | `pkg from-docker <name>[:version] <image>` | Extract a binary and libraries from a Docker image |
 | `pkg push <name>:<version> <index-url>` | Push a local package to a remote index |
-| `pkg load <package>` | Download a package, build an image from it, and run it in one step (`-d/--detach` runs in the background; `--raw` keeps terminal control sequences in the console output) |
+| `pkg load <package>` | Download a package, build an image from it, and run it in one step (`-d/--detach` runs in the background; `--raw` keeps terminal control sequences in the console output). The image is stored as `<name>:<version>` of the package |
 
-Supported package sources (`--source`, default `ops`):
+Supported package sources (`--source`, default `ops`; any other value is refused):
 
 - `ops` — the [nanovms/ops](https://ops.city) ecosystem at `repo.ops.city`;
   refs are `<namespace>/<name>:<version>` (e.g. `eyberg/postgresql:11.3.0`)
@@ -573,6 +582,12 @@ with it, and every version of each package it finds, newest first.
 - `--libs <path>` — additional library paths inside the container (repeatable).
 - `--platform` — the Docker platform to export (default: this host's, `linux/arm64` or `linux/amd64`).
 - `--description`, `--runtime` — metadata.
+
+`pkg from-docker` runs the `docker` CLI with your environment. The CLI finds
+its context (Docker Desktop, Colima, OrbStack, a remote host) in
+`$HOME/.docker`, so with `HOME` pointed elsewhere it cannot reach the daemon:
+set `DOCKER_CONFIG` to your Docker configuration directory, or `DOCKER_HOST`
+to the daemon's socket.
 
 ```sh
 # redis is a shell-launcher image, so name the real binary with --file.
@@ -613,6 +628,10 @@ are kept once each in the daemon's blob store (`~/.jerboa/blobs`). A recipe
 rebuilds the same disk byte-for-byte on any host, which is how registry pushes
 and pulls transfer images. `jerboa images inspect`
 shows the recipe digest and `jerboa images recipe <ref>` prints the recipe.
+Its `toolset` is `jerboa-disk/1` with `boot` and `kernel` set to the SHA-256 of
+no bytes (`sha256:e3b0c442…`): on purpose, since the image carries no kernel
+and the daemon boots it with its own (see the
+[registry protocol]({% link registry-protocol.md %}#objects)).
 `jerboa images sbom <ref>` prints the image's software bill of materials, a
 CycloneDX 1.6 document the build stores with the disk (see
 [What a build produces]({% link build-concepts.md %}#software-bill-of-materials)).
@@ -693,7 +712,9 @@ holds for every client of the daemon, not only the CLI.
 ### `jerboa dns resolve-all <name>`
 ### `jerboa dns list`
 
-Each DNS command accepts `--network` where relevant.
+Each DNS command accepts `--network` where relevant. `dns list` shows each
+running VM on a network with the other names it answers to (ALIASES, such as
+a compose service's name).
 
 ### Published ports on Linux
 
@@ -872,7 +893,9 @@ Volumes       3      2       1.2GB    80.0MB (6%)
 Build cache   418    260     900.0MB  310.0MB (34%)
 ```
 
-Snapshots are listed as a row of their own when the daemon keeps any. Sizes are what the files occupy on disk: a 10 GB volume holding 80 MB counts as 80 MB. Images are counted per stored disk, so two tags of the same build are one. An image counts as active while any VM, running or stopped, was created from it. Build cache written or reused in the last hour, and leftovers of an interrupted volume operation from the last hour, count toward the size but not toward what can be reclaimed: `jerboa system prune` leaves them for a build or operation that may still be running, so the reclaimable column is what a prune frees now.
+Snapshots are listed as a row of their own when the daemon keeps any. Sizes are what the files occupy on disk: a 10 GB volume holding 80 MB counts as 80 MB. Images are counted per stored disk, so two tags of the same build are one. An image counts as active while any VM, running or stopped, was created from it. Build cache written or reused in the last hour, and leftovers of an interrupted volume operation from the last hour, count toward the size but not toward what can be reclaimed: `jerboa system prune` leaves them for a build or operation that may still be running.
+
+RECLAIMABLE is what nothing uses now, which is not all what a plain `jerboa system prune` removes: unused images that still have a name need `--all`, and unmounted volumes need `--volumes`. A plain prune frees the reclaimable build cache, boot disks of VMs that are gone and images left without a name; `jerboa system prune --all --volumes` frees the whole column.
 
 ### `jerboa system prune`
 

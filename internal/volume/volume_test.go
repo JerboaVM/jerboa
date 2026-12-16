@@ -3,6 +3,7 @@ package volume
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -181,4 +182,19 @@ func TestGetMissingVolumeHidesThePath(t *testing.T) {
 	_, err = s.Get("nope")
 	require.EqualError(t, err, `volume "nope" not found`)
 	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+// A new volume's disk is readable and writable by the daemon's user only,
+// whatever the umask lets through.
+func TestStore_Create_disk_is_private(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows keeps no permission bits but read-only")
+	}
+	store, err := NewStore(t.TempDir())
+	require.NoError(t, err)
+	v, err := store.Create("data", 1<<20)
+	require.NoError(t, err)
+	info, err := os.Stat(v.DiskPath)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 }

@@ -27,3 +27,40 @@ func TestSnapshotRestoreDiscardVolumeChanges(t *testing.T) {
 	d.params("VM.SnapshotRestore", 1, &p)
 	require.Equal(t, api.SnapshotParams{ID: "vm-1", Name: "snap", DiscardVolumeChanges: true}, p)
 }
+
+// snapshot ls shows sizes as other listings do and the VM by its name when
+// it has one.
+func TestSnapshotListIsReadable(t *testing.T) {
+	d := fdNew(t).on("Snapshot.List", fdOK([]api.SnapshotInfo{
+		{Name: "s1", VMID: "0123456789ab", VMName: "web", SizeBytes: 3 << 20},
+		{Name: "s2", VMID: "ba9876543210", SizeBytes: 512},
+	}))
+	res := fdRun(t, d.endpoint, "snapshot", "ls")
+	require.NoError(t, res.err)
+	require.Regexp(t, `s1\s+web\s+.*3\.0M`, res.stdout)
+	require.Regexp(t, `s2\s+ba9876543210\s+`, res.stdout)
+	require.NotContains(t, res.stdout, "3145728")
+}
+
+// snapshot create says it is capturing only once the capture can start: a
+// bad name or a VM that is not running is refused first.
+func TestSnapshotCreateChecksBeforeCapturing(t *testing.T) {
+	d := fdNew(t).
+		on("VM.Get", fdOK(api.VMInfo{ID: "vm-1", State: "stopped"})).
+		on("VM.SnapshotCreate", fdOK(api.SnapshotInfo{Name: "snap"}))
+	res := fdRun(t, d.endpoint, "snapshot", "create", "vm-1", "Bad Name")
+	fdRequireCleanFailure(t, res, "invalid")
+	require.NotContains(t, res.stderr, "Capturing")
+	res = fdRun(t, d.endpoint, "snapshot", "create", "vm-1", "snap")
+	fdRequireCleanFailure(t, res, "VM vm-1 is stopped")
+	require.NotContains(t, res.stderr, "Capturing")
+	require.Zero(t, d.count("VM.SnapshotCreate"))
+
+	d = fdNew(t).
+		on("VM.Get", fdOK(api.VMInfo{ID: "vm-1", State: "running"})).
+		on("VM.SnapshotCreate", fdOK(api.SnapshotInfo{Name: "snap", VMID: "vm-1", SizeBytes: 2 << 20}))
+	res = fdRun(t, d.endpoint, "snapshot", "create", "vm-1", "snap")
+	require.NoError(t, res.err)
+	require.Contains(t, res.stderr, "Capturing snapshot snap")
+	require.Contains(t, res.stdout, "created snap (2.0M) from VM vm-1")
+}

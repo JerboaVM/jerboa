@@ -535,7 +535,7 @@ func (o *Orchestrator) describe(ctx context.Context, state State) api.ComposePro
 }
 
 // Replaced records that the daemon replaced the VM oldID with newID, as
-// `jerboa start` does to boot a stopped VM: the project whose service
+// VM.Start does to boot a stopped VM: the project whose service
 // recorded oldID records newID. A VM no project records is no error. The
 // project is claimed as for up and down, so ErrBusy is returned while one
 // of those runs.

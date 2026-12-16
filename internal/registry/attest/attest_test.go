@@ -542,3 +542,21 @@ func TestSignersConcurrentRemembersOfOneRepositoryKeepTheFirst(t *testing.T) {
 	require.True(t, ok)
 	require.NoError(t, stale[1-winner].Remember(ref, ids[1-winner]), "after forget, another signer can be remembered")
 }
+
+// Attestations of one image that fail a check for the same reason (its
+// provenance and its SBOM signed by another workflow) state that reason
+// once, on one line.
+func TestVerifyStatesEachCauseOnce(t *testing.T) {
+	vs := virtualSigstore(t)
+	a, err := vs.Attest(workflow, GitHubIssuer, statement(t, subject))
+	require.NoError(t, err)
+	b, err := vs.Attest(workflow, GitHubIssuer, statement(t, subject))
+	require.NoError(t, err)
+	identity, err := ParseIdentity("foo/bar")
+	require.NoError(t, err)
+	_, err = Verify(vs, testName, subject, identity, []verify.SignedEntity{a, b})
+	require.Error(t, err)
+	msg := err.Error()
+	require.NotContains(t, msg, "\n")
+	require.Equal(t, 1, strings.Count(msg, "expected SAN value"), msg)
+}

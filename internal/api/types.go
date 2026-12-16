@@ -321,10 +321,13 @@ type DNSResolveParams struct {
 
 // DNSRecord is the serialisable representation of an internal DNS record.
 type DNSRecord struct {
-	Name    string `json:"name"`
-	Network string `json:"network"`
-	IP      string `json:"ip"`
-	VMID    string `json:"vm_id"`
+	Name string `json:"name"`
+	// Aliases are the other names the VM answers to on its network, such
+	// as a compose service's name.
+	Aliases []string `json:"aliases,omitempty"`
+	Network string   `json:"network"`
+	IP      string   `json:"ip"`
+	VMID    string   `json:"vm_id"`
 }
 
 // VMStatsResponse carries runtime resource usage for a VM.

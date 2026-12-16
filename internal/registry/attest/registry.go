@@ -2,7 +2,6 @@ package attest
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/AitorConS/jerboa/internal/naming"
@@ -132,7 +131,7 @@ func (c Checks) verifyListed(trusted root.TrustedMaterial, name, subject string,
 		out = append(out, res...)
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("no attestation of %s is signed by the workflow that uploaded it: %w", subject, errors.Join(errs...))
+		return nil, fmt.Errorf("no attestation of %s is signed by the workflow that uploaded it: %w", subject, joinDistinct(errs))
 	}
 	return out, nil
 }
