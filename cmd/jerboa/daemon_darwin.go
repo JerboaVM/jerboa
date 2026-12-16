@@ -2,10 +2,13 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/xml"
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"time"
@@ -17,7 +20,80 @@ import (
 	hypervisorpkg "github.com/AitorConS/jerboa/internal/hypervisor"
 )
 
+// nativeService is the launchd label of the daemon of the account's own home,
+// which Jerboa Desktop manages too.
 const nativeService = "dev.jerboa.daemon"
+
+// accountHome is the home directory of the account in the user database,
+// which launchd gives its jobs whatever HOME the caller has; tests replace it.
+var accountHome = func() (string, error) {
+	u, err := user.Current()
+	if err != nil {
+		return "", fmt.Errorf("look up the current user: %w", err)
+	}
+	return u.HomeDir, nil
+}
+
+// sameDir reports whether a and b name the same directory, following
+// symbolic links (/var and /private/var on macOS).
+func sameDir(a, b string) bool {
+	if ra, err := filepath.EvalSymlinks(a); err == nil {
+		a = ra
+	}
+	if rb, err := filepath.EvalSymlinks(b); err == nil {
+		b = rb
+	}
+	return filepath.Clean(a) == filepath.Clean(b)
+}
+
+// nativeLabel is the launchd label of the daemon whose data lives under home.
+// The account's own home keeps nativeService; any other HOME (a sandbox, CI,
+// a test) gets a label of its own, so starting or stopping it never touches
+// the user's daemon.
+func nativeLabel(home string) (string, error) {
+	acct, err := accountHome()
+	if err != nil {
+		return "", fmt.Errorf("find the account's home directory: %w", err)
+	}
+	if acct != "" && sameDir(home, acct) {
+		return nativeService, nil
+	}
+	abs, err := filepath.Abs(home)
+	if err != nil {
+		return "", fmt.Errorf("home directory %s: %w", home, err)
+	}
+	sum := sha256.Sum256([]byte(filepath.Clean(abs)))
+	return nativeService + ".home-" + hex.EncodeToString(sum[:6]), nil
+}
+
+// launchdJob is what the plist of the managed daemon says.
+type launchdJob struct {
+	label    string
+	bin      string
+	endpoint string
+	home     string
+	// args follow --host: Spark and observability flags, as plist strings.
+	args     string
+	token    string
+	obsToken string
+	log      string
+}
+
+// plist renders the launchd job. HOME is set explicitly: launchd starts jobs
+// with the account's home, and jerboad keeps its store, signing policy and
+// socket under $HOME/.jerboa, so without it a daemon started with another
+// HOME would use the user's real data.
+func (j launchdJob) plist() string {
+	obsEnv := ""
+	if j.obsToken != "" {
+		obsEnv = "<key>JERBOA_OBSERVABILITY_TOKEN</key><string>" + xmlText(j.obsToken) + "</string>"
+	}
+	return `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>
+ <key>Label</key><string>` + xmlText(j.label) + `</string>
+ <key>ProgramArguments</key><array><string>` + xmlText(j.bin) + `</string><string>--host</string><string>` + xmlText(j.endpoint) + `</string>` + j.args + `</array>
+ <key>EnvironmentVariables</key><dict><key>HOME</key><string>` + xmlText(j.home) + `</string><key>JERBOA_AUTH_TOKEN</key><string>` + xmlText(j.token) + `</string>` + obsEnv + `<key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
+ <key>RunAtLoad</key><true/><key>StandardOutPath</key><string>` + xmlText(j.log) + `</string><key>StandardErrorPath</key><string>` + xmlText(j.log) + `</string></dict></plist>`
+}
 
 func nativeDomain() string { return "gui/" + strconv.Itoa(os.Getuid()) }
 
@@ -42,20 +118,25 @@ func nativeDaemonCommand(cmd *cobra.Command, action string, opts daemonOpts) err
 	if endpoint != config.DefaultEndpoint() {
 		return fmt.Errorf("native daemon lifecycle requires the default local socket; unset JERBOA_HOST and daemon.endpoint")
 	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("find the home directory: %w", err)
+	}
+	label, err := nativeLabel(home)
+	if err != nil {
+		return err
+	}
+	service := nativeDomain() + "/" + label
 	if action == "stop" || action == "restart" {
 		// Only stop the named launchd service; never signal a PID from a stale file.
-		if exec.CommandContext(cmd.Context(), "/bin/launchctl", "print", nativeDomain()+"/"+nativeService).Run() == nil {
-			if out, err := exec.CommandContext(cmd.Context(), "/bin/launchctl", "bootout", nativeDomain()+"/"+nativeService).CombinedOutput(); err != nil {
+		if exec.CommandContext(cmd.Context(), "/bin/launchctl", "print", service).Run() == nil {
+			if out, err := exec.CommandContext(cmd.Context(), "/bin/launchctl", "bootout", service).CombinedOutput(); err != nil {
 				return fmt.Errorf("stop native daemon: %w: %s", err, out)
 			}
 		}
 		if action == "stop" {
 			return nil
 		}
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return err
 	}
 	dir := filepath.Join(home, ".jerboa")
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -93,11 +174,6 @@ func nativeDaemonCommand(cmd *cobra.Command, action string, opts daemonOpts) err
 			return err
 		}
 	}
-	obsEnv := ""
-	if cfg.Daemon.ObservabilityToken != "" {
-		obsEnv = "<key>JERBOA_OBSERVABILITY_TOKEN</key><string>" + xmlText(cfg.Daemon.ObservabilityToken) + "</string>"
-	}
-
 	token := config.ResolveToken()
 	if token == "" {
 		token, err = daemonfile.LoadOrCreateToken(daemonJSONPath())
@@ -128,12 +204,11 @@ func nativeDaemonCommand(cmd *cobra.Command, action string, opts daemonOpts) err
 		return err
 	}
 	log := filepath.Join(dir, "jerboad.log")
-	plist := `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>
- <key>Label</key><string>` + nativeService + `</string>
- <key>ProgramArguments</key><array><string>` + xmlText(bin) + `</string><string>--host</string><string>` + xmlText(endpoint) + `</string>` + sparkArgs + observabilityArgs + `</array>
- <key>EnvironmentVariables</key><dict><key>JERBOA_AUTH_TOKEN</key><string>` + xmlText(token) + `</string>` + obsEnv + `<key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
- <key>RunAtLoad</key><true/><key>StandardOutPath</key><string>` + xmlText(log) + `</string><key>StandardErrorPath</key><string>` + xmlText(log) + `</string></dict></plist>`
-	plistPath := filepath.Join(dir, nativeService+".plist")
+	plist := launchdJob{
+		label: label, bin: bin, endpoint: endpoint, home: home,
+		args: sparkArgs + observabilityArgs, token: token, obsToken: cfg.Daemon.ObservabilityToken, log: log,
+	}.plist()
+	plistPath := filepath.Join(dir, label+".plist")
 	if err := os.WriteFile(plistPath, []byte(plist), 0600); err != nil {
 		return err
 	}
@@ -141,8 +216,8 @@ func nativeDaemonCommand(cmd *cobra.Command, action string, opts daemonOpts) err
 		return err
 	}
 	// Replace a registered but dead service left by a failed start.
-	if exec.CommandContext(cmd.Context(), "/bin/launchctl", "print", nativeDomain()+"/"+nativeService).Run() == nil {
-		if out, err := exec.CommandContext(cmd.Context(), "/bin/launchctl", "bootout", nativeDomain()+"/"+nativeService).CombinedOutput(); err != nil {
+	if exec.CommandContext(cmd.Context(), "/bin/launchctl", "print", service).Run() == nil {
+		if out, err := exec.CommandContext(cmd.Context(), "/bin/launchctl", "bootout", service).CombinedOutput(); err != nil {
 			return fmt.Errorf("replace native service: %w: %s", err, out)
 		}
 	}
