@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -104,4 +105,29 @@ func TestHealthChecksAnswerForTheGuest(t *testing.T) {
 			e.stopAndRemove(id)
 		}
 	}
+}
+
+// TestRestartKeepsTheVMID crashes a guest under --restart on-failure: the
+// daemon brings it back as the same VM, under the same ID and name, as a
+// container keeps its ID across restarts.
+func TestRestartKeepsTheVMID(t *testing.T) {
+	e := newEnv(t)
+	e.buildProbe()
+	netName, _ := e.network()
+	g := e.startGuest(guestOpts{name: "crashy", network: netName, args: []string{"--restart", "on-failure:3"}})
+	g.get("/exit?code=3")
+	require.Eventually(t, func() bool {
+		var info struct {
+			RestartCount int `json:"restart_count"`
+		}
+		res := e.run("inspect", g.id)
+		return res.code == 0 && json.Unmarshal([]byte(res.stdout), &info) == nil && info.RestartCount == 1
+	}, 2*time.Minute, 300*time.Millisecond, "VM %s was not restarted under its ID", g.id)
+	g.waitReady()
+	rows := e.ps()
+	require.Len(t, rows, 1, "a restart must not leave a second VM: %+v", rows)
+	require.Equal(t, g.id, rows[0].ID)
+	require.Equal(t, "crashy", rows[0].Name)
+	require.Equal(t, "running", rows[0].State)
+	require.Contains(t, e.logs(g.id), "PROBE_JOURNAL", "the console of both runs stays under the one ID")
 }

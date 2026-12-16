@@ -15,23 +15,28 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// vmmGrandchild returns the deepest spark --vmm-child under the supervisor
-// of VM id: on Linux the VMM in Spark's sandbox, under its relay.
-func (e *env) vmmGrandchild(id string) int {
+// vmmChain returns the relay and the VMM of VM id: the spark --vmm-child
+// under its supervisor and the spark --vmm-child under that one. Spark puts
+// a relay outside its sandbox whenever the VM is on a Jerboa network.
+func (e *env) vmmChain(id string) (relay, vmm int) {
 	e.t.Helper()
-	var found int
 	require.Eventuallyf(e.t, func() bool {
 		sup := vmmPIDs(id)
 		if len(sup) == 0 {
 			return false
 		}
-		found = deepestVMMChild(sup[0])
-		return found != 0
-	}, 30*time.Second, 100*time.Millisecond, "VM %s has no spark --vmm-child below its supervisor", id)
-	return found
+		relay = vmmChildOf(sup[0])
+		vmm = vmmChildOf(relay)
+		return relay != 0 && vmm != 0
+	}, 30*time.Second, 100*time.Millisecond, "VM %s has no relay and VMM below its supervisor", id)
+	return relay, vmm
 }
 
-func deepestVMMChild(pid int) int {
+// vmmChildOf returns a child of pid started as spark --vmm-child, or 0.
+func vmmChildOf(pid int) int {
+	if pid == 0 {
+		return 0
+	}
 	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/task/%d/children", pid, pid))
 	if err != nil {
 		return 0
@@ -41,9 +46,6 @@ func deepestVMMChild(pid int) int {
 		if err != nil {
 			continue
 		}
-		if deeper := deepestVMMChild(child); deeper != 0 {
-			return deeper
-		}
 		cmdline, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", child))
 		if strings.Contains(string(cmdline), "--vmm-child") {
 			return child
@@ -52,31 +54,39 @@ func deepestVMMChild(pid int) int {
 	return 0
 }
 
-// TestVMMDeathWithoutNetworkIsNoticed kills the VMM of a VM without a
-// network, which leaves Spark's relay process running: the daemon must still
-// see the VM end, `run --attach` must exit with a failure, and --restart
-// on-failure must bring the VM back under its ID.
-func TestVMMDeathWithoutNetworkIsNoticed(t *testing.T) {
+// killVMMBehindAFrozenRelay kills the VMM of VM id while its relay cannot
+// notice (stopped), which is what a relay that outlives its VMM looks like
+// to the daemon: the supervisor goes on reporting the guest running.
+func (e *env) killVMMBehindAFrozenRelay(id string) {
+	e.t.Helper()
+	relay, vmm := e.vmmChain(id)
+	require.NoError(e.t, freezePID(relay))
+	e.t.Cleanup(func() { _ = killPID(relay) }) // if the daemon did not end it
+	require.NoError(e.t, killPID(vmm))
+}
+
+// TestVMMDeathBehindTheSupervisorIsNoticed kills a VM's VMM where its
+// supervisor does not see it: the daemon must still see the VM end,
+// `run --attach` must exit with a failure, and --restart on-failure must
+// bring the VM back under its ID.
+func TestVMMDeathBehindTheSupervisorIsNoticed(t *testing.T) {
 	e := newEnv(t)
 	e.buildProbe()
+	netName, _ := e.network()
 
 	t.Run("attached", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
-		cmd := e.command(ctx, "run", "probe", "--network", "none", "--attach", "--name", "attached-none")
+		cmd := e.command(ctx, "run", "probe", "--network", netName, "--attach", "--name", "attached")
 		var out syncBuffer
 		cmd.Stdout, cmd.Stderr = &out, &out
 		require.NoError(t, cmd.Start())
 		done := make(chan error, 1)
 		go func() { done <- cmd.Wait() }()
-		require.Eventually(t, func() bool { return e.vmState("attached-none") == "running" }, time.Minute, 200*time.Millisecond)
-		for _, v := range e.ps() {
-			if v.Name == "attached-none" {
-				e.vmIDs[v.ID] = true
-			}
-		}
-		id := e.psID("attached-none")
-		require.NoError(t, killPID(e.vmmGrandchild(id)))
+		require.Eventually(t, func() bool { return e.vmState("attached") == "running" }, time.Minute, 200*time.Millisecond)
+		id := e.psID("attached")
+		e.vmIDs[id] = true
+		e.killVMMBehindAFrozenRelay(id)
 		select {
 		case err := <-done:
 			var exitErr *exec.ExitError
@@ -90,14 +100,14 @@ func TestVMMDeathWithoutNetworkIsNoticed(t *testing.T) {
 	})
 
 	t.Run("restart on failure", func(t *testing.T) {
-		id := strings.TrimSpace(e.ok("run", "probe", "--network", "none", "--name", "restart-none", "--restart", "on-failure:2"))
+		id := strings.TrimSpace(e.ok("run", "probe", "--network", netName, "--name", "restarted", "--restart", "on-failure:2"))
 		e.vmIDs[id] = true
 		e.waitState(id, "running", time.Minute)
-		first := e.vmmGrandchild(id)
-		require.NoError(t, killPID(first))
+		first := vmmPIDs(id)
+		e.killVMMBehindAFrozenRelay(id)
 		require.Eventuallyf(t, func() bool {
-			pids := vmmPIDs(id)
-			return e.vmState(id) == "running" && len(pids) == 1 && deepestVMMChild(pids[0]) != 0 && deepestVMMChild(pids[0]) != first
+			now := vmmPIDs(id)
+			return e.vmState(id) == "running" && len(now) == 1 && len(first) == 1 && now[0] != first[0]
 		}, 2*time.Minute, 300*time.Millisecond, "the VM was not restarted under its ID %s", id)
 	})
 }
