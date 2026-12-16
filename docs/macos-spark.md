@@ -218,9 +218,12 @@ Service DNS is answered locally. Access through the network gateway to the
 host is translated to `127.0.0.1`, so authorize that address and the required
 port explicitly. Granting DNS does not authorize TCP/UDP to resolved addresses.
 
-Shared networking requires version 1 hardened mode. It rejects development
-mode, unknown policy fields and manually supplied `listeners`; publish host
-listeners using port mappings. Jerboa gives the VMM only the exact private
+The daemon checks the policy when it starts and refuses to start, saying why,
+unless it is version 1 in hardened mode (or with no `mode`), has no fields
+other than `version`, `mode`, `egress`, `dns` and `public_egress`, and has at
+most 64 well-formed `egress` rules; these rules hold for VMs on a network and
+on none. Manually supplied `listeners` are refused: publish host listeners
+using port mappings, which Jerboa adds to `security.listeners` itself. Jerboa gives the VMM only the exact private
 Unix socket capability. Seatbelt remains enabled in the VMM and broker;
 Internet sockets are owned by the policy-enforcing daemon.
 
