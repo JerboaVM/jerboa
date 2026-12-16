@@ -113,6 +113,8 @@ jerboa registry verify aitorcons/web:v1
 jerboa registry verify aitorcons/web:v1 --identity aitorcons/web/.github/workflows/release.yml@refs/heads/main
 ```
 
+`jerboa run --verify enforce` (or `warn`) runs the same check on an image already pulled: it verifies the Sigstore signatures of the recipe the image was pulled from, with the policy's rule and the remembered signer, and runs the VM only on the disk that recipe names. It needs the registry to be reachable. An image signed locally with `jerboa sign` is checked against that signature instead.
+
 The identity is a GitHub repository (`owner/repo`), optionally narrowed to a workflow (`owner/repo/.github/workflows/release.yml`) and a ref (`…@refs/heads/main`). To pin a namespace's signer up front, add a rule to `~/.jerboa/policy.json`:
 
 ```json

@@ -45,7 +45,7 @@ func TestSystemDF_EndToEnd(t *testing.T) {
 	assert.Contains(t, out, "TYPE")
 	assert.Contains(t, out, "Images")
 	assert.Contains(t, out, "Volumes")
-	assert.Contains(t, out, "can be reclaimed with `jerboa system prune`")
+	assert.Contains(t, out, "is unused: `jerboa system prune --all --volumes` frees it")
 
 	var df api.SystemDF
 	require.NoError(t, json.Unmarshal([]byte(execRoot(t, socketPath, storePath, "--output", "json", "system", "df")), &df))

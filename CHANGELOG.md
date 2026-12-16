@@ -183,6 +183,50 @@ upgraded in place: their history is in the git history of this file.
   another one, for a daemon that runs as a different user. Without a home
   directory or with a relative signing directory, push and pull are
   disabled.
+- **`run --verify` checks the Sigstore signatures of pulled images.**
+  `jerboa run --verify enforce` (and `warn`) accepted only a signature made
+  with `jerboa sign`, so official images signed in CI failed with `no
+  signature found`. Without such a signature it now checks the Sigstore
+  signatures of the recipe the image was pulled from, as `jerboa pull
+  --verify` does (the policy's rule, the remembered signer, else the
+  registry's record of the publisher), and runs the VM only on the disk that
+  recipe names. Under `enforce`, a missing image is pulled only if it is
+  signed.
+- **Pull and registry messages.** A pull the daemon's own signature check
+  refuses fails at `Checking signatures in the daemon`, not at the download;
+  a signature failure states each cause once, on one line; `jerboa registry
+  signers --output json` prints JSON.
+- **Flags checked before the work.** `jerboa build` refuses a bad
+  `--size-report` or `--lang` before building; `snapshot create` checks the
+  name and that the VM is running before it says it is capturing; `registry
+  repo rm` checks the login before asking to confirm, and an answer of no
+  exits with an error; `registry repo edit` refuses more than three
+  categories before asking for a login; `pkg` commands refuse a `--source`
+  other than `ops` or `jerboa`.
+- **`volume create --size 0` is refused** instead of creating a 1 GiB
+  volume, and new volume disks are created with mode `0600`.
+- **Readable listings.** `snapshot ls` shows sizes like other listings and
+  the VM by its name; `volume ls` and `volume inspect` print indented JSON;
+  `compose ls --output json` shows the
+  compose file, its directory and the `compose-<hash>` id instead of a state
+  file that no longer exists; `dns list` shows the aliases a VM answers to,
+  such as compose service names.
+- **`rmi` of a tag another tag keeps** is allowed while a VM runs the other
+  tag, and a digest prefix that names several images is reported as
+  ambiguous instead of not found.
+- **`pkg remove` and `pkg load`.** `pkg remove` without `--platform` no
+  longer removes every platform of a package downloaded for several (it asks
+  which); `pkg load` stores its image as the package's `name:version`
+  instead of always `pkg-load:latest`.
+- **`logout` without a session** writes no credentials file.
+- **`pkg from-docker` explains a docker CLI that cannot reach its daemon**
+  (its context is read from `$HOME/.docker`: set `DOCKER_CONFIG` or
+  `DOCKER_HOST` when `HOME` points elsewhere).
+- **`system df`** says which prune flags free its RECLAIMABLE column.
+- **Docs.** The nginx host-folder example serves `/etc/nginx/html`;
+  `compose.md` no longer mentions a `jerboa start` command; host folders
+  document the links a VM can create in a shared folder; `images recipe`
+  explains the empty-digest `boot` and `kernel`.
 
 ## [0.1.1] - 2026-12-13
 

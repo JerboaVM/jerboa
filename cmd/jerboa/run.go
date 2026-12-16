@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
-	"log"
 	"math"
 	"net"
 	"os"
@@ -16,8 +15,10 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/AitorConS/jerboa/internal/api"
+	"github.com/AitorConS/jerboa/internal/image"
 	"github.com/AitorConS/jerboa/internal/naming"
 	"github.com/AitorConS/jerboa/internal/netconst"
+	"github.com/AitorConS/jerboa/internal/registry/recipe"
 	"github.com/AitorConS/jerboa/internal/signing"
 )
 
@@ -222,7 +223,7 @@ func newRunCmd(socketPath *string) *cobra.Command {
 			// daemon asked for the image, and pulls it when it is missing.
 			storedDigest := ""
 			if imageRef != "" {
-				imageRef, storedDigest, err = ensureImage(cmd, *socketPath, imageRef, pullPolicy)
+				imageRef, storedDigest, err = ensureImage(cmd, *socketPath, imageRef, pullPolicy, isEnforce(verify))
 				if err != nil {
 					return fmt.Errorf("run: %w", err)
 				}
@@ -306,7 +307,7 @@ func newRunCmd(socketPath *string) *cobra.Command {
 	cmd.Flags().BoolVar(&emulateX86, "emulate-x86", false, "emulate an x86 image (not available: Spark runs only guests of the host's architecture)")
 	cmd.Flags().StringVar(&healthCheck, "health-check", "", "health check: tcp:PORT or http:PORT:/path")
 	cmd.Flags().StringVar(&restart, "restart", "", "restart policy: never, on-failure, always[:max-retries]")
-	cmd.Flags().StringVar(&verify, "verify", "off", "image signature verification: off, warn, enforce")
+	cmd.Flags().StringVar(&verify, "verify", "off", "image signature verification: off, warn, enforce (a jerboa sign signature, else the Sigstore signatures of a pulled image, checked as jerboa pull --verify checks them)")
 	cmd.Flags().StringVar(&pullPolicy, "pull", pullMissing, "pull the image from its registry: missing (when it is not stored here), always, or never")
 	cmd.Flags().Uint64Var(&cpuShares, "cpu-shares", 0, "CPU weight (1-10000; Linux cgroup, macOS scheduler priority)")
 	cmd.Flags().StringVar(&memoryMax, "memory-max", "", "memory limit (e.g. 512M; Linux hard limit, macOS RSS watchdog)")
@@ -475,7 +476,7 @@ func verifyImageSignature(cmd *cobra.Command, endpoint *string, imageRef, digest
 			if policy == signing.VerifyEnforce {
 				return fmt.Errorf("run: verify: %w", err)
 			}
-			log.Printf("warning: verify: %v", err)
+			fmt.Fprintf(cmd.ErrOrStderr(), "warning: verify: %v\n", err)
 			return nil
 		}
 	}
@@ -485,24 +486,67 @@ func verifyImageSignature(cmd *cobra.Command, endpoint *string, imageRef, digest
 		if policy == signing.VerifyEnforce {
 			return fmt.Errorf("run: verify: open signing store: %w", err)
 		}
-		log.Printf("warning: verify: open signing store: %v", err)
+		fmt.Fprintf(cmd.ErrOrStderr(), "warning: verify: open signing store: %v\n", err)
 		return nil
 	}
 
+	// A signature made here with jerboa sign is checked first; without
+	// one, the Sigstore signatures a registry holds for the recipe the
+	// image was pulled from, as jerboa pull checks them.
 	sig, verifyErr := sigStore.VerifyDigest(digest)
-	if policy == signing.VerifyWarn {
-		if verifyErr != nil {
-			log.Printf("warning: verify: %v", verifyErr)
-		} else if sig == nil {
-			log.Printf("warning: no signature found for %s", imageRef)
-		}
-		return nil
+	if verifyErr == nil && sig == nil {
+		verifyErr = verifyPulledSignature(cmd, *endpoint, imageRef, digest)
 	}
 	if verifyErr != nil {
+		if policy == signing.VerifyWarn {
+			fmt.Fprintf(cmd.ErrOrStderr(), "warning: verify: %v\n", verifyErr)
+			return nil
+		}
 		return fmt.Errorf("run: verify: %w", verifyErr)
 	}
-	if sig == nil {
-		return fmt.Errorf("run: verify: no signature found for %s", imageRef)
+	return nil
+}
+
+// verifyPulledSignature checks the Sigstore signatures of the stored image
+// imageRef, whose disk is digest, against the registry it was pulled from:
+// the policy's rule, the remembered signer, else the registry's record of
+// its publisher (see attest.Store.VerifyStored). The signatures are of the
+// image's recipe, so the recipe the daemon holds must be the one whose
+// digest is recorded for the image and must name digest as its disk.
+func verifyPulledSignature(cmd *cobra.Command, endpoint, imageRef, digest string) error {
+	notSigned := fmt.Errorf("no signature found for %s: it has no signature from jerboa sign", imageRef)
+	ref, err := naming.ParseImageReference(imageRef)
+	if err != nil {
+		return fmt.Errorf("%w, and it is not a registry image (namespace/repository[:tag]) whose Sigstore signatures can be checked", notSigned)
+	}
+	c, err := api.Dial(endpoint)
+	if err != nil {
+		return fmt.Errorf("connect to daemon: %w", err)
+	}
+	defer func() { _ = c.Close() }()
+	m, err := c.ImageGet(cmd.Context(), imageRef)
+	if err != nil {
+		return err
+	}
+	if m.Recipe == "" {
+		return fmt.Errorf("%w, and it was not pulled from a registry, so it has no Sigstore signatures", notSigned)
+	}
+	data, err := c.ImageRecipe(cmd.Context(), imageRef)
+	if err != nil {
+		return fmt.Errorf("read the recipe of %s: %w", imageRef, err)
+	}
+	r, err := recipe.Parse(data)
+	if err != nil {
+		return fmt.Errorf("the recipe of %s: %w", imageRef, err)
+	}
+	if got := image.DigestSHA256(data); got != m.Recipe {
+		return fmt.Errorf("the daemon holds recipe %s for %s, not %s", got, imageRef, m.Recipe)
+	}
+	if r.DiskDigest != digest {
+		return fmt.Errorf("the recipe of %s names disk %s, not %s", imageRef, r.DiskDigest, digest)
+	}
+	if _, err := signingStore().VerifyStored(cmd.Context(), ref, m.Recipe); err != nil {
+		return err
 	}
 	return nil
 }
@@ -558,7 +602,7 @@ const (
 // (empty with --pull never). A name that is not a registry reference
 // (namespace/repository) can only be a local image. Any other failure to
 // look the image up ends the run there.
-func ensureImage(cmd *cobra.Command, endpoint, ref, policy string) (string, string, error) {
+func ensureImage(cmd *cobra.Command, endpoint, ref, policy string, requireSigned bool) (string, string, error) {
 	if policy == pullNever {
 		return ref, "", nil
 	}
@@ -588,11 +632,20 @@ func ensureImage(cmd *cobra.Command, endpoint, ref, policy string) (string, stri
 		}
 		return "", "", fmt.Errorf("image %s is not stored here, and it is not a registry reference to pull (namespace/repository[:tag]): build it with jerboa build, or check the name with jerboa images", ref)
 	}
-	res, err := pullImage(cmd, endpoint, ref, pullOptions{})
+	// Under --verify enforce an unsigned image is refused before it is
+	// downloaded, as jerboa pull --verify refuses it.
+	res, err := pullImage(cmd, endpoint, ref, pullOptions{verify: requireSigned})
 	if err != nil {
 		return "", "", fmt.Errorf("pull %s: %w", ref, err)
 	}
 	return res.Image.Name + ":" + res.Image.Tag, res.Image.DiskDigest, nil
+}
+
+// isEnforce reports whether --verify is enforce; checkImageFlags has
+// already refused a value that does not parse.
+func isEnforce(verify string) bool {
+	p, err := signing.ParseVerifyPolicy(verify)
+	return err == nil && p == signing.VerifyEnforce
 }
 
 // checkImageFlags checks --verify and --pull, which need nothing from the

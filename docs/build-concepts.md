@@ -555,7 +555,7 @@ A folder of this machine reaches a VM in one of two ways.
 **Live, as a Docker bind mount: `-v DIR:/path[:ro]`.**
 
 ```sh
-jerboa run jerboa/nginx -v ./site:/usr/share/nginx/html:ro -p 8080:80
+jerboa run jerboa/nginx -v ./site:/etc/nginx/html:ro -p 8080:80
 ```
 
 - **Live.** Nothing is copied. Every file operation of the guest goes to the
@@ -572,6 +572,12 @@ jerboa run jerboa/nginx -v ./site:/usr/share/nginx/html:ro -p 8080:80
   the link. A link inside the folder is shown to the guest as a link, which
   it resolves in its own view, never on the host. FIFOs, sockets and devices
   in the folder are not opened.
+- **Links the VM makes.** Without `ro`, the VM can also create symbolic links
+  in the folder, pointing anywhere (`/etc/passwd`, `/`, `..`). The VM never
+  follows them on the host, but a program of yours that reads the folder on
+  the host does, as with a Docker bind mount: treat what a VM wrote into a
+  shared folder as untrusted, share it `ro` when the VM only reads it, and
+  use `:copy` when the VM should not write to the host at all.
 - **Whose folder.** `DIR` is absolute or relative to where you run `jerboa`,
   and must be a directory. The daemon takes it only from a client on the
   same machine (a Unix socket), and only a folder that client's user owns

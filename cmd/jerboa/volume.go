@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
@@ -357,6 +356,11 @@ files a program reads (configuration, routes, a site):
 			if err != nil {
 				return fmt.Errorf("volume create: invalid size: %w", err)
 			}
+			// 0 on the wire asks for the default size: an explicit 0 or a
+			// negative size is a mistake, not a request for 1G.
+			if sizeBytes <= 0 {
+				return fmt.Errorf("volume create: --size must be greater than 0, got %q", size)
+			}
 			// The directory is checked before the volume is made: a typo
 			// must not leave an empty volume that the retry collides with.
 			var dirFiles []pkg.File
@@ -412,7 +416,7 @@ func newVolumeLsCmd(endpoint *string, outputFmt *string) *cobra.Command {
 				return fmt.Errorf("volume ls: %w", err)
 			}
 			if *outputFmt == "json" {
-				return json.NewEncoder(cmd.OutOrStdout()).Encode(vols)
+				return printJSON(cmd.OutOrStdout(), vols)
 			}
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 			fmt.Fprintln(w, "NAME\tSIZE\tCREATED")
@@ -467,7 +471,7 @@ func newVolumeInspectCmd(endpoint *string) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("volume inspect: %w", err)
 			}
-			return json.NewEncoder(cmd.OutOrStdout()).Encode(v)
+			return printJSON(cmd.OutOrStdout(), v)
 		},
 	}
 }

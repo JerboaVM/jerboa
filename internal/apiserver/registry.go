@@ -140,12 +140,14 @@ func (s *Server) handleImagePull(ctx context.Context, params json.RawMessage) (_
 	// remembered signer, never replace them.
 	checks, err := s.signing.PullVerifications(ref, p.Identity, p.Verify)
 	if err != nil {
-		return nil, rpcErr(err)
+		return nil, &api.RPCError{Code: api.CodeSignatureRefused, Message: err.Error()}
 	}
 	for _, v := range checks {
 		_, remembered, err := s.signing.VerifySubject(ctx, ref, subject, v)
 		if err != nil {
-			return nil, rpcErr(fmt.Errorf("%w; nothing was pulled", err))
+			// Its own code, so a client says the check failed, not the
+			// download it never started.
+			return nil, &api.RPCError{Code: api.CodeSignatureRefused, Message: fmt.Errorf("%w; nothing was pulled", err).Error()}
 		}
 		if remembered != nil {
 			// Later pulls of the repository, from any client, require this signer.

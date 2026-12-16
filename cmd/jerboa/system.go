@@ -81,7 +81,9 @@ func renderDF(out io.Writer, df api.SystemDF) error {
 	if err := w.Flush(); err != nil {
 		return fmt.Errorf("system df: %w", err)
 	}
-	fmt.Fprintf(out, "\nTotal: %s, of which %s can be reclaimed with `jerboa system prune`.\n", formatSize(size), formatSize(reclaimable))
+	// Unused images with a name, and unmounted volumes, are reclaimable but
+	// a plain prune keeps them: say which flags free the whole column.
+	fmt.Fprintf(out, "\nTotal: %s, of which %s is unused: `jerboa system prune --all --volumes` frees it (without flags, prune keeps images with a name and volumes).\n", formatSize(size), formatSize(reclaimable))
 	if df.Total > 0 {
 		fmt.Fprintf(out, "Disk:  %s free of %s (%s)\n", formatSize(df.Free), formatSize(df.Total), termField(df.DataDir))
 	}

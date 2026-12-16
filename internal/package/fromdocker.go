@@ -668,9 +668,21 @@ func ensureDockerImage(image string) error {
 func dockerErr(err error) error {
 	var ee *exec.ExitError
 	if ok := errors.As(err, &ee); ok && len(ee.Stderr) > 0 {
-		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(ee.Stderr)))
+		out := strings.TrimSpace(string(ee.Stderr))
+		return fmt.Errorf("%w: %s%s", err, out, dockerDaemonHint(out))
 	}
 	return err
+}
+
+// dockerDaemonHint explains a docker CLI that could not reach its daemon.
+// Jerboa runs the docker CLI with the caller's environment, and the CLI
+// finds its context (Docker Desktop, Colima, OrbStack, a remote host) in
+// $HOME/.docker: with HOME changed it looks in the wrong place.
+func dockerDaemonHint(out string) string {
+	if !strings.Contains(out, "Cannot connect to the Docker daemon") && !strings.Contains(out, "docker daemon running") {
+		return ""
+	}
+	return " (jerboa runs the docker CLI with your environment, and the CLI reads its context from $HOME/.docker: with another HOME, set DOCKER_CONFIG to your Docker configuration directory, or DOCKER_HOST to the daemon's socket)"
 }
 
 // absClean returns p as a cleaned, slash-rooted absolute path ("/a/b"), so index

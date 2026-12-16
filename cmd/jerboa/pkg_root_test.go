@@ -225,3 +225,69 @@ func TestPkgPushRootLocalVariants(t *testing.T) {
 		})
 	}
 }
+
+// A --source that is neither ops nor jerboa is refused, by every package
+// command that takes one, instead of meaning jerboa.
+func TestPkgRejectsUnknownSource(t *testing.T) {
+	withTempPkgStore(t)
+	fdIsolate(t)
+	for _, args := range [][]string{
+		{"pkg", "list", "--source", "bogus"},
+		{"pkg", "search", "x", "--source", "bogus"},
+		{"pkg", "get", "x:1", "--source", "bogus"},
+		{"pkg", "remove", "x:1", "--source", "bogus"},
+		{"pkg", "load", "x:1", "--source", "bogus"},
+	} {
+		root := newRootCmd()
+		root.SetArgs(args)
+		root.SetOut(io.Discard)
+		root.SetErr(io.Discard)
+		require.ErrorContains(t, root.Execute(), `unknown package source "bogus"`, args)
+	}
+}
+
+// pkg remove without --platform removes a package downloaded for one
+// platform, and refuses one downloaded for several rather than remove them
+// all; --platform removes that variant only.
+func TestPkgRemoveNeedsAPlatformForSeveralVariants(t *testing.T) {
+	withTempPkgStore(t)
+	fdIsolate(t)
+	arm, _ := reviewPackage(t, "linux/arm64")
+	amd, _ := reviewPackage(t, "linux/amd64")
+	run := func(args ...string) (string, error) {
+		var out bytes.Buffer
+		root := newRootCmd()
+		root.SetArgs(args)
+		root.SetOut(&out)
+		root.SetErr(io.Discard)
+		return out.String(), root.Execute()
+	}
+	_, err := run("pkg", "remove", "service:1.2.3", "--source", "jerboa")
+	require.ErrorContains(t, err, "linux/amd64 and linux/arm64: name one with --platform")
+	require.True(t, arm.IsDownloaded("service", "1.2.3"))
+	require.True(t, amd.IsDownloaded("service", "1.2.3"))
+
+	_, err = run("pkg", "remove", "service:1.2.3", "--source", "jerboa", "--platform", "linux/arm64")
+	require.NoError(t, err)
+	require.False(t, arm.IsDownloaded("service", "1.2.3"))
+	require.True(t, amd.IsDownloaded("service", "1.2.3"))
+
+	// One platform left: no --platform needed.
+	_, err = run("pkg", "remove", "service", "--source", "jerboa")
+	require.NoError(t, err)
+	require.False(t, amd.IsDownloaded("service", "1.2.3"))
+}
+
+// pkg load names the image after the package, so two loads do not replace
+// each other's image.
+func TestPkgLoadImageName(t *testing.T) {
+	for _, tc := range []struct{ source, ref, name, tag string }{
+		{"ops", "eyberg/node:v16.5.0", "node", "v16.5.0"},
+		{"jerboa", "service:1.2.3", "service", "1.2.3"},
+		{"jerboa", "service", "service", "latest"},
+		{"ops", "not an identifier", "pkg-load", "latest"},
+	} {
+		name, tag := pkgLoadImageName(tc.source, tc.ref)
+		require.Equal(t, tc.name+":"+tc.tag, name+":"+tag, tc.ref)
+	}
+}
