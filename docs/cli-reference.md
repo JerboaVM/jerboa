@@ -471,10 +471,12 @@ that room is not stored; `--output json` gives both, `stored_size` and
 ### `jerboa rmi <ref>`
 
 Remove an image from the daemon store. Refused with an error if any VM (running
-or stopped) still references the image; remove those VMs first. This mirrors
-`docker rmi` and prevents leaving a VM pointing at a disk that no longer exists.
-Removing by digest removes all tags pointing to that image. Ambiguous digest
-prefixes are rejected.
+or stopped) still uses what would be removed: the tag it was run by, or the
+disk when no other tag keeps it; remove those VMs first. Removing another tag
+of the same disk is allowed. This mirrors `docker rmi` and prevents leaving a
+VM pointing at an image that no longer exists. Removing by digest removes all
+tags pointing to that image. A digest prefix that more than one image starts
+with is rejected as ambiguous.
 
 ### `jerboa sign <image>`
 
