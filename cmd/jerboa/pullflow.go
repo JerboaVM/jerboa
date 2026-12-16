@@ -111,7 +111,13 @@ func pullImage(cmd *cobra.Command, endpoint string, arg string, o pullOptions) (
 	})
 	close(stop)
 	if err != nil {
-		sp.Fail(label)
+		if api.IsSignatureRefused(err) {
+			// The daemon checks with its own policy and signers, which
+			// can be stricter than this client's: nothing was downloaded.
+			sp.Fail("Checking signatures in the daemon")
+		} else {
+			sp.Fail(label)
+		}
 		return api.ImagePullResult{}, err
 	}
 	// A daemon older than this CLI resolves the tag itself.

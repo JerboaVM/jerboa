@@ -254,6 +254,17 @@ publisher, or an unsigned image, is refused (~/.jerboa/signers.json).`,
 				return err
 			}
 			list := signers.List()
+			if format, _ := cmd.Flags().GetString("output"); format == "json" {
+				type row struct {
+					Repository string `json:"repository"`
+					Signer     string `json:"signer"`
+				}
+				rows := make([]row, 0, len(list))
+				for _, e := range list {
+					rows = append(rows, row{Repository: e[0], Signer: e[1]})
+				}
+				return printJSON(cmd.OutOrStdout(), rows)
+			}
 			if len(list) == 0 {
 				fmt.Fprintln(cmd.OutOrStdout(), "No signers remembered yet.")
 				return nil

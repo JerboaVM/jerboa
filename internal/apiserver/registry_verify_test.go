@@ -102,6 +102,7 @@ func TestImagePullChecksSignaturesInTheDaemon(t *testing.T) {
 		require.NotNil(t, rpcErr, "an image the check requires signed was pulled")
 		require.Contains(t, rpcErr.Message, want)
 		require.Contains(t, rpcErr.Message, "nothing was pulled")
+		require.Equal(t, api.CodeSignatureRefused, rpcErr.Code, "a refusal by the signature check has its own code")
 		_, _, err := e.imgs.Resolve(ref.Name() + ":v1")
 		require.Error(t, err, "the refused image is in the store")
 		require.False(t, e.s.recipes.Has(rec), "the refused image's recipe was fetched")
