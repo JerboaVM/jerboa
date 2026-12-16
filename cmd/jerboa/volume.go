@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"text/tabwriter"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -417,13 +416,7 @@ func newVolumeLsCmd(endpoint *string, outputFmt *string) *cobra.Command {
 				return fmt.Errorf("volume ls: %w", err)
 			}
 			if *outputFmt == "json" {
-				views := make([]volumeView, 0, len(vols))
-				for _, v := range vols {
-					if v != nil {
-						views = append(views, viewOfVolume(v))
-					}
-				}
-				return printJSON(cmd.OutOrStdout(), views)
+				return printJSON(cmd.OutOrStdout(), vols)
 			}
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 			fmt.Fprintln(w, "NAME\tSIZE\tCREATED")
@@ -478,24 +471,9 @@ func newVolumeInspectCmd(endpoint *string) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("volume inspect: %w", err)
 			}
-			return printJSON(cmd.OutOrStdout(), viewOfVolume(v))
+			return printJSON(cmd.OutOrStdout(), v)
 		},
 	}
-}
-
-// volumeView is what volume ls and inspect print of a volume: the daemon's
-// record without the path of its disk file, which is the daemon's own
-// business (it may be on another machine) and not something to edit.
-type volumeView struct {
-	ID        string    `json:"id"`
-	SizeBytes int64     `json:"size_bytes"`
-	CreatedAt time.Time `json:"created_at"`
-	Label     string    `json:"label,omitempty"`
-	Ephemeral bool      `json:"ephemeral,omitempty"`
-}
-
-func viewOfVolume(v *volume.Volume) volumeView {
-	return volumeView{ID: v.ID, SizeBytes: v.SizeBytes, CreatedAt: v.CreatedAt, Label: v.Label, Ephemeral: v.Ephemeral}
 }
 
 func humanBytes(b int64) string {

@@ -351,7 +351,7 @@ func TestBuildRefusesRunDefaultsARunWouldRefuse(t *testing.T) {
 	}
 }
 
-// A --size-report or --lang that cannot be honoured is refused before the
+// A --size-report or --lang that cannot be honored is refused before the
 // build runs, not after it has compiled everything.
 func TestBuildRefusesBadReportAndLanguageBeforeBuilding(t *testing.T) {
 	e := afIsolate(t)
