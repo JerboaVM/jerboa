@@ -81,6 +81,14 @@ func main() {
 	// /mem?mb=N allocates N MiB and keeps it, every page touched: guest
 	// memory the host sees in use.
 	mux.HandleFunc("/mem", handleMem)
+	// /redirect sends the client to a page that fails: a health check that
+	// follows redirects would see the failure.
+	mux.HandleFunc("/redirect", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/fail", http.StatusFound)
+	})
+	mux.HandleFunc("/fail", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	})
 	mux.HandleFunc("/exit", func(w http.ResponseWriter, r *http.Request) {
 		n, _ := strconv.Atoi(r.URL.Query().Get("code"))
 		fmt.Fprintln(w, "bye")

@@ -3,7 +3,9 @@
 package e2e
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -48,4 +50,58 @@ func TestExecSignalReachesTheProgram(t *testing.T) {
 	e.waitState(g.id, "stopped", time.Minute)
 	out := e.fails("exec", g.id, "--signal", "SIGHUP")
 	require.Contains(t, out, "not running")
+}
+
+// health returns the health `jerboa ps` reports for ref.
+func (e *env) health(ref string) string {
+	e.t.Helper()
+	var rows []struct {
+		ID     string `json:"id"`
+		Name   string `json:"name"`
+		Health string `json:"health"`
+	}
+	e.jsonOut(&rows, "ps")
+	for _, r := range rows {
+		if r.ID == ref || r.Name == ref {
+			return r.Health
+		}
+	}
+	return ""
+}
+
+// TestHealthChecksAnswerForTheGuest checks that a health check reports what
+// the guest does: a published port the guest does not listen on is
+// unhealthy (the host side of the port accepts on its own), and an HTTP
+// redirect is a healthy answer that is not followed. With the user-mode
+// network (no --network) and with a Jerboa network.
+func TestHealthChecksAnswerForTheGuest(t *testing.T) {
+	e := newEnv(t)
+	e.buildProbe()
+	netName, _ := e.network()
+	for _, network := range []string{"", netName} {
+		closedPort, openPort, redirect := freePort(t), freePort(t), freePort(t)
+		run := func(name string, port int, guestPort, check string) string {
+			args := []string{"run", "probe", "--name", name, "-p", fmt.Sprintf("127.0.0.1:%d:%s", port, guestPort), "--health-check", check}
+			if network != "" {
+				args = append(args, "--network", network)
+			}
+			id := strings.TrimSpace(e.ok(args...))
+			e.vmIDs[id] = true
+			return id
+		}
+		suffix := "u"
+		if network != "" {
+			suffix = "n"
+		}
+		closed := run("closed-"+suffix, closedPort, "8081", "tcp:8081")
+		open := run("open-"+suffix, openPort, "8080", "tcp:8080")
+		redir := run("redir-"+suffix, redirect, "8080", "http:8080:/redirect")
+		// 10 s between probes, 3 failures to be unhealthy.
+		require.Eventually(t, func() bool {
+			return e.health(closed) == "unhealthy" && e.health(open) == "healthy" && e.health(redir) == "healthy"
+		}, 2*time.Minute, time.Second, "network %q: closed=%s open=%s redirect=%s", network, e.health(closed), e.health(open), e.health(redir))
+		for _, id := range []string{closed, open, redir} {
+			e.stopAndRemove(id)
+		}
+	}
 }

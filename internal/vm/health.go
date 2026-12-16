@@ -4,6 +4,7 @@ package vm
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"strconv"
@@ -127,37 +128,20 @@ func (h *HealthChecker) probe(p *healthProbe) {
 	dial := p.vm.healthDial
 	p.vm.mu.RUnlock()
 	var ok bool
-	if dial != nil {
-		switch p.cfg.Type {
-		case "tcp":
-			c, err := dial(probeCtx, "tcp", p.target)
-			ok = err == nil
-			if c != nil {
-				c.Close()
-			}
-		case "http":
-			transport := &http.Transport{DialContext: dial}
-			defer transport.CloseIdleConnections()
-			req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, p.target, nil)
-			if err == nil {
-				resp, err := (&http.Client{Transport: transport}).Do(req)
-				if err == nil {
-					ok = resp.StatusCode >= 200 && resp.StatusCode < 400
-					resp.Body.Close()
-				}
-			}
-		}
-	} else {
-		switch p.cfg.Type {
-		case "tcp":
-			ok = probeTCP(probeCtx, p.target)
-		case "http":
-			ok = probeHTTP(probeCtx, p.target)
-		default:
-			p.vm.SetHealthStatus(HealthUnknown)
-			return
-		}
-
+	switch {
+	case p.cfg.Type == "tcp" && dial != nil:
+		ok = probeForwardedTCP(probeCtx, dial, p.target)
+	case p.cfg.Type == "tcp":
+		ok = probeTCP(probeCtx, p.target)
+	case p.cfg.Type == "http" && dial != nil:
+		transport := &http.Transport{DialContext: dial}
+		defer transport.CloseIdleConnections()
+		ok = probeHTTPWith(probeCtx, &http.Client{Transport: transport, CheckRedirect: noRedirects}, p.target)
+	case p.cfg.Type == "http":
+		ok = probeHTTP(probeCtx, p.target)
+	default:
+		p.vm.SetHealthStatus(HealthUnknown)
+		return
 	}
 	if ok {
 		p.failures = 0
@@ -249,12 +233,49 @@ func probeTCP(ctx context.Context, addr string) bool {
 	return true
 }
 
+// tcpSettle is how long a forwarded probe connection must stay open, when
+// no byte comes first, to count as the guest's. Spark's user-mode network
+// accepts the host side of a published port before it knows whether the
+// guest listens, then closes it at once when the guest refuses; a guest
+// that accepts keeps the connection open or greets the client.
+const tcpSettle = 300 * time.Millisecond
+
+// probeForwardedTCP is the tcp probe through a VM's own dialer: healthy when
+// the connection, once made, stays open for tcpSettle or delivers a byte;
+// unhealthy when it is closed or reset first.
+func probeForwardedTCP(ctx context.Context, dial func(context.Context, string, string) (net.Conn, error), target string) bool {
+	c, err := dial(ctx, "tcp", target)
+	if err != nil {
+		return false
+	}
+	defer c.Close()
+	deadline := time.Now().Add(tcpSettle)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	if err := c.SetReadDeadline(deadline); err != nil {
+		return false
+	}
+	n, err := c.Read(make([]byte, 1))
+	if n > 0 {
+		return true
+	}
+	var nerr net.Error
+	return errors.As(err, &nerr) && nerr.Timeout()
+}
+
 func probeHTTP(ctx context.Context, url string) bool {
+	return probeHTTPWith(ctx, healthHTTPClient, url)
+}
+
+// probeHTTPWith is healthy on a 2xx or 3xx answer. A redirect is the answer:
+// client must not follow it (see noRedirects).
+func probeHTTPWith(ctx context.Context, client *http.Client, url string) bool {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return false
 	}
-	resp, err := healthHTTPClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return false
 	}
@@ -262,8 +283,9 @@ func probeHTTP(ctx context.Context, url string) bool {
 	return resp.StatusCode >= 200 && resp.StatusCode < 400
 }
 
-// healthHTTPClient reports a redirect as the probe's answer instead of
-// following it, so a guest cannot point the daemon at another address.
-var healthHTTPClient = &http.Client{
-	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-}
+// noRedirects reports a redirect as the probe's answer instead of following
+// it: a 3xx is healthy as it is, and a guest cannot point the daemon at
+// another address.
+func noRedirects(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+var healthHTTPClient = &http.Client{CheckRedirect: noRedirects}
