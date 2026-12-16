@@ -485,12 +485,13 @@ func TestFaults_CrashLoopIsBoundedByMaxRetries(t *testing.T) {
 	begin := time.Now()
 	require.NoError(t, mgr.Start(context.Background(), v.ID))
 
-	// One retry: the replacement takes over the registry entry and, when it
-	// crashes too, the loop ends.
+	// One retry, of the same VM under the same ID (as a container keeps its
+	// ID across restarts) and, when it crashes too, the loop ends.
 	require.Eventually(t, func() bool {
 		vms := store.List()
-		return spawns.n.Load() == 2 && len(vms) == 1 && vms[0].ID != v.ID && vms[0].GetState() == StateStopped
+		return spawns.n.Load() == 2 && len(vms) == 1 && vms[0].GetRestartCount() == 1 && vms[0].GetState() == StateStopped
 	}, 30*time.Second, 10*time.Millisecond)
+	assert.Equal(t, v.ID, store.List()[0].ID, "a restart must keep the VM's ID")
 	assert.GreaterOrEqual(t, time.Since(begin), time.Second, "the first retry must wait out its backoff")
 	last := store.List()[0]
 	assert.Equal(t, 1, last.GetRestartCount())

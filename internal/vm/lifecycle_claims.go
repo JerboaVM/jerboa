@@ -135,6 +135,27 @@ func (m *FirecrackerManager) claimExact(v *VM, op string) (func(), error) {
 
 // beginRestore moves a stopped VM to restoring, renewing the done channel the
 // previous incarnation closed and clearing its process and stop markers.
+// beginRestart readies a stopped VM to be started again by its restart
+// policy: it becomes created, with what belongs to one run renewed as
+// beginRestore does. The caller holds the VM's restart claim.
+func (v *VM) beginRestart() error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.State != StateStopped {
+		return fmt.Errorf("%w %s → %s", ErrInvalidTransition, v.State, StateCreated)
+	}
+	v.State = StateCreated
+	v.done = make(chan struct{})
+	v.attachSession = nil
+	v.explicitStop = false
+	v.DaemonRecovered = false
+	v.proc = nil
+	v.pid = 0
+	v.StoppedAt = nil
+	slog.Info("vm state transition", "vm_id", v.ID, "from", StateStopped, "to", StateCreated)
+	return nil
+}
+
 func (v *VM) beginRestore() error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
