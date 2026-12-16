@@ -129,5 +129,5 @@ func TestParseProcStat(t *testing.T) {
 
 	_, err = parseProcStat(1, []byte("1 (init) S 0"))
 	require.Error(t, err)
-	require.Equal(t, int64(30), procIOBytes([]byte("rchar: 99\nread_bytes: 10\nwrite_bytes: 20\ncancelled_write_bytes: 5\n")))
+	require.Equal(t, int64(30), procIOBytes([]byte("rchar: 99\nread_bytes: 10\nwrite_bytes: 20\nother_bytes: 5\n")))
 }
