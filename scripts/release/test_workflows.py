@@ -506,6 +506,16 @@ class WorkflowContracts(unittest.TestCase):
    self.assertNotIn('cache: true',text,name)
    self.assertNotIn('actions/cache@',text,name)
    self.assertEqual(text.count('actions/setup-go@'),text.count('cache: false'),name)
+ def test_windows_installer_is_named_after_the_release(self):
+  # windows-sign packages a fresh checkout of the Desktop repository, whose
+  # package.json has the Desktop's own version (0.51.2 when v0.1.2 was
+  # built): without the release's, the installer and latest.yml are named
+  # after it and assembly cannot find jerboa-desktop-setup-<version>.exe.
+  text=(ROOT/'.github/workflows/release.yml').read_text()
+  sign=text.split('  windows-sign:\n',1)[1].split('\n  assemble:\n',1)[0]
+  step=sign.split('- name: Package and sign the Windows installer',1)[1].split('- name:',1)[0]
+  self.assertIn('-c.extraMetadata.version="${VERSION#v}"',step)
+  self.assertIn('VERSION: ${{ needs.inputs.outputs.version }}',step)
  def test_promotion_gives_the_bucket_keys_to_one_step(self):
   text=(ROOT/'.github/workflows/promote.yml').read_text()
   self.assertEqual(text.count('secrets.AWS_SECRET_ACCESS_KEY'),1)
@@ -623,7 +633,7 @@ class WorkflowContracts(unittest.TestCase):
   self.assertEqual(re.findall(r'npm ci[^\n]*',runs),['npm ci --ignore-scripts'])
   for command in ['npm install','npm run','node ','npm exec','npm rebuild','yarn','pnpm']:
    self.assertNotIn(command,runs)
-  self.assertEqual(re.findall(r'npx [^\n]*',runs),['npx --no-install electron-builder --win --publish never'])
+  self.assertEqual(re.findall(r'npx [^\n]*',runs),['npx --no-install electron-builder --win --publish never -c.extraMetadata.version="${VERSION#v}"'])
   # What the build job produced is checked against its recorded digest and
   # put only where the packager reads data, never code, after the install.
   self.assertIn('desktop_windows_app_sha256: ${{ steps.digest.outputs.desktop_windows_app_sha256 }}',build)

@@ -426,10 +426,12 @@ jobs:
       env:
         APP: ${{ needs.windows.outputs.desktop_windows_app_sha256 }}
     # Only packaging sees the code-signing certificate: no install script and
-    # none of the build ran in this job.
+    # none of the build ran in this job. This checkout's package.json has the
+    # Desktop repository's own version: the installer, latest.yml and the
+    # packaged app take the release's instead, as the windows job staged it.
     - name: Package and sign the Windows installer
       working-directory: desktop
-      run: npx --no-install electron-builder --win --publish never
+      run: npx --no-install electron-builder --win --publish never -c.extraMetadata.version="${VERSION#v}"
       env:
         VERSION: ${{ needs.inputs.outputs.version }}
         CSC_LINK: ${{ secrets.CSC_LINK }}
