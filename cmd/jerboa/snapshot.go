@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"text/tabwriter"
@@ -61,12 +62,18 @@ func newSnapshotCreateCmd(socketPath *string, outputFmt *string) *cobra.Command 
 			if err := snapshot.ValidateName(args[1]); err != nil {
 				return fmt.Errorf("snapshot create: %w", err)
 			}
-			vmInfo, err := client.Get(cmd.Context(), args[0])
+			vmInfo, err := client.Inspect(cmd.Context(), args[0])
 			if err != nil {
 				return fmt.Errorf("snapshot create: %w", err)
 			}
 			if vmInfo.State != "running" {
 				return fmt.Errorf("snapshot create: VM %s is %s; a snapshot is taken of a running VM", args[0], vmInfo.State)
+			}
+			if err := snapshotCreatable(vmInfo); err != nil {
+				return fmt.Errorf("snapshot create: %w", err)
+			}
+			if _, err := client.SnapshotInspect(cmd.Context(), args[1]); err == nil {
+				return fmt.Errorf("snapshot create: snapshot %s already exists: remove it first (jerboa snapshot rm %s) or choose another name", args[1], args[1])
 			}
 			fmt.Fprintf(cmd.ErrOrStderr(), "Capturing snapshot %s of VM %s (guest paused during capture)...\n", args[1], args[0])
 			info, err := client.SnapshotCreate(context.Background(), args[0], args[1])
@@ -80,6 +87,21 @@ func newSnapshotCreateCmd(socketPath *string, outputFmt *string) *cobra.Command 
 			return nil
 		},
 	}
+}
+
+// snapshotCreatable refuses, before the guest is paused, a VM the daemon
+// would refuse to snapshot for what inspect shows of it; the daemon checks
+// again, and checks what inspect does not show. A daemon from before the
+// network field reports none: a VM with an address is then taken to be on a
+// Jerboa network, and the daemon decides.
+func snapshotCreatable(d api.VMDetail) error {
+	if len(d.SharedFolders) > 0 {
+		return errors.New("the VM shares host folders live; snapshot a VM whose folders are volumes (-v DIR:/path:copy or a named volume)")
+	}
+	if d.Network == "" && d.IPAddress == "" {
+		return errors.New("v1 snapshots require a VM attached to a named Jerboa network (run it with --network NAME)")
+	}
+	return nil
 }
 
 func newSnapshotRestoreCmd(socketPath *string, outputFmt *string) *cobra.Command {

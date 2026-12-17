@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -166,6 +167,16 @@ func TestConfigUnsetAndList(t *testing.T) {
 	assert.Contains(t, res.stdout, "daemon.endpoint = tcp://10.0.0.5:7890\n")
 	assert.Contains(t, res.stdout, "daemon.token = (not set)\n")
 	assert.Equal(t, len(configKeys), strings.Count(res.stdout, "\n"))
+
+	// --output json: every key, an unset one as null.
+	res = fdExec(t, "", "--output", "json", "config", "list")
+	require.NoError(t, res.err)
+	var values map[string]*string
+	require.NoError(t, json.Unmarshal([]byte(res.stdout), &values), res.stdout)
+	assert.Len(t, values, len(configKeys))
+	require.NotNil(t, values["daemon.endpoint"])
+	assert.Equal(t, "tcp://10.0.0.5:7890", *values["daemon.endpoint"])
+	assert.Nil(t, values["daemon.token"])
 
 	for _, key := range []string{"log_format", "endpoint"} {
 		res = fdExec(t, "", "config", "unset", key)

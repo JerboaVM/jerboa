@@ -189,31 +189,34 @@ type AttachResult struct {
 
 // VMDetail is the full serialisable representation of a VM.
 type VMDetail struct {
-	Architecture    string             `json:"architecture,omitempty"`
-	Emulated        bool               `json:"emulated,omitempty"`
-	ID              string             `json:"id"`
-	State           string             `json:"state"`
-	Image           string             `json:"image"`
-	Name            string             `json:"name,omitempty"`
-	Memory          string             `json:"memory"`
-	CPUs            int                `json:"cpus"`
-	Ports           []PortMapSpec      `json:"ports,omitempty"`
-	Env             []string           `json:"env,omitempty"`
-	Volumes         []VolumeMountSpec  `json:"volumes,omitempty"`
-	SharedFolders   []SharedFolderSpec `json:"shared_folders,omitempty"`
-	IPAddress       string             `json:"ip_address,omitempty"`
-	GatewayIP       string             `json:"gateway_ip,omitempty"`
-	CreatedAt       string             `json:"created_at"`
-	StartedAt       *string            `json:"started_at,omitempty"`
-	StoppedAt       *string            `json:"stopped_at,omitempty"`
-	DaemonRecovered bool               `json:"daemon_recovered,omitempty"`
-	Health          string             `json:"health,omitempty"`
-	RestartCount    int                `json:"restart_count,omitempty"`
-	RestartPolicy   string             `json:"restart_policy,omitempty"`
-	DiskIOPS        uint64             `json:"disk_iops,omitempty"`
-	DiskBPS         int64              `json:"disk_bps,omitempty"`
-	DiskIOEngine    string             `json:"disk_io_engine,omitempty"`
-	VolumeCache     string             `json:"volume_cache,omitempty"`
+	Architecture  string             `json:"architecture,omitempty"`
+	Emulated      bool               `json:"emulated,omitempty"`
+	ID            string             `json:"id"`
+	State         string             `json:"state"`
+	Image         string             `json:"image"`
+	Name          string             `json:"name,omitempty"`
+	Memory        string             `json:"memory"`
+	CPUs          int                `json:"cpus"`
+	Ports         []PortMapSpec      `json:"ports,omitempty"`
+	Env           []string           `json:"env,omitempty"`
+	Volumes       []VolumeMountSpec  `json:"volumes,omitempty"`
+	SharedFolders []SharedFolderSpec `json:"shared_folders,omitempty"`
+	IPAddress     string             `json:"ip_address,omitempty"`
+	GatewayIP     string             `json:"gateway_ip,omitempty"`
+	// Network is the Jerboa network the VM is attached to, empty for a VM
+	// with a user-mode network of its own.
+	Network         string  `json:"network,omitempty"`
+	CreatedAt       string  `json:"created_at"`
+	StartedAt       *string `json:"started_at,omitempty"`
+	StoppedAt       *string `json:"stopped_at,omitempty"`
+	DaemonRecovered bool    `json:"daemon_recovered,omitempty"`
+	Health          string  `json:"health,omitempty"`
+	RestartCount    int     `json:"restart_count,omitempty"`
+	RestartPolicy   string  `json:"restart_policy,omitempty"`
+	DiskIOPS        uint64  `json:"disk_iops,omitempty"`
+	DiskBPS         int64   `json:"disk_bps,omitempty"`
+	DiskIOEngine    string  `json:"disk_io_engine,omitempty"`
+	VolumeCache     string  `json:"volume_cache,omitempty"`
 	// Warnings are non-fatal runtime conditions detected after start, e.g. a
 	// volume whose mount point does not exist in the image (so it never mounted).
 	Warnings []string `json:"warnings,omitempty"`

@@ -1504,6 +1504,7 @@ func toDetail(v *vm.VM) api.VMDetail {
 		SharedFolders:   sharedFoldersToSpec(v.Cfg.SharedFolders),
 		IPAddress:       v.Cfg.IPAddress,
 		GatewayIP:       v.Cfg.GatewayIP,
+		Network:         v.Cfg.NetworkName,
 		CreatedAt:       v.CreatedAt.Format(time.RFC3339),
 		DaemonRecovered: v.DaemonRecovered,
 		Health:          string(v.GetHealthStatus()),
