@@ -3,7 +3,10 @@ package main
 import (
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
+
+	"github.com/AitorConS/jerboa/internal/hypervisor"
 )
 
 // nanosHint maps a known guest failure message to an explanation of what it
@@ -15,11 +18,12 @@ type nanosHint struct {
 	pattern string
 	// hint explains the cause and the fix, shown to the user on stderr.
 	hint string
-	// onlyIfEnded marks a signature that is also printed by healthy programs:
-	// many probe for an optional system call and fall back when it is
-	// missing. It only explains a failure once the program has stopped, so
-	// it is not shown for a VM that is still running.
-	onlyIfEnded bool
+	// onlyIfFailed marks a signature that is also printed by healthy
+	// programs: many probe for an optional system call and fall back when it
+	// is missing. It only explains a failure once the program has stopped
+	// with an error, so it is not shown for a VM that is still running or
+	// whose program exited with status 0.
+	onlyIfFailed bool
 }
 
 // nanosHintTable lists the known failure signatures, most specific first: the
@@ -41,7 +45,7 @@ var nanosHintTable = []nanosHint{
 			"check whether the program can be configured not to spawn helpers or daemonize.\n" +
 			"Programs that probe for an optional call and fall back print this line too, so it\n" +
 			"only matters if the program stopped right after it.",
-		onlyIfEnded: true,
+		onlyIfFailed: true,
 	},
 	{
 		pattern: "could not locate my own executable",
@@ -92,13 +96,14 @@ var nanosHintTable = []nanosHint{
 
 // scanNanosHints returns the hints whose pattern appears in logs, in table
 // order, at most once each. ended reports whether the program has stopped;
-// while it is still running, signatures that healthy programs also print
-// (onlyIfEnded) are left out.
+// signatures that healthy programs also print (onlyIfFailed) are left out
+// unless it stopped with an error (programFailed).
 func scanNanosHints(logs string, ended bool) []nanosHint {
+	failed := ended && programFailed(logs)
 	lower := strings.ToLower(logs)
 	var matched []nanosHint
 	for _, h := range nanosHintTable {
-		if h.onlyIfEnded && !ended {
+		if h.onlyIfFailed && !failed {
 			continue
 		}
 		if strings.Contains(lower, strings.ToLower(h.pattern)) {
@@ -106,6 +111,34 @@ func scanNanosHints(logs string, ended bool) []nanosHint {
 		}
 	}
 	return matched
+}
+
+// kernelExitPrefix starts the line the Jerboa kernel prints with the
+// program's exit status when it ends ("jk: exit 0").
+const kernelExitPrefix = "jk: exit "
+
+// vmmErrorMarker starts the line the daemon adds to a VM's console when the
+// guest ended with an error (a non-zero status, a fault, a dead VMM).
+var vmmErrorMarker = "[" + hypervisor.Name + " error]"
+
+// programFailed reports whether the console output of a program that has
+// stopped says it stopped with an error: the last status the kernel printed
+// is not 0, or the daemon recorded an error. With neither (an older kernel,
+// output cut short) it counts as failed, so a hint is shown rather than lost.
+func programFailed(logs string) bool {
+	if strings.Contains(logs, vmmErrorMarker) {
+		return true
+	}
+	if i := strings.LastIndex(logs, kernelExitPrefix); i >= 0 {
+		rest := logs[i+len(kernelExitPrefix):]
+		if j := strings.IndexAny(rest, "\r\n"); j >= 0 {
+			rest = rest[:j]
+		}
+		if code, err := strconv.Atoi(strings.TrimSpace(rest)); err == nil {
+			return code != 0
+		}
+	}
+	return true
 }
 
 // printNanosHints scans logs for known failure signatures and prints an

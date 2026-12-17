@@ -63,6 +63,32 @@ func TestUnimplementedSyscallHintWaitsForTheProgramToEnd(t *testing.T) {
 	}
 }
 
+// A program that probed for a system call and later exited with status 0
+// (mysql stopped cleanly) did not fail: the syscall line explains nothing.
+// The hint is kept for a non-zero status, an error the daemon recorded, or
+// output that says neither.
+func TestUnimplementedSyscallHintOnlyForAFailedProgram(t *testing.T) {
+	const probe = "[    0.412000] unimplemented system call 236 (args 0x0 0x0 0x0)\nready for connections\n"
+	for _, tc := range []struct {
+		name string
+		logs string
+		hint bool
+	}{
+		{"clean exit", probe + "shutdown complete\njk: exit 0\n", false},
+		{"clean exit, CRLF", probe + "jk: exit 0\r\n", false},
+		{"non-zero exit", probe + "jk: exit 1\n", true},
+		{"killed", probe + "jk: exit 255\n", true},
+		{"last status counts", probe + "jk: exit 0\nrestarting\njk: exit 3\n", true},
+		{"daemon recorded an error", probe + "[spark error] guest exit: Failed, code -1, error fault\n", true},
+		{"no status", probe, true},
+	} {
+		got := len(scanNanosHints(tc.logs, true)) == 1
+		if got != tc.hint {
+			t.Errorf("%s: hint shown = %v, want %v", tc.name, got, tc.hint)
+		}
+	}
+}
+
 // Signatures that only failing programs print are explained even while the VM
 // is still up (e.g. a server whose worker could not load a library).
 func TestFailureHintsDoNotWaitForTheProgramToEnd(t *testing.T) {

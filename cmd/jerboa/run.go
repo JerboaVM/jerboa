@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
@@ -288,10 +289,13 @@ func newRunCmd(socketPath *string) *cobra.Command {
 				// Collect the serial stream so known guest failure signatures can
 				// be explained once the VM stops (see hints.go).
 				collector := newHintCollector(guestOutput(cmd.OutOrStdout(), raw))
-				if err := client.Attach(cmd.Context(), info.ID, collector); err != nil {
+				err := client.Attach(cmd.Context(), info.ID, collector)
+				// A program that failed is the case hints are for: they are
+				// printed before the attach error, not instead of it.
+				collector.PrintHints(cmd.ErrOrStderr())
+				if err != nil {
 					return fmt.Errorf("run: attach: %w", err)
 				}
-				collector.PrintHints(cmd.ErrOrStderr())
 				return nil
 			}
 
@@ -385,7 +389,7 @@ func buildEnv(envFlags []string, envFile string) ([]string, error) {
 	result := make([]string, 0, len(envFlags))
 
 	if envFile == "" {
-		return mergeEnv(fromHostEnv(envFlags)), nil
+		return checkEnvUTF8(mergeEnv(fromHostEnv(envFlags)))
 	}
 	f, err := os.Open(envFile)
 	if err != nil {
@@ -414,7 +418,25 @@ func buildEnv(envFlags []string, envFile string) ([]string, error) {
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("read env-file %s: %w", envFile, err)
 	}
-	return mergeEnv(fromHostEnv(append(result, envFlags...))), nil
+	return checkEnvUTF8(mergeEnv(fromHostEnv(append(result, envFlags...))))
+}
+
+// checkEnvUTF8 refuses a variable that is not valid UTF-8 before it is sent:
+// the request to the daemon is JSON, which would replace the invalid bytes
+// with U+FFFD and start the VM with a value the user never gave. The error
+// names the variable, never the value: it may be a secret.
+func checkEnvUTF8(env []string) ([]string, error) {
+	for _, kv := range env {
+		if utf8.ValidString(kv) {
+			continue
+		}
+		key, _, _ := strings.Cut(kv, "=")
+		if !utf8.ValidString(key) {
+			return nil, fmt.Errorf("an environment variable name is not valid UTF-8 (%q)", strings.ToValidUTF8(key, "?"))
+		}
+		return nil, fmt.Errorf("environment variable %s: its value is not valid UTF-8", key)
+	}
+	return env, nil
 }
 
 // fromHostEnv resolves each KEY without "=" from this process's environment,
