@@ -131,3 +131,46 @@ func TestRunResolvesRegistryNamedImage(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, info.ID)
 }
+
+// A daemon that turned push and pull off tells the client why, not only its
+// own log.
+func TestImagePullSaysWhyTheRegistryIsDisabled(t *testing.T) {
+	dir := t.TempDir()
+	store, err := image.NewStore(filepath.Join(dir, "images"))
+	require.NoError(t, err)
+	blobs, err := cas.New(filepath.Join(dir, "blobs"))
+	require.NoError(t, err)
+	socket := filepath.Join(dir, "jerboad.sock")
+	netStore, err := network.NewStore(t.TempDir())
+	require.NoError(t, err)
+	srv, err := apiserver.NewServer(vmfake.Manager(t, "exit:0"), netStore, socket, nil, "")
+	require.NoError(t, err)
+	srv.SetImageStore(store)
+	srv.EnableRecipes(blobs)
+	srv.DisableRegistry(`the signing directory "rel/dir" (from --signing-dir) is not an absolute path`)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = srv.Serve(ctx) }()
+	var c *api.Client
+	require.Eventually(t, func() bool {
+		var dialErr error
+		c, dialErr = api.DialWithToken(socket, "")
+		return dialErr == nil
+	}, 2*time.Second, 10*time.Millisecond)
+	defer func() { _ = c.Close() }()
+
+	for _, call := range []func() error{
+		func() error {
+			_, err := c.ImagePull(ctx, api.ImagePullParams{Reference: "r.example/a/b:c"})
+			return err
+		},
+		func() error {
+			_, err := c.ImagePush(ctx, api.ImagePushParams{Reference: "r.example/a/b:c"})
+			return err
+		},
+	} {
+		err := call()
+		require.ErrorContains(t, err, "registry push and pull are disabled on this daemon")
+		require.ErrorContains(t, err, `"rel/dir" (from --signing-dir) is not an absolute path`)
+	}
+}

@@ -8,6 +8,9 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func nativeDaemonCommand(*cobra.Command, string, daemonOpts) error {
-	return fmt.Errorf("the native daemon lifecycle runs on macOS and Windows; on Linux run jerboad directly")
+// nativeDaemonCommand explains, on Linux, that jerboa does not start or stop
+// the daemon: the installer runs it as a systemd service.
+func nativeDaemonCommand(_ *cobra.Command, action string, _ daemonOpts) error {
+	return fmt.Errorf("jerboa daemon %s manages the macOS and Windows daemon; on Linux jerboad is a systemd service: "+
+		"sudo systemctl %s jerboad (jerboa daemon status reports whether it answers)", action, action)
 }

@@ -66,6 +66,8 @@ type Server struct {
 	recipes *cas.Store
 	// registry turns on Image.Push and Image.Pull.
 	registry bool
+	// registryOff says why they are off, for the client's error.
+	registryOff string
 	// signing is what Image.Pull checks signatures against.
 	signing   attest.Store
 	authToken string

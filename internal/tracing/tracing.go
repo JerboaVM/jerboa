@@ -67,16 +67,9 @@ func NewProvider(ctx context.Context, addr string, version string) (*Provider, e
 		return nil, fmt.Errorf("tracing: create OTLP exporter: %w", err)
 	}
 
-	res, err := resource.Merge(
-		resource.Default(),
-		resource.NewWithAttributes(
-			semconv.SchemaURL,
-			semconv.ServiceNameKey.String("jerboad"),
-			semconv.ServiceVersionKey.String(version),
-		),
-	)
+	res, err := newResource(version)
 	if err != nil {
-		return nil, fmt.Errorf("tracing: merge resources: %w", err)
+		return nil, err
 	}
 
 	tp := sdktrace.NewTracerProvider(
@@ -99,6 +92,25 @@ func NewProvider(ctx context.Context, addr string, version string) (*Provider, e
 			return nil
 		},
 	}, nil
+}
+
+// newResource describes the daemon to the collector. Its own attributes carry
+// no schema URL: resource.Default() is tagged with the semantic-conventions
+// version of the SDK, and merging two resources with different schema URLs
+// fails, so pinning one here would break the daemon on every SDK upgrade.
+// service.name and service.version are stable across schema versions.
+func newResource(version string) (*resource.Resource, error) {
+	res, err := resource.Merge(
+		resource.Default(),
+		resource.NewSchemaless(
+			semconv.ServiceNameKey.String("jerboad"),
+			semconv.ServiceVersionKey.String(version),
+		),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("tracing: merge resources: %w", err)
+	}
+	return res, nil
 }
 
 // Shutdown gracefully shuts down the tracer provider, flushing any pending spans.

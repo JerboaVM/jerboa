@@ -85,7 +85,7 @@ func newRootCmd() *cobra.Command {
 		"jerboad daemon socket path (deprecated: use --host)")
 	_ = root.PersistentFlags().MarkDeprecated("socket", "use --host instead")
 	root.PersistentFlags().StringVar(&storePath, "store",
-		defaultStorePath(), "local image store path")
+		defaultStorePath(), "client-side store of an older CLI, read by volume migrate (its volumes are in the volumes directory beside it)")
 	root.PersistentFlags().StringVar(&outputFmt, "output", "table",
 		"output format: table or json")
 	root.PersistentFlags().BoolVarP(&verbose, "verbose", "V", false,
@@ -125,11 +125,9 @@ func newRootCmd() *cobra.Command {
 		newDoctorCmd(&endpoint, &outputFmt),
 	)
 	// The daemon command group manages the native daemon on macOS and
-	// Windows. On Linux jerboad is a service the installer sets up, so the
-	// group has nothing to do and is hidden.
-	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
-		root.AddCommand(newDaemonCmd())
-	}
+	// Windows. On Linux jerboad is a systemd service: status still reports
+	// whether it answers, and the other subcommands say how to manage it.
+	root.AddCommand(newDaemonCmd())
 	explainArgCounts(root)
 	return root
 }

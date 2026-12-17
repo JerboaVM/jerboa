@@ -17,10 +17,10 @@ import (
 func TestNewProviderWithAddr(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	// No collector listens here: the exporter connects lazily, so creating
+	// the provider must not fail (it used to skip, which hid F2).
 	p, err := NewProvider(ctx, "localhost:4317", "test")
-	if err != nil {
-		t.Skipf("skipping: %v", err)
-	}
+	require.NoError(t, err)
 	require.NotNil(t, p)
 	require.NoError(t, p.Shutdown(ctx))
 }

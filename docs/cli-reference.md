@@ -23,7 +23,7 @@ Every `jerboa` command accepts:
 | Flag | Description |
 |---|---|
 | `-H, --host` | Daemon endpoint override |
-| `--store` | Local client-side store root used by commands that touch client-owned state |
+| `--store` | Where an older CLI kept its client-side state (default `~/.jerboa/images`). Only `jerboa volume migrate` reads it, from the `volumes` directory beside it; every other command ignores it |
 | `--output table\|json` | Output format; any other value is refused |
 | `-V, --verbose` | Show raw build/download output |
 | `-v, --version` | Show CLI version |
@@ -828,6 +828,8 @@ Notes:
 Copy a legacy volume, one that an older CLI kept on the client side, into the
 daemon's store. Stop every VM that uses the source first. The source is kept,
 and an existing destination is never overwritten.
+The source is the `volumes` directory beside the global `--store` (default
+`~/.jerboa/volumes`); when it does not exist the command fails with that path.
 
 ### `jerboa volume ls`
 ### `jerboa volume inspect <name>`
@@ -1051,20 +1053,20 @@ Spark, saying why.
 | `--auth-token` | Deprecated: a token on the command line is visible to other local users in `ps`. Use `--auth-token-file` or `JERBOA_AUTH_TOKEN` |
 | `--insecure` | Allow serving a TCP endpoint, or metrics and the dashboard off loopback, without a token (unsafe). A TCP endpoint with no token is rejected at startup otherwise; a Unix socket needs no token (it is restricted to the owning user with `0600` permissions) |
 | `--spark-bin` | Spark executable (default: `spark` on PATH, else beside `jerboad`) |
-| `--jerboa-kernel` | The Rust kernel (an ELF for the host's architecture) that boots every image (default: `jkernel` beside `jerboad`). Required: the daemon does not start without it (`no kernel to boot: put jkernel beside jerboad or pass --jerboa-kernel PATH`) |
+| `--jerboa-kernel` | The Rust kernel (an ELF for the host's architecture) that boots every image (default: `jkernel` beside `jerboad`). Required: the daemon does not start without it (`no kernel to boot: put jkernel beside jerboad or pass --jerboa-kernel PATH`), nor when the file is missing, unreadable, empty or not a regular file |
 | `--burrow` | The `burrow` tool that builds images and formats volumes (default: `burrow` beside `jerboad`, else on PATH). Without it `build` and `volume seed` are refused with that reason |
-| `--spark-security` | A JSON policy with the outbound and DNS permissions of guests, replacing the default (public addresses only). See [Using Jerboa on macOS]({% link macos-guide.md %}#restricting-or-widening-outbound-access) |
+| `--spark-security` | A JSON policy with the outbound and DNS permissions of guests, replacing the default (public addresses only). It is checked at startup: a field the daemon does not know, a `version` other than `1`, `listeners` (published ports declare those), more than 64 `egress` rules, or a malformed `egress` or `dns` entry stops it with the reason. See [Using Jerboa on macOS]({% link macos-guide.md %}#restricting-or-widening-outbound-access) |
 | `--snapshot-dir` | The private snapshot store |
 | `--snapshot-max-count` | Maximum number of stored snapshots (default `16`; `0` disables the limit) |
 | `--snapshot-max-bytes` | Maximum total bytes of stored snapshots (default 32 GiB; `0` disables the limit) |
 | `--native-peering` | macOS networks: `auto` (default) links VMs of a network directly when the VMM supports it; `off` sends every frame through the daemon's switch |
 | `--store` | Image store root directory (default `~/.jerboa/images`) |
-| `--signing-dir` | Directory of the `policy.json` and `signers.json` that pulls are checked against (default: `JERBOA_SIGNING_DIR`, else `~/.jerboa` of the user the daemon runs as). Must be an absolute path; without one, push and pull are disabled. See [Signed images]({% link registry.md %}#signed-images) |
+| `--signing-dir` | Directory of the `policy.json` and `signers.json` that pulls are checked against (default: `JERBOA_SIGNING_DIR`, else `~/.jerboa` of the user the daemon runs as). Must be an absolute path; without one, push and pull are disabled, and clients that ask for them are told why. See [Signed images]({% link registry.md %}#signed-images) |
 | `--vm-disk-dir` | Directory for per-VM private boot disks (default `~/.jerboa/vm-disks`). Keep it on the image store's filesystem: on btrfs, XFS (reflink) and APFS each start clones the image instantly; elsewhere a sparse copy writes only the image's data blocks. Leftover disks from VMs that are no longer running are removed at startup |
 | `--vm-store` | VM state store backend: `file` (default) or `sqlite` |
 | `--vm-log-max-bytes` | Max in-memory serial log bytes retained per VM (`0` = 4 MiB default) |
 | `--memory-reclaim` | Give the host back the memory guests free (default `true`). Each VM gets a virtio-balloon device with free page reporting: the guest kernel reports the 2 MiB pages it frees about 2 seconds later, and Spark releases their host memory. The balloon never takes memory a guest is using. `--memory-reclaim=false` attaches no balloon, so a VM keeps its peak memory |
-| `--log-format` | Log format: `text` (default) or `json` |
+| `--log-format` | Log format: `text` (default) or `json`; any other value stops startup |
 | `--metrics-addr` | HTTP address for Prometheus metrics (e.g. `127.0.0.1:9090`); empty disables metrics. Off loopback it needs an observability token |
 | `--ui-addr` | HTTP address for the web dashboard (e.g. `127.0.0.1:8080`); empty disables it. It needs an observability token, on loopback too |
 | `--observability-token` | Deprecated, like `--auth-token`: use `--observability-token-file` or `JERBOA_OBSERVABILITY_TOKEN` |

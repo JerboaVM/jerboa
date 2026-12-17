@@ -254,6 +254,11 @@ func TestVolumeMigrateWithoutALegacyVolume(t *testing.T) {
 		afCleanError(t, res.err)
 	}
 	require.Zero(t, e.dials.Load())
+	// A --store with no volumes beside it names what is missing, and the
+	// command leaves nothing behind there.
+	res = e.run("--store", store, "volume", "migrate", "ghost")
+	afCleanError(t, res.err, "no legacy volumes at "+filepath.Join(filepath.Dir(store), "volumes"))
+	require.NoDirExists(t, filepath.Join(filepath.Dir(store), "volumes"))
 }
 
 // The legacy volume's metadata exists but its disk is gone. The command must

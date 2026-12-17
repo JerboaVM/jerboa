@@ -22,10 +22,18 @@ import (
 func nativeLifecycle() bool { return runtime.GOOS == "darwin" || runtime.GOOS == "windows" }
 
 // newDaemonCmd builds the `jerboa daemon` command group, which manages the
-// native daemon on macOS and Windows.
+// native daemon on macOS and Windows, and on Linux reports whether the
+// systemd service answers.
 func newDaemonCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "daemon", Short: "Manage the native macOS ARM64 daemon"}
-	if runtime.GOOS == "windows" {
+	switch runtime.GOOS {
+	case "linux":
+		cmd.Short = "Show whether the jerboad service answers"
+		cmd.Long = "Show whether the jerboad daemon answers.\n\n" +
+			"On Linux jerboad is a systemd service: jerboa daemon status reports\n" +
+			"whether it answers; manage it with sudo systemctl start|stop|restart jerboad\n" +
+			"and read its log with journalctl -u jerboad."
+	case "windows":
 		cmd.Short = "Manage the native Windows daemon"
 		cmd.Long = "Manage the jerboad daemon.\n\n" +
 			"It runs natively: jerboad.exe as a process of yours, with VMs on Spark\n" +
@@ -105,7 +113,13 @@ func newDaemonStatusCmd() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			out := cmd.OutOrStdout()
-			endpoint := config.ResolveEndpoint("")
+			override := ""
+			for _, name := range []string{"host", "socket"} {
+				if flag := cmd.Flag(name); flag != nil && flag.Changed && override == "" {
+					override = flag.Value.String()
+				}
+			}
+			endpoint := config.ResolveEndpoint(override)
 			token := config.ResolveToken()
 			if token == "" {
 				if t, _, err := daemonfile.Load(daemonJSONPath()); err == nil {

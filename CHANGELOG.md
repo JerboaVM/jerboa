@@ -88,6 +88,16 @@ upgraded in place: their history is in the git history of this file.
   (`192.0.0.0/24`, `192.0.2.0/24`, `192.88.99.0/24`, `198.18.0.0/15`,
   `198.51.100.0/24`, `203.0.113.0/24`). An explicit `--spark-security`
   egress rule still opens any of them.
+- **`jerboad --spark-security` is checked when the daemon starts.** The
+  policy must hold only the documented fields (`version`, `mode`,
+  `egress`, `dns`, `public_egress`), with `version` 1, `mode` `hardened`
+  or left out, at most 64 well-formed `egress` rules and a well-formed
+  `dns`; the daemon refuses to start otherwise and says what is wrong.
+  These are the rules a VM on a named network already applied; a VM on no
+  network used to pass other fields to Spark unchecked, and a misspelled
+  field was dropped without a word. **A policy with other fields, such as
+  `listeners`, now stops the daemon:** remove them (published ports
+  declare a VM's listeners).
 
 - **`jerboa run` says when the image ignores a variable.** A variable given
   with `-e` or `--env-file` that the image does not declare (as a template
@@ -174,6 +184,14 @@ upgraded in place: their history is in the git history of this file.
   `package.manifest` whose `Program` has a `..` element or a Windows drive
   or UNC path is refused when the package is loaded, and `jerboa pkg load`
   takes the program only from a regular file inside the package directory.
+
+- **`jerboa daemon start` on macOS keeps to the HOME it runs with.** The
+  launchd job now sets `HOME`, so the daemon keeps its store, signing
+  policy and socket under that home's `.jerboa`. A daemon started with a
+  HOME other than the account's own gets a launchd label of its own
+  (`dev.jerboa.daemon.home-<hash>`), so `start`, `restart` and `stop` from
+  a sandbox, CI or a test never replace or stop the user's daemon or the
+  one Jerboa Desktop manages.
 
 ### Fixed
 
@@ -304,6 +322,33 @@ upgraded in place: their history is in the git history of this file.
   is healthy as documented.
 - **`jerboa logs` of a VM taken over after a daemon restart says why it is
   empty.** Its console went to the previous daemon; the log now says so.
+
+- **`jerboad --trace-addr` starts.** The daemon's tracing resource no
+  longer conflicts with the OpenTelemetry SDK's default one (`conflicting
+  Schema URL`), which kept the daemon from starting, with or without a
+  collector.
+- **`jerboad` checks its flags at startup.** A `--jerboa-kernel` that is
+  missing, unreadable, empty or not a regular file stops startup with the
+  path, as the docs say, instead of failing the first `run`. A
+  `--log-format` other than `text` or `json` is refused. A flag error is
+  one line that points to `jerboad --help`, without the whole usage, and
+  the error for a TCP endpoint without a token names `--auth-token-file`
+  or `JERBOA_AUTH_TOKEN` instead of the deprecated `--auth-token`.
+- **Disabled pulls say why.** When the daemon's signing directory cannot be
+  used (no home directory, or a relative `--signing-dir` or
+  `JERBOA_SIGNING_DIR`), `jerboa pull` and `push` now get the reason, not
+  only `registry push and pull are disabled`.
+- **`jerboa daemon status` on Linux.** The `daemon` group now exists on
+  Linux as documented: `status` reports whether the jerboad service answers
+  (and honours `--host`), and `start`, `stop`, `restart` and `logs` name the
+  `systemctl` or `journalctl` command to use. `jerboa config set` on Linux
+  no longer suggests `jerboa daemon restart`: for `daemon.token` it says the
+  service keeps its own token, and for the other daemon settings how to
+  give the service the flag.
+- **`--store` is documented as what it is.** The CLI's global `--store`
+  only tells `jerboa volume migrate` where an older CLI kept its volumes;
+  a store with no volumes beside it now fails the migration with that path
+  instead of creating an empty directory.
 
 ## [0.1.1] - 2026-12-13
 

@@ -44,7 +44,7 @@ The implementation has been exercised on one Apple Silicon Mac. This is not a ce
 "$bundle/bin/jerboa" daemon stop
 ```
 
-`daemon start` registers `dev.jerboa.daemon` in the current user's GUI launchd domain. It uses a private Unix socket at `~/.jerboa/jerboad.sock`, shares the CLI/Desktop token in `~/.jerboa/daemon.json`, and logs to `~/.jerboa/jerboad.log`. It requires a logged-in GUI session. `restart` and `stop` operate on that named service, never on a PID from a stale file. This preview does not register automatic startup at login.
+`daemon start` registers `dev.jerboa.daemon` in the current user's GUI launchd domain. The job runs with the `HOME` the command ran with, so the daemon's store, signing policy and socket are that home's `.jerboa`; when that `HOME` is not the account's own (a sandbox, CI, a test), the job gets a label of its own, `dev.jerboa.daemon.home-<hash>`, and never replaces or stops the user's daemon. It uses a private Unix socket at `~/.jerboa/jerboad.sock`, shares the CLI/Desktop token in `~/.jerboa/daemon.json`, and logs to `~/.jerboa/jerboad.log`. It requires a logged-in GUI session. `restart` and `stop` operate on that named service, never on a PID from a stale file. This preview does not register automatic startup at login.
 
 The daemon is resolved beside the CLI (or at `daemon.jerboad_path` in `~/.jerboa/config.toml`). `daemon start` passes it Spark with `--spark-bin`: the one `JERBOA_SPARK_BIN` names, else `spark` beside `jerboad`, else on PATH, else `/opt/homebrew/bin/spark`. The daemon finds the kernel (`jkernel`) and `burrow` beside itself. To control a different endpoint, use the regular client commands with `--host`; managed start/stop require the default local endpoint.
 

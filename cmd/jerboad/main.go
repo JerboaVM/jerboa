@@ -82,7 +82,14 @@ func newRootCmd() *cobra.Command {
 		Use:     "jerboad",
 		Short:   "Unikernel engine daemon",
 		Version: version,
+		// An error is printed once, by main, without the usage block that
+		// buried it; a flag error points to --help instead.
+		SilenceUsage:  true,
+		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := checkLogFormat(logFormat); err != nil {
+				return err
+			}
 			endpoint := hostFlag
 			if endpoint == "" {
 				endpoint = socketFlag
@@ -100,7 +107,7 @@ func newRootCmd() *cobra.Command {
 			// unauthenticated unless the operator explicitly opts in.
 			if authToken == "" && strings.HasPrefix(endpoint, "tcp://") && !allowInsecure {
 				return fmt.Errorf("jerboad: refusing to serve TCP endpoint %q without authentication; "+
-					"set --auth-token or JERBOA_AUTH_TOKEN, or pass --insecure to override", endpoint)
+					"set --auth-token-file or JERBOA_AUTH_TOKEN, or pass --insecure to override", endpoint)
 			}
 			if err := checkTokenStrength(endpoint, authToken, allowInsecure); err != nil {
 				return err
@@ -124,6 +131,9 @@ func newRootCmd() *cobra.Command {
 				}
 				if !json.Valid(data) {
 					return fmt.Errorf("the Spark security policy must be valid JSON")
+				}
+				if err := vm.ValidateSecurityPolicy(data); err != nil {
+					return fmt.Errorf("jerboad: --spark-security %s: %w", fcSecurityPath, err)
 				}
 				fcOpts = append(fcOpts, vm.WithFCSecurity(data))
 			}
@@ -220,8 +230,8 @@ var removedClusterFlags = []string{"cluster-addr", "cluster-token", "cluster-tok
 // removedCKernelFlags are the flags of the C kernel, which was removed.
 var removedCKernelFlags = []string{"spark-kernel", "tools-dir"}
 
-// removedFlagError explains an unknown-flag error for a removed flag and
-// returns every other error unchanged.
+// removedFlagError explains an unknown-flag error for a removed flag, and
+// points every other flag error to --help, whose usage is not printed.
 func removedFlagError(err error) error {
 	for _, name := range removedClusterFlags {
 		if err.Error() == "unknown flag: --"+name {
@@ -235,7 +245,38 @@ func removedFlagError(err error) error {
 				"remove it from the daemon's command line (the Rust kernel is --jerboa-kernel)", name)
 		}
 	}
-	return err
+	return fmt.Errorf("jerboad: %w (see jerboad --help)", err)
+}
+
+// checkLogFormat refuses a --log-format the daemon has no handler for,
+// instead of falling back to text without a word.
+func checkLogFormat(format string) error {
+	switch format {
+	case "text", "json":
+		return nil
+	}
+	return fmt.Errorf("jerboad: --log-format %q is invalid (want text or json)", format)
+}
+
+// checkKernel makes sure the Rust kernel can be read, so a wrong
+// --jerboa-kernel stops startup instead of the first VM.
+func checkKernel(path string) error {
+	f, err := os.Open(path) //nolint:gosec // operator-chosen kernel file
+	if err != nil {
+		return fmt.Errorf("jerboad: the kernel %s cannot be read: %w (pass --jerboa-kernel PATH)", path, err)
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("jerboad: the kernel %s: %w", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("jerboad: the kernel %s is not a regular file (pass --jerboa-kernel PATH)", path)
+	}
+	if info.Size() == 0 {
+		return fmt.Errorf("jerboad: the kernel %s is empty (pass --jerboa-kernel PATH)", path)
+	}
+	return nil
 }
 
 func serve(ctx context.Context, endpoint, authToken, obsToken, storePath, vmStoreType, metricsAddr, uiAddr, logFormat, traceAddr, sparkBin, jerboaKernel, vmDiskDir string, fcOpts ...vm.FCOption) error {
@@ -257,6 +298,9 @@ func serve(ctx context.Context, endpoint, authToken, obsToken, storePath, vmStor
 	// The Rust kernel is the one every VM boots.
 	if jerboaKernel == "" {
 		return fmt.Errorf("jerboad: no kernel to boot: put %s beside jerboad or pass --jerboa-kernel PATH", jerboaKernelName)
+	}
+	if err := checkKernel(jerboaKernel); err != nil {
+		return err
 	}
 
 	vmStore, err := newVMStore(vmStoreType, vmsDir())
@@ -377,7 +421,7 @@ func serve(ctx context.Context, endpoint, authToken, obsToken, storePath, vmStor
 		vmSrv.SetAuthToken(authToken)
 		slog.Info("jerboad: client authentication enabled")
 	} else if strings.HasPrefix(endpoint, "tcp://") {
-		slog.Warn("jerboad: TCP endpoint without --auth-token is reachable by any local process; set a token")
+		slog.Warn("jerboad: TCP endpoint without a token is reachable by any local process; set --auth-token-file or JERBOA_AUTH_TOKEN")
 	}
 	if addr, ok := strings.CutPrefix(endpoint, "tcp://"); ok && !httpauth.IsLoopbackAddr(addr) {
 		// Clients authenticate with a challenge, so the token itself is never
@@ -401,6 +445,7 @@ func serve(ctx context.Context, endpoint, authToken, obsToken, storePath, vmStor
 			// the signing directory is unknown.
 			if dir, err := resolveSigningDir(signingDir, os.Getenv, jerboaHome()); err != nil {
 				slog.Error("jerboad: registry push and pull disabled", "err", err)
+				vmSrv.DisableRegistry(err.Error())
 			} else {
 				vmSrv.EnableRegistry(attest.StoreIn(dir))
 				slog.Info("jerboad: image pulls check signatures against this signing directory", "dir", dir)
