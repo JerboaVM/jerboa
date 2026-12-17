@@ -103,13 +103,15 @@ type FirecrackerManager struct {
 	mkCmd         CommandFunc
 	hchecker      *HealthChecker
 	// Platform hooks for the VMM control and runtime paths.
-	vmSockPath        func(id string) string            // socket path as seen by the firecracker process
-	cfgPathForProcess func(path string) string          // translates config file path for the FC process
-	shutdownAPI       func(path string) error           // asks the guest to power down
-	shutdownPath      func(id string) string            // endpoint handed to shutdownAPI
-	vmmLogPath        func(id string) string            // path for Firecracker's --log-path arg
-	readVMMLog        func(path string) ([]byte, error) // reads the VMM log
-	shutdownGrace     time.Duration                     // outer bound after requesting guest shutdown
+	vmSockPath        func(id string) string                                        // socket path as seen by the firecracker process
+	cfgPathForProcess func(path string) string                                      // translates config file path for the FC process
+	shutdownAPI       func(path string) error                                       // asks the guest to power down
+	shutdownPath      func(id string) string                                        // endpoint handed to shutdownAPI
+	signalAPI         func(ctx context.Context, path string, sig GuestSignal) error // passes a signal to the guest program
+	countVMMs         func(supervisorPID int) (int, bool)                           // counts the VMM processes under a supervisor
+	vmmLogPath        func(id string) string                                        // path for Firecracker's --log-path arg
+	readVMMLog        func(path string) ([]byte, error)                             // reads the VMM log
+	shutdownGrace     time.Duration                                                 // outer bound after requesting guest shutdown
 	metrics           MetricsSink
 	diskDir           string
 	metricsDir        string
@@ -141,6 +143,8 @@ func NewFirecrackerManager(fcBin, kernelImage string, opts ...FCOption) *Firecra
 		vmSockPath:        nativeFCSocketPath,
 		cfgPathForProcess: func(p string) string { return p },
 		shutdownAPI:       nativeFCShutdown,
+		signalAPI:         nativeFCSignal,
+		countVMMs:         vmmChildCount,
 		// Spark raises a power button, which the guest handles.
 		shutdownPath:  nativeFCSocketPath,
 		vmmLogPath:    func(id string) string { return filepath.Join(runtimeDirPath(), "fc-"+id+"-vmm.log") },
@@ -178,6 +182,12 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 		return fmt.Errorf("start VM %s: %w", id, err)
 	}
 	defer release()
+	return m.startClaimed(ctx, id, v)
+}
+
+// startClaimed starts v, on which the caller holds a lifecycle claim; id is
+// how the caller named it, for errors.
+func (m *FirecrackerManager) startClaimed(ctx context.Context, id string, v *VM) error {
 	if err := m.validateFCPlatform(v.Cfg); err != nil {
 		return fmt.Errorf("start VM %s: %w", id, err)
 	}
@@ -510,15 +520,41 @@ func (m *FirecrackerManager) beginStopping(v *VM) (stopProgress, error) {
 	return stopStarted, nil
 }
 
-// Signal sends sig to the VM. SIGKILL kills the host process immediately;
-// all other signals use the normal graceful Stop lifecycle, including its
-// exclusive claim, stopping state, timeout and OS-level fallback.
-func (m *FirecrackerManager) Signal(ctx context.Context, id string, sig os.Signal) error {
-	if sig == syscall.SIGKILL {
-		return m.Kill(ctx, id)
+// Signal sends sig to the VM's program. SIGKILL kills the VMM at once, and
+// SIGTERM and SIGINT stop the VM in order (the guest signals its program,
+// waits for it and settles its disks), with Stop's claim, grace and
+// fallback. Every other signal is passed to the program through the VMM;
+// the VM keeps running whatever the program does with it. A VM that is not
+// running has no program to signal, and that is an error.
+func (m *FirecrackerManager) Signal(ctx context.Context, id string, sig GuestSignal) error {
+	v, err := m.store.Resolve(id)
+	if err != nil {
+		return fmt.Errorf(vmmName+" signal %s: %w", id, err)
 	}
-	return m.Stop(ctx, id)
+	if st := v.GetState(); st != StateRunning {
+		// A VM another operation holds (a snapshot restore) is busy rather
+		// than stopped: say so, as Stop and Kill do.
+		_, release, err := m.claimVM(id, "signal")
+		if err != nil {
+			return fmt.Errorf(vmmName+" signal %s: %w", id, err)
+		}
+		release()
+		return fmt.Errorf(vmmName+" signal %s: %w: vm is %s", id, ErrNotRunning, st)
+	}
+	switch sig {
+	case SigKILL:
+		return m.Kill(ctx, id)
+	case SigTERM, SigINT:
+		return m.Stop(ctx, id)
+	}
+	if err := m.signalAPI(ctx, m.shutdownPath(v.ID), sig); err != nil {
+		return fmt.Errorf(vmmName+" signal %s: send %s: %w", id, sig, err)
+	}
+	return nil
 }
+
+// ErrNotRunning is returned for an operation that needs a running VM.
+var ErrNotRunning = errors.New("vm is not running")
 
 // Remove deletes a stopped VM from the registry.
 func (m *FirecrackerManager) Remove(_ context.Context, id string) error {
@@ -597,7 +633,7 @@ func watchFCExit(cmd *exec.Cmd) *fcExit {
 
 func (m *FirecrackerManager) monitor(v *VM, cmd *exec.Cmd, exit *fcExit, sockPath, cfgPath, vmmLog, rootfs string) {
 	defer recoverGoroutine(vmmName+" monitor", v.ID)
-	exitErr := waitFCProcess(cmd, exit, sockPath)
+	exitErr := waitFCProcess(cmd, exit, sockPath, m.countVMMs)
 	failure := exitErr
 	now := time.Now()
 	v.mu.Lock()
@@ -648,12 +684,14 @@ func (m *FirecrackerManager) monitor(v *VM, cmd *exec.Cmd, exit *fcExit, sockPat
 	if err := v.transition(StateStopped); err != nil {
 		slog.Debug(vmmName+" monitor: transition to stopped", "vm_id", v.ID, "err", err)
 	}
+	// A stopped VM has no health: the last probe's answer is not current.
+	m.hchecker.Stop(v.ID)
+	v.SetHealthStatus("")
 	if err := m.store.Save(v); err != nil {
 		// Not fatal: the next daemon start finds the process gone and marks
 		// the VM stopped. Until then the registry on disk says it runs.
 		slog.Warn("monitor: record stopped state", "vm_id", v.ID, "err", err)
 	}
-	m.hchecker.Stop(v.ID)
 
 	if explicitStop {
 		return
@@ -708,31 +746,32 @@ func (m *FirecrackerManager) restartVM(old *VM) {
 		m.metrics.RecordRestart()
 	}
 
-	ctx := context.Background()
-	newVM, err := m.store.Create(old.Cfg)
-	if err != nil {
-		slog.Error(vmmName+" monitor: failed to create replacement vm", "vm_id", old.ID, "err", err)
+	// The VM restarts as itself, keeping its ID, name, console log and
+	// compose ownership, as a container does: only what belongs to one run
+	// (the process, the done channel, an attach session) is renewed.
+	if err := old.beginRestart(); err != nil {
+		slog.Info(vmmName+" monitor: restart skipped", "vm_id", old.ID, "err", err)
+		return
+	}
+	old.mu.Lock()
+	old.RestartCount = restartCount + 1
+	old.mu.Unlock()
+	if err := m.startClaimed(context.Background(), old.ID, old); err != nil {
+		// A start that failed before it got the VM to starting leaves it
+		// created, with nothing to run or stop it: it goes back to stopped,
+		// where the user sees the crash it never recovered from.
+		if old.abandonRestart() {
+			if serr := m.store.Save(old); serr != nil {
+				slog.Warn(vmmName+" monitor: record a failed restart", "vm_id", old.ID, "err", serr)
+			}
+		}
+		slog.Error(vmmName+" monitor: failed to restart vm", "vm_id", old.ID, "err", err)
 		if m.metrics != nil {
 			m.metrics.RecordError()
 		}
 		return
 	}
-	newVM.mu.Lock()
-	newVM.RestartCount = restartCount + 1
-	newVM.mu.Unlock()
-	_ = m.store.Save(newVM)
-
-	if err := m.Start(ctx, newVM.ID); err != nil {
-		slog.Error(vmmName+" monitor: failed to start replacement vm", "vm_id", newVM.ID, "err", err)
-		if m.metrics != nil {
-			m.metrics.RecordError()
-		}
-		return
-	}
-	slog.Info(vmmName+" monitor: replacement vm started", "old_id", old.ID, "new_id", newVM.ID)
-	if err := m.store.Remove(old.ID); err != nil {
-		slog.Warn(vmmName+" monitor: failed to remove old vm", "vm_id", old.ID, "err", err)
-	}
+	slog.Info(vmmName+" monitor: vm restarted", "vm_id", old.ID, "attempt", restartCount+1)
 }
 
 // guestMACFromIP derives a stable, locally-administered unicast MAC from a

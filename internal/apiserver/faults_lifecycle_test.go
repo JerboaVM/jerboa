@@ -461,7 +461,7 @@ func TestStopKillSignalFault_ManagerFails(t *testing.T) {
 	require.Nil(t, rpcErr)
 	e.mgr.StopFn = func(context.Context, string) error { return errInjected }
 	e.mgr.KillFn = func(context.Context, string) error { return errInjected }
-	e.mgr.SignalFn = func(context.Context, string, os.Signal) error { return errInjected }
+	e.mgr.SignalFn = func(context.Context, string, vm.GuestSignal) error { return errInjected }
 
 	for _, tc := range []struct {
 		method string

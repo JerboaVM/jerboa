@@ -29,8 +29,3 @@ func statfsSpace(dir string) (total, free int64) {
 	bs := int64(st.Bsize)                               //nolint:unconvert // Bsize differs in type across platforms
 	return int64(st.Blocks) * bs, int64(st.Bavail) * bs //nolint:gosec,unconvert // block counts fit in int64
 }
-
-const (
-	sigUSR1 = syscall.SIGUSR1
-	sigUSR2 = syscall.SIGUSR2
-)

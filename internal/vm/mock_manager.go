@@ -5,7 +5,6 @@ package vm
 import (
 	"context"
 	"fmt"
-	"os"
 	"sync"
 	"time"
 )
@@ -18,7 +17,7 @@ type MockManager struct {
 	StartFn  func(ctx context.Context, id string) error
 	StopFn   func(ctx context.Context, id string) error
 	KillFn   func(ctx context.Context, id string) error
-	SignalFn func(ctx context.Context, id string, sig os.Signal) error
+	SignalFn func(ctx context.Context, id string, sig GuestSignal) error
 	RemoveFn func(ctx context.Context, id string) error
 	GetFn    func(id string) (*VM, error)
 	ListFn   func() []*VM
@@ -99,7 +98,7 @@ func (m *MockManager) Kill(ctx context.Context, id string) error {
 	return v.transition(StateStopped)
 }
 
-func (m *MockManager) Signal(ctx context.Context, id string, sig os.Signal) error {
+func (m *MockManager) Signal(ctx context.Context, id string, sig GuestSignal) error {
 	if m.SignalFn != nil {
 		return m.SignalFn(ctx, id, sig)
 	}

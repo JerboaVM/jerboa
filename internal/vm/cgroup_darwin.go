@@ -49,41 +49,61 @@ func defaultApplyLimits(v *VM, pid int) error {
 		v.AddWarning(fmt.Sprintf("macOS maps CPU weight %d to nice %d; scheduler priority is not a proportional cgroup guarantee", v.Cfg.CPUShares, nice))
 	}
 	if v.Cfg.MemoryMax > 0 {
-		initial, err := readHostUsage(pid)
+		// The guest's memory is in the VMM, a descendant of the supervisor
+		// pid names (spark --api-sock starts spark --vmm-child): the whole
+		// tree is measured, as jerboa stats does, or the watchdog only ever
+		// sees the supervisor's few MiB.
+		tree := &treeStats{pid: pid, vm: v, tree: true}
+		initial, err := hostUsageReader(pid)
 		if err != nil {
 			return fmt.Errorf("native memory watchdog unavailable: %w", err)
 		}
+		tree.rootStart = initial.start
 		cg := &CgroupManager{done: make(chan struct{})}
 		v.mu.Lock()
 		v.cgroupMgr = cg
 		v.mu.Unlock()
 		v.AddWarning("macOS memory-max uses a 100ms resident-memory watchdog; temporary overshoot is possible (not a cgroup hard limit)")
-		go func() {
-			ticker := time.NewTicker(100 * time.Millisecond)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-cg.done:
-					return
-				case <-ticker.C:
-					u, err := readHostUsage(pid)
-					if err != nil || u.start != initial.start {
-						return
-					}
-					if u.rss > v.Cfg.MemoryMax {
-						v.AddWarning(fmt.Sprintf("memory watchdog stopped VM: resident bytes %d exceeded %d", u.rss, v.Cfg.MemoryMax))
-						slog.Warn("native memory limit exceeded", "vm_id", v.ID, "rss", u.rss, "limit", v.Cfg.MemoryMax)
-						v.mu.RLock()
-						proc := v.proc
-						v.mu.RUnlock()
-						if proc != nil {
-							_ = proc.kill()
-						}
-						return
-					}
-				}
-			}
-		}()
+		go watchMemory(v, tree, cg.done, 100*time.Millisecond)
 	}
 	return nil
+}
+
+// watchMemory kills v's VMM once the resident memory of its process tree
+// exceeds v.Cfg.MemoryMax. It ends when done closes or the root process is
+// gone (its identity no longer matches).
+func watchMemory(v *VM, tree *treeStats, done <-chan struct{}, every time.Duration) {
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-ticker.C:
+			usages, err := tree.readUsages()
+			if err != nil {
+				// Gone, or a child listing that failed this once.
+				if root, rerr := hostUsageReader(tree.pid); rerr != nil || root.start != tree.rootStart {
+					return
+				}
+				continue
+			}
+			var rss int64
+			for _, u := range usages {
+				rss = saturatingAddInt64(rss, u.rss)
+			}
+			if rss <= v.Cfg.MemoryMax {
+				continue
+			}
+			v.AddWarning(fmt.Sprintf("memory watchdog stopped VM: resident bytes %d exceeded %d", rss, v.Cfg.MemoryMax))
+			slog.Warn("native memory limit exceeded", "vm_id", v.ID, "rss", rss, "limit", v.Cfg.MemoryMax)
+			v.mu.RLock()
+			proc := v.proc
+			v.mu.RUnlock()
+			if proc != nil {
+				_ = proc.kill()
+			}
+			return
+		}
+	}
 }

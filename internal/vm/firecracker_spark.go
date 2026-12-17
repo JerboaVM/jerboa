@@ -123,6 +123,16 @@ func nativeFCShutdown(socket string) error {
 	return nil
 }
 
+// nativeFCSignal asks the VMM to pass sig to the guest program (Spark's
+// SendSignal action, which takes Linux numbers on every host). Spark answers
+// 409 when the VM is not running.
+func nativeFCSignal(ctx context.Context, socket string, sig GuestSignal) error {
+	ctx, cancel := context.WithTimeout(ctx, nativeFCControlTimeout)
+	defer cancel()
+	_, err := nativeFCAccepted(ctx, socket, "/actions", map[string]any{"action_type": "SendSignal", "signal": int(sig)})
+	return err
+}
+
 // preflightFCConfig asks the VMM about a config before starting it only when
 // the answer changes what is started: a config that offers a direct VM-to-VM
 // link to a VMM too old to declare its capabilities, until that VMM has
@@ -295,7 +305,7 @@ func awaitFCReady(ctx context.Context, socket string, exit *fcExit) error {
 
 // The API supervisor outlives the guest. Reap it after guest exit and retain
 // the guest's result so RestartOnFailure does not use the supervisor's status.
-func waitFCProcess(cmd *exec.Cmd, exit *fcExit, socket string) error {
+func waitFCProcess(cmd *exec.Cmd, exit *fcExit, socket string, countVMMs func(int) (int, bool)) error {
 	// Short-lived guests often exit just after readiness. Observe their result
 	// promptly, then return to the normal cadence for long-running services.
 	started := time.Now()
@@ -307,6 +317,7 @@ func waitFCProcess(cmd *exec.Cmd, exit *fcExit, socket string) error {
 	var guestErr error
 	terminal := false
 	var quitBy time.Time
+	watch := &vmmWatch{root: cmd.Process.Pid, count: countVMMs}
 	for {
 		select {
 		case <-exit.done:
@@ -327,6 +338,21 @@ func waitFCProcess(cmd *exec.Cmd, exit *fcExit, socket string) error {
 				continue
 			}
 			s, err := readNativeFCStateWithClient(context.Background(), client)
+			if err == nil && s.State == "Running" && watch.lost(time.Now()) {
+				// The supervisor still says Running, but its VMM is gone
+				// (killed, or crashed past the supervisor's notice): the
+				// guest is dead, and the supervisor is ended with it.
+				slog.Warn("spark: a process of the VM (the VMM or its network helper) ended while its supervisor reports the guest running; ending the VM", "pid", cmd.Process.Pid)
+				terminal = true
+				guestErr = errVMMGone
+				_, _ = nativeFCAccepted(context.Background(), socket, "/actions", map[string]string{"action_type": "ForceStop"})
+				if quitSupervisor(socket) {
+					quitBy = time.Now().Add(supervisorQuitWait)
+				} else {
+					_ = terminateProcess(cmd.Process)
+				}
+				continue
+			}
 			if err != nil || (s.State != "Exited" && s.State != "Failed") {
 				continue
 			}
@@ -349,6 +375,56 @@ func waitFCProcess(cmd *exec.Cmd, exit *fcExit, socket string) error {
 			}
 		}
 	}
+}
+
+// errVMMGone is the failure of a VM whose VMM, or the helper its network
+// runs in, ended while its supervisor went on reporting the guest running.
+var errVMMGone = errors.New("the VMM or its network helper ended unexpectedly")
+
+// vmmGrace is how long fewer VMM processes than were running may be seen
+// before the VM counts as dead: a supervisor that saw its VMM end reports it
+// well within this, and a snapshot restore replaces its VMM within it.
+const vmmGrace = 2 * time.Second
+
+// vmmCheckEvery is how often the supervisor's process tree is looked at.
+const vmmCheckEvery = 500 * time.Millisecond
+
+// vmmWatch tells when a supervisor has lost its VMM. Spark runs the guest in
+// spark --vmm-child processes under the supervisor (on Linux a relay outside
+// the sandbox and the VMM inside it). When one of them dies, the supervisor
+// should see it; when it does not (the relay outlives the VMM), the VM would
+// be listed as running for ever. The watch remembers how many VMM processes
+// ran at most and reports the VMM lost once fewer have run for vmmGrace.
+type vmmWatch struct {
+	root      int
+	count     func(pid int) (int, bool)
+	max       int
+	short     time.Time // when fewer than max were first seen; zero when not
+	lastCheck time.Time
+}
+
+// lost reports whether the VMM is gone, looking at the tree at most every
+// vmmCheckEvery. A platform that cannot count VMM processes never reports
+// one lost.
+func (w *vmmWatch) lost(now time.Time) bool {
+	if w == nil || w.count == nil || now.Sub(w.lastCheck) < vmmCheckEvery {
+		return false
+	}
+	w.lastCheck = now
+	n, ok := w.count(w.root)
+	if !ok {
+		return false
+	}
+	if n >= w.max {
+		w.max = n
+		w.short = time.Time{}
+		return false
+	}
+	if w.short.IsZero() {
+		w.short = now
+		return false
+	}
+	return now.Sub(w.short) >= vmmGrace
 }
 
 // supervisorQuitWait is how long a supervisor asked to quit has before it is

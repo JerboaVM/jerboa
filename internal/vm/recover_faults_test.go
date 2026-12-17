@@ -280,3 +280,19 @@ func TestFaults_AdoptMonitorRemovesTheEnvFile(t *testing.T) {
 	waitDone(t, v)
 	assert.NoFileExists(t, path)
 }
+
+// A VM taken over by a restarted daemon has lost its console (it went to the
+// previous daemon): `jerboa logs` must say so rather than show nothing.
+func TestFaults_AdoptedVMSaysItsConsoleIsLost(t *testing.T) {
+	store := NewMemoryStore()
+	v, err := store.Create(Config{Name: "app", ImagePath: "a.img"})
+	require.NoError(t, err)
+	pid, _ := survivingHypervisor(t, v.ID)
+	v.mu.Lock()
+	v.State = StateRunning
+	v.mu.Unlock()
+
+	require.False(t, recoverVM(store, v, pid))
+	require.Equal(t, StateRunning, v.GetState())
+	assert.Contains(t, string(v.logBuf.Bytes()), "console output is not available")
+}

@@ -3,6 +3,7 @@
 package vm
 
 import (
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -20,6 +21,10 @@ func recoverGoroutine(what, vmID string) {
 			"goroutine", what, "vm_id", vmID, "panic", r, "stack", string(debug.Stack()))
 	}
 }
+
+// adoptedConsoleNotice is what `jerboa logs` shows for a VM a restarted
+// daemon took over.
+const adoptedConsoleNotice = "[jerboa] the daemon restarted at %s and took over this running VM; its console output is not available from before then or after (it went to the previous daemon). Stop and run the VM again to see its console.\n"
 
 // adoptPollInterval is how often a re-adopted VM's process is polled for exit.
 const adoptPollInterval = 2 * time.Second
@@ -44,6 +49,10 @@ func recoverVM(s Store, v *VM, pid int) (needsSave bool) {
 		v.pid = pid
 		v.proc = &osProcess{p: p}
 		slog.Info("restore: re-adopted running vm", "vm_id", v.ID, "pid", pid)
+		// The console went to the daemon that started the VMM, through a
+		// pipe that ended with it: say so where the user looks for it,
+		// instead of showing an empty log.
+		_, _ = fmt.Fprintf(&v.logBuf, adoptedConsoleNotice, time.Now().UTC().Format(time.RFC3339))
 		go adoptMonitor(s, v)
 		return false
 	}
@@ -124,6 +133,7 @@ func adoptMonitor(s Store, v *VM) {
 		if err := v.transition(StateStopped); err != nil {
 			slog.Debug("adopt monitor: transition to stopped", "vm_id", v.ID, "err", err)
 		}
+		v.SetHealthStatus("")
 		_ = s.Save(v)
 		return
 	}

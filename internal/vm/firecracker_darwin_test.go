@@ -507,7 +507,7 @@ func TestWaitFCProcessPreservesGuestExit(t *testing.T) {
 			defer cancel()
 			cmd := exec.CommandContext(ctx, "/bin/sleep", "30")
 			require.NoError(t, cmd.Start())
-			err = waitFCProcess(cmd, watchFCExit(cmd), socket)
+			err = waitFCProcess(cmd, watchFCExit(cmd), socket, vmmChildCount)
 			if code == 0 {
 				require.NoError(t, err)
 			} else {

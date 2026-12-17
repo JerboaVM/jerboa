@@ -23,6 +23,20 @@ upgraded in place: their history is in the git history of this file.
 
 ### Changed
 
+- **`jerboa exec --signal` passes the signal to the program.** SIGHUP,
+  SIGUSR1, SIGUSR2 and every other signal reach the program in the VM, which
+  keeps running (a reload no longer stops it). SIGTERM and SIGINT still stop
+  the VM in order and SIGKILL kills it. Numbers are now the guest's (Linux)
+  numbers on every host, from 1 to 64: on macOS `10` is SIGUSR1, as the
+  program sees it, not the host's SIGBUS. Any other number, an unknown name
+  and a VM that is not running are errors (exit 1) instead of a silent stop
+  or success.
+- **`--restart` restarts the VM under its own ID.** A VM restarted by its
+  restart policy keeps its ID, name, console log and compose project, as a
+  container does, instead of coming back as a new VM with another ID.
+- **`jerboa stats --watch` refuses an interval under a second** (`-i 0s`,
+  `-i 500ms`) instead of quietly using one second.
+
 - **One address for the installer.** `https://releases.jerboa.dev/install.sh`
   now redirects to `https://jerboa.dev/install.sh`, the copy checked against
   the release's signed inventory. Both commands keep working.
@@ -267,6 +281,29 @@ upgraded in place: their history is in the git history of this file.
   `compose.md` no longer mentions a `jerboa start` command; host folders
   document the links a VM can create in a shared folder; `images recipe`
   explains the empty-digest `boot` and `kernel`.
+- **`--memory-max` stops VMs on macOS.** The watchdog measured only Spark's
+  supervisor process, a few MiB; it now counts the VMM process that holds
+  the guest's memory, as `jerboa stats` does.
+- **`jerboa stats` and the dashboard measure the VM on Linux.** They read the
+  whole Spark process tree, VMM included, instead of the supervisor alone,
+  and CPU is measured in the right unit: an idle VM no longer reads 200%.
+- **A VM whose VMM dies is noticed.** When Spark's VMM process, or the
+  helper its network runs in, ends while the supervisor goes on reporting
+  the guest running (Linux, Spark 0.3.0), the daemon now marks the VM
+  stopped as a failure within a few seconds, ends the supervisor, applies
+  `--restart`, and `jerboa run --attach` exits with an error instead of
+  waiting for ever. The failure no longer reads `HVF guest exit` on Linux
+  and Windows.
+- **A stopped VM shows no health.** `jerboa ps` and the dashboard no longer
+  keep showing the last `healthy` of a VM's health check after it stops.
+- **Health checks report the guest.** A `tcp:` check of a VM on the
+  user-mode network (no `--network`) no longer reports a closed guest port
+  as healthy because the host side of the published port accepts: a
+  connection that is closed or reset at once counts as closed. An `http:`
+  check never follows a redirect, also through a VM's own network, so a 3xx
+  is healthy as documented.
+- **`jerboa logs` of a VM taken over after a daemon restart says why it is
+  empty.** Its console went to the previous daemon; the log now says so.
 
 ## [0.1.1] - 2026-12-13
 

@@ -4,6 +4,7 @@ package vm
 
 import (
 	"os"
+	"os/exec"
 	"testing"
 	"time"
 
@@ -71,18 +72,62 @@ func TestProcStatsCollector_FallbackOnNonLinux(t *testing.T) {
 // Network counters come from the VM's own port (the F-007 regression: they
 // once came from an interface every VM shared), and a VM without a network
 // reports none.
-func TestProcStatsCollector_NetworkCountersAreTheVMs(t *testing.T) {
+func TestStatsCollector_NetworkCountersAreTheVMs(t *testing.T) {
 	a := &VM{ID: "a", State: StateRunning}
 	a.networkStats = func() (int64, int64) { return 900, 100 }
 	b := &VM{ID: "b", State: StateRunning}
 	b.networkStats = func() (int64, int64) { return 7, 5 }
 	none := &VM{ID: "c", State: StateRunning}
 
-	sa := newProcStatsCollector(os.Getpid(), a).Collect()
-	sb := newProcStatsCollector(os.Getpid(), b).Collect()
-	sn := newProcStatsCollector(os.Getpid(), none).Collect()
+	sa := newTreeStatsCollector(os.Getpid(), a).Collect()
+	sb := newTreeStatsCollector(os.Getpid(), b).Collect()
+	sn := newTreeStatsCollector(os.Getpid(), none).Collect()
 	require.Equal(t, [2]int64{900, 100}, [2]int64{sa.NetRxBytes, sa.NetTxBytes})
 	require.Equal(t, [2]int64{7, 5}, [2]int64{sb.NetRxBytes, sb.NetTxBytes})
 	require.Zero(t, sn.NetRxBytes)
 	require.Zero(t, sn.NetTxBytes)
+}
+
+// The VM's memory and CPU are in the VMM, a grandchild of the supervisor the
+// daemon started (spark --api-sock, then the intermediate child, then
+// spark --vmm-child): the collector counts the whole tree, and an idle tree
+// reads near 0% CPU, not the cap.
+func TestStatsCollector_LinuxCountsTheVMMGrandchild(t *testing.T) {
+	// sh starts sh, which starts a process holding memory, as Spark does.
+	cmd := exec.Command("/bin/sh", "-c", `/bin/sh -c 'exec tail -f /dev/null' & wait`)
+	require.NoError(t, cmd.Start())
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	s := newTreeStatsCollector(cmd.Process.Pid, &VM{ID: "tree", State: StateRunning}).(*treeStats)
+	s.tree = true // the test's root is not a Spark supervisor
+	var usages []hostUsage
+	require.Eventually(t, func() bool {
+		var err error
+		usages, err = s.readUsages()
+		return err == nil && len(usages) >= 2
+	}, 5*time.Second, 20*time.Millisecond, "the grandchild must be found")
+	root := usages[0]
+	first := s.Collect()
+	require.Greater(t, first.MemBytes, root.rss, "the tree's memory, not only the root's")
+	require.Equal(t, "procfs-tree", first.Source)
+	time.Sleep(300 * time.Millisecond) // an interval to measure CPU over
+	second := s.Collect()
+	require.Less(t, second.CPUPct, 50.0, "an idle tree must not read as busy")
+}
+
+func TestParseProcStat(t *testing.T) {
+	// A command with spaces and parentheses must not shift the fields.
+	line := "4242 (spark (vmm) x) S 4241 4242 4242 0 -1 4194560 100 0 0 0 " +
+		"250 50 0 0 20 0 3 0 1000 123456789 512 18446744073709551615 0 0 0 0 0 0 0 0 0 0 0 0 17 1 0 0 0 0 0\n"
+	u, err := parseProcStat(4242, []byte(line))
+	require.NoError(t, err)
+	boot, err := bootTime()
+	require.NoError(t, err)
+	require.Equal(t, 4241, u.ppid)
+	require.Equal(t, uint64(3_000_000_000), u.cpuNS, "300 ticks of USER_HZ are 3 s")
+	require.Equal(t, boot*1_000_000+10_000_000, u.start, "1000 ticks after boot")
+	require.Equal(t, int64(512*os.Getpagesize()), u.rss)
+
+	_, err = parseProcStat(1, []byte("1 (init) S 0"))
+	require.Error(t, err)
+	require.Equal(t, int64(30), procIOBytes([]byte("rchar: 99\nread_bytes: 10\nwrite_bytes: 20\nother_bytes: 5\n")))
 }
