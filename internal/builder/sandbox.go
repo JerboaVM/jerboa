@@ -12,6 +12,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -217,12 +218,50 @@ var credentialPaths = []string{
 	".config/gh", ".config/hub", ".vault-token", ".terraform.d", ".pypirc",
 }
 
-// hiddenPaths returns the credential stores under home that exist and that
-// neither the project nor a writable directory lives in.
-func hiddenPaths(home string, st Step) []string {
-	if home == "" {
-		return nil
+// userHomes returns the home directories a step's credentials may live in:
+// $HOME, and the account's home in the user database when it differs. HOME
+// is only an environment variable: run with another value, the account's own
+// credential stores would otherwise be left out of what the sandbox hides.
+func userHomes() []string {
+	var out []string
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		out = append(out, home)
 	}
+	if home := accountHome(); home != "" && !slices.Contains(out, home) {
+		out = append(out, home)
+	}
+	return out
+}
+
+// accountHome is the home directory of the user running the build, from the
+// user database (getpwuid), not from the environment. A variable so tests
+// can stand in for the user database.
+var accountHome = func() string {
+	u, err := user.LookupId(strconv.Itoa(os.Getuid()))
+	if err != nil || !filepath.IsAbs(u.HomeDir) {
+		return ""
+	}
+	return filepath.Clean(u.HomeDir)
+}
+
+// hiddenPaths returns the credential stores under homes that exist and that
+// neither the project nor a writable directory lives in.
+func hiddenPaths(homes []string, st Step) []string {
+	var out []string
+	for _, home := range homes {
+		if home == "" {
+			continue
+		}
+		for _, p := range hiddenUnder(home, st) {
+			if !slices.Contains(out, p) {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
+func hiddenUnder(home string, st Step) []string {
 	var out []string
 	for _, rel := range credentialPaths {
 		p := filepath.Join(home, rel)
@@ -416,7 +455,7 @@ func removeCargoCredentials(cacheEnv []string) {
 func controlSockets(extra []string) []string {
 	out := []string{"/var/run/jerboad.sock", "/run/jerboad.sock",
 		filepath.Join(os.TempDir(), fmt.Sprintf("jerboa-run-%d", os.Getuid()))}
-	if home, err := os.UserHomeDir(); err == nil {
+	for _, home := range userHomes() {
 		out = append(out, filepath.Join(home, ".jerboa"))
 	}
 	for _, p := range extra {
@@ -467,7 +506,7 @@ func brokerSockets() []string {
 	if u, err := user.Current(); err == nil && u.Username != "" {
 		out = append(out, filepath.Join("/run/screen", "S-"+u.Username), filepath.Join("/var/run/screen", "S-"+u.Username))
 	}
-	if home, err := os.UserHomeDir(); err == nil {
+	for _, home := range userHomes() {
 		// Docker Desktop, Colima, OrbStack, Rancher Desktop, Lima and Podman
 		// machines on macOS; the GnuPG agent's sockets live in its home.
 		for _, rel := range []string{

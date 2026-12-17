@@ -1,7 +1,6 @@
 package builder
 
 import (
-	"os"
 	"os/exec"
 	"sync"
 )
@@ -33,8 +32,7 @@ func confine(st Step, tmp string, sockets []string, name string, args []string) 
 	if bwrap == "" {
 		return nil, false
 	}
-	home, _ := os.UserHomeDir()
-	return bwrapArgs(bwrap, st, hiddenPaths(home, st), []string{tmp}, sockets, name, args), true
+	return bwrapArgs(bwrap, st, hiddenPaths(userHomes(), st), []string{tmp}, sockets, name, args), true
 }
 
 func sandboxName() string {

@@ -151,6 +151,33 @@ func TestSandboxConfinesSteps(t *testing.T) {
 	}
 }
 
+// HOME is only an environment variable: a build run with another HOME still
+// may not read the credential stores in the account's own home.
+func TestSandboxHidesTheAccountsCredentialsUnderAnotherHOME(t *testing.T) {
+	if sandboxName() == "" {
+		t.Skip("no build sandbox can confine processes here")
+	}
+	root := t.TempDir()
+	work := filepath.Join(root, "work")
+	account := filepath.Join(root, "account")
+	for _, d := range []string{work, filepath.Join(account, ".aws"), filepath.Join(root, "home")} {
+		require.NoError(t, os.MkdirAll(d, 0o755))
+	}
+	secret := filepath.Join(account, ".aws", "credentials")
+	require.NoError(t, os.WriteFile(secret, []byte("x"), 0o600))
+	t.Setenv("HOME", filepath.Join(root, "home"))
+	saved := accountHome
+	accountHome = func() string { return account }
+	t.Cleanup(func() { accountHome = saved })
+
+	st := Step{Dir: work, Env: append(os.Environ(), "JERBOA_SANDBOX_HELPER=read", "TARGET="+secret)}
+	cmd, done, err := Sandbox{}.Command(context.Background(), st, os.Args[0], "-test.run=^TestSandboxHelper$", "-test.count=1")
+	require.NoError(t, err)
+	defer done()
+	out, err := cmd.CombinedOutput()
+	require.Error(t, err, "reading the account's credential store: %s", out)
+}
+
 func TestSeatbeltProfileKeepsThePolicyReadOnly(t *testing.T) {
 	dir := t.TempDir()
 	missing := filepath.Join(dir, UnignoreFile)

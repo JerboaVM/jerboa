@@ -1,7 +1,6 @@
 package builder
 
 import (
-	"os"
 	"os/exec"
 	"sync"
 )
@@ -30,8 +29,7 @@ func confine(st Step, tmp string, sockets []string, name string, args []string) 
 	if !seatbeltAvailable() {
 		return nil, false
 	}
-	home, _ := os.UserHomeDir()
-	profile := seatbeltProfile(st, hiddenPaths(home, st), []string{tmp}, sockets)
+	profile := seatbeltProfile(st, hiddenPaths(userHomes(), st), []string{tmp}, sockets)
 	return append([]string{sandboxExec, "-p", profile, name}, args...), true
 }
 

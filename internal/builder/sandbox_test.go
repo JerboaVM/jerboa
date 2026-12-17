@@ -22,7 +22,7 @@ func TestBwrapArgs(t *testing.T) {
 	require.NoError(t, os.MkdirAll(sockDir, 0o700))
 	sock := filepath.Join(home, "jerboad.sock")
 	require.NoError(t, os.WriteFile(sock, nil, 0o600))
-	argv := bwrapArgs("/usr/bin/bwrap", st, hiddenPaths(home, st), []string{"/tmp/step"},
+	argv := bwrapArgs("/usr/bin/bwrap", st, hiddenPaths([]string{home}, st), []string{"/tmp/step"},
 		[]string{sockDir, sock, filepath.Join(home, "missing.sock")}, "go", []string{"build", "./..."})
 	line := strings.Join(argv, " ")
 
@@ -179,7 +179,30 @@ func TestHiddenPathsSparesTheProjectAndCaches(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Join(home, d), 0o700))
 	}
 	st := Step{Dir: filepath.Join(home, ".jerboa", "src"), Writable: []string{filepath.Join(home, ".docker")}}
-	require.Equal(t, []string{filepath.Join(home, ".kube")}, hiddenPaths(home, st))
+	require.Equal(t, []string{filepath.Join(home, ".kube")}, hiddenPaths([]string{home}, st))
+}
+
+// The account's home from the user database is covered along with $HOME, and
+// each store is listed once when the two are the same directory.
+func TestHiddenPathsCoverHOMEAndTheAccountsHome(t *testing.T) {
+	env, account := t.TempDir(), t.TempDir()
+	for _, h := range []string{env, account} {
+		require.NoError(t, os.MkdirAll(filepath.Join(h, ".jerboa"), 0o700))
+	}
+	t.Setenv("HOME", env)
+	saved := accountHome
+	t.Cleanup(func() { accountHome = saved })
+
+	accountHome = func() string { return account }
+	require.Equal(t, []string{env, account}, userHomes())
+	require.Equal(t, []string{filepath.Join(env, ".jerboa"), filepath.Join(account, ".jerboa")},
+		hiddenPaths(userHomes(), Step{Dir: t.TempDir()}))
+	require.Contains(t, controlSockets(nil), filepath.Join(account, ".jerboa"))
+	require.Contains(t, brokerSockets(), filepath.Join(account, ".docker/run"))
+
+	accountHome = func() string { return env }
+	require.Equal(t, []string{env}, userHomes())
+	require.Equal(t, []string{filepath.Join(env, ".jerboa")}, hiddenPaths(userHomes(), Step{Dir: t.TempDir()}))
 }
 
 func TestSandboxOffRunsTheToolDirectly(t *testing.T) {
@@ -297,7 +320,7 @@ func TestHiddenPathsCoverToolTokensButNotPackageCredentials(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o700))
 		require.NoError(t, os.WriteFile(p, []byte("x"), 0o600))
 	}
-	got := hiddenPaths(home, Step{Dir: t.TempDir()})
+	got := hiddenPaths([]string{home}, Step{Dir: t.TempDir()})
 	for _, rel := range hidden {
 		require.Contains(t, got, filepath.Join(home, rel))
 	}
