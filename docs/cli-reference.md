@@ -154,6 +154,13 @@ Notes:
   a delegated cgroup starts as usual and runs VMs; only a run with a limit
   fails, saying which controllers are missing. It never starts the VM
   without its limits.
+- On macOS, `--cpu-shares` sets the nice value of the VM's Spark process,
+  which needs no privileges: the weight is mapped on a log scale between the
+  daemon's own nice value (weight 10000) and 19 (weight 1). For a daemon at
+  nice 0, 10000 is nice 0, 1000 is nice 5, 100 (the middle) is nice 10, 10
+  is nice 14 and 1 is nice 19. A VM never gets more priority than the daemon
+  has: a daemon started at nice 5 maps 10000 to 5. `jerboa inspect` shows the
+  nice value chosen.
 - `--attach` requests an opt-in framed `VM.Attach` stream: console bytes remain
   separate from a terminal result, so a failed VM makes the CLI exit nonzero.
   Older daemons still send raw console bytes and cannot report terminal status
@@ -260,8 +267,19 @@ What happens depends on the signal:
 | Signal | Effect |
 |---|---|
 | `SIGTERM`, `SIGINT` | The VM stops in order, as with `jerboa stop`: the program gets `SIGTERM` and a grace period |
-| `SIGKILL` | The VM is killed at once, as with `jerboa kill` |
+| `SIGKILL` | The VM is killed at once, as with `jerboa stop --force` |
 | any other (`SIGHUP`, `SIGUSR1`, `SIGUSR2`, `SIGQUIT`, …) | Passed to the program; the VM keeps running whatever the program does with it |
+
+What the program does with a signal is up to the program. A program that
+reloads its configuration on `SIGHUP` in a single process can be reloaded
+this way; a server that reloads by restarting worker processes cannot do so
+in a unikernel, which runs one process (nginx, for one, reloads by starting
+new worker processes). Check an image's README before relying on a signal,
+and replace the VM when it does not say the program reloads.
+
+```bash
+jerboa exec web --signal SIGUSR1
+```
 
 The signal is a name, with or without `SIG` and in any case (`SIGHUP`, `hup`),
 or a number from 1 to 64 as Linux numbers it. The program in the VM sees Linux
@@ -556,7 +574,7 @@ A recipe of the C kernel, which Jerboa no longer runs, is refused. See the [regi
 | `push <[registry/]namespace/repository[:tag]>` | Push a tagged image; you may push to your GitHub user and to organizations you belong to. `push --index <target> <image>…` tags an image index of images already pushed, one per platform. A trusted publisher's push (GitHub Actions, with the job's OIDC token) is signed with Sigstore (provenance and SBOM attestations); `--sign=false` skips it |
 | `pull <[registry/]namespace/repository[:tag\|@digest]>` | Pull an image into the daemon's store; for a tag published for several platforms, this host's, or `--platform linux/amd64\|linux/arm64`. Signed images are pulled only if their signatures verify, which is checked before anything is downloaded, against the rule of `~/.jerboa/policy.json` for the namespace (always one for `jerboa/`), the signer remembered for the repository, or the workflow the registry recorded, and also against `--identity <owner/repo[/workflow[@ref]]>` when given (it adds to a rule, never replaces it); the first verified pull remembers the signer, and later pulls refuse another one or an unsigned image. `--verify` also refuses unsigned images |
 | `registry pat create\|ls\|rm` | Manage personal access tokens for CI (`--registry`, on every `registry` subcommand, selects the host, default `registry.jerboa.dev`; `create` takes `--expires-in <days>`, `--namespace` and `--delete`) |
-| `registry verify <ref>` | Check an image's signatures as a pull does, without pulling or remembering anything, and show its attestations (`--identity`, `--platform` for a tag of several platforms) |
+| `registry verify <ref>` | Check an image's signatures as a pull does, without pulling or remembering anything, and show its attestations (`--identity`, `--platform` for a tag of several platforms; `--output json` prints the subject digest and each attestation's predicate, signer, commit, ref and run) |
 | `registry signers` | List the signers pulls remember per repository (`~/.jerboa/signers.json`); `registry signers forget <repo>` forgets one, for a publisher that changed on purpose |
 | `registry repo edit\|rm` | Set a repository's description, README or categories (`edit --description`, `--readme`, `--categories`); delete a tag (`rm ns/repo:tag`) or a repository with all its tags (`rm ns/repo`, which asks unless `--yes`) |
 
@@ -842,7 +860,8 @@ Copy a legacy volume, one that an older CLI kept on the client side, into the
 daemon's store. Stop every VM that uses the source first. The source is kept,
 and an existing destination is never overwritten.
 The source is the `volumes` directory beside the global `--store` (default
-`~/.jerboa/volumes`); when it does not exist the command fails with that path.
+`~/.jerboa/volumes`); when it does not exist, or holds no volume of that
+name, the command fails with that path.
 
 ### `jerboa volume ls`
 ### `jerboa volume inspect <name>`
@@ -962,6 +981,20 @@ other than `stable` and `beta` is refused.
 
 ---
 
+## Completion Command
+
+### `jerboa completion bash|zsh|fish|powershell`
+
+Prints the shell completion script for the shell named, for example
+`jerboa completion zsh > "${fpath[1]}/_jerboa"`; `jerboa completion <shell>
+--help` says where each shell loads it from.
+
+| Flag | Meaning |
+|---|---|
+| `--no-descriptions` | completes names only, without the short description of each command and flag |
+
+---
+
 ## Config Commands
 
 ### `jerboa config get <key>`
@@ -972,7 +1005,8 @@ other than `stable` and `beta` is refused.
 Read and change `~/.jerboa/config.toml`. `set` checks the value before it
 writes anything, `unset` removes a key so its default applies again, `get`
 prints one value (an empty line when it is not set) and `list` prints every
-key. Keys of the `[daemon]` table may be given without `daemon.`
+key (with `--output json`, an object of every key, `null` for one that is not
+set). Keys of the `[daemon]` table may be given without `daemon.`
 (`jerboa config set metrics_addr 127.0.0.1:9090`).
 
 | Key | Value |
