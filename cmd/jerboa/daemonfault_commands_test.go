@@ -280,6 +280,45 @@ func TestDaemonFault_RunAttachStream(t *testing.T) {
 	}
 }
 
+// The system-call hint explains a program that stopped with an error; one
+// that exited with status 0 after probing for a missing call gets none.
+func TestDaemonFault_RunAttachSyscallHintOnlyOnFailure(t *testing.T) {
+	const probe = "unimplemented system call 236\n"
+	status := func(v api.AttachResult) []byte {
+		raw, err := json.Marshal(v)
+		require.NoError(t, err)
+		return raw
+	}
+	for _, c := range []struct {
+		name    string
+		console []byte
+		hint    bool
+	}{
+		{"clean exit", append(fdFrames(probe, "jk: exit 0\n"), status(api.AttachResult{Done: true})...), false},
+		{"failed", append(fdFrames(probe, "jk: exit 1\n", "[spark error] guest exit: Exited, code 1 (no reason given)\n"),
+			status(api.AttachResult{Done: true, Error: "guest exit: Exited, code 1 (no reason given)"})...), true},
+		// The connection drops while the program still runs: it did not fail.
+		{"attach cut short", fdFrames(probe, "ready for connections\n"), false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			handler := func(int, api.Request) fdReply {
+				return fdReply{result: map[string]bool{"framed": true}, after: c.console, hangup: true}
+			}
+			d := fdNew(t).on("VM.Run", fdOK(api.VMInfo{ID: "vm-9", State: "running"})).on("VM.Attach", handler)
+			res := fdRun(t, d.endpoint, "run", "--attach", "web:latest")
+			assert.Equal(t, c.hint, strings.Contains(res.stderr, "hint: matched \"unimplemented system call\""), res.stderr)
+			switch c.name {
+			case "failed":
+				fdRequireCleanFailure(t, res, "run: attach", "code 1")
+			case "attach cut short":
+				fdRequireCleanFailure(t, res, "run: attach", "terminal status")
+			default:
+				require.NoError(t, res.err)
+			}
+		})
+	}
+}
+
 // --- system prune ---
 
 func fdPrunePreview() api.SystemPruneResult {

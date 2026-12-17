@@ -93,7 +93,7 @@ On a release, `build-macos` in the candidate workflow builds `jerboa` and `jerbo
 | Restart policies | `never`, `always`, `on-failure`, backoff/max retries; the guest's exit code comes from Spark's API |
 | Compose | Shared networks, service discovery, dependencies, volumes and teardown |
 | CPU, memory, disk and network stats | Apple `proc_pid_rusage` over the VM's process tree + per-VM Ethernet counters; source `darwin-libproc-tree` ([details]({% link macos-stats.md %})) |
-| `--cpu-shares` | Mapped to macOS nice priority (0–19); advisory, not proportional cgroup scheduling |
+| `--cpu-shares` | The whole 1–10000 range maps to a nice value between the daemon's own (weight 10000; 0 for a daemon at normal priority) and 19 (weight 1), without privileges; advisory, not proportional cgroup scheduling |
 | `--memory-max` | 100ms RSS watchdog stops a VM exceeding the limit; transient overshoot is possible |
 | Disk IOPS/BPS limits | Spark's aggregate device limits: 1–1000000 IOPS and 1 MiB/s–1 TiB/s |
 | Daemon crash recovery | Reconnects surviving Spark processes to networks, published ports, probes and collectors |
@@ -105,7 +105,7 @@ On a release, `build-macos` in the candidate workflow builds `jerboa` and `jerbo
 
 Native network addresses belong to the userspace stack, so arbitrary macOS host applications cannot route directly to a guest IP. Publish a port to access the service from the host. Guest-to-guest traffic, internal health checks and DNS use the guest addresses directly.
 
-`--cpu-shares` maps larger weights to higher scheduler priority. `--memory-max` observes resident memory and kills the Spark process when a sample exceeds the requested budget. Both modes appear as warnings in `jerboa inspect`; they do not provide the same resource-isolation guarantees as Linux cgroup v2. The guest's own RAM remains configured by `--memory`.
+`--cpu-shares` maps larger weights to higher scheduler priority, on a log scale: for a daemon at nice 0, weight 10000 is nice 0, 1000 is nice 5, 100 is nice 10, 10 is nice 14 and 1 is nice 19. An unprivileged process can only lower its own priority, so a VM never gets more than the daemon has: a daemon started at nice 5 (some shells run background jobs niced) maps the range onto 5–19. `--memory-max` observes resident memory and kills the Spark process when a sample exceeds the requested budget. Both modes appear as warnings in `jerboa inspect`; they do not provide the same resource-isolation guarantees as Linux cgroup v2. The guest's own RAM remains configured by `--memory`.
 
 For exact cgroup semantics or x86_64 images, run a Linux daemon and connect the native macOS CLI/Desktop to it. An SSH tunnel can expose the authenticated daemon's loopback endpoint without publishing the RPC service:
 

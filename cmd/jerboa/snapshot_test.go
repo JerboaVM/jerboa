@@ -45,8 +45,10 @@ func TestSnapshotListIsReadable(t *testing.T) {
 // snapshot create says it is capturing only once the capture can start: a
 // bad name or a VM that is not running is refused first.
 func TestSnapshotCreateChecksBeforeCapturing(t *testing.T) {
+	notFound := fdFail(-32000, "snapshot snap not found")
 	d := fdNew(t).
-		on("VM.Get", fdOK(api.VMInfo{ID: "vm-1", State: "stopped"})).
+		on("VM.Inspect", fdOK(api.VMDetail{ID: "vm-1", State: "stopped", Network: "net"})).
+		on("Snapshot.Inspect", notFound).
 		on("VM.SnapshotCreate", fdOK(api.SnapshotInfo{Name: "snap"}))
 	res := fdRun(t, d.endpoint, "snapshot", "create", "vm-1", "Bad Name")
 	fdRequireCleanFailure(t, res, "invalid")
@@ -56,11 +58,40 @@ func TestSnapshotCreateChecksBeforeCapturing(t *testing.T) {
 	require.NotContains(t, res.stderr, "Capturing")
 	require.Zero(t, d.count("VM.SnapshotCreate"))
 
-	d = fdNew(t).
-		on("VM.Get", fdOK(api.VMInfo{ID: "vm-1", State: "running"})).
-		on("VM.SnapshotCreate", fdOK(api.SnapshotInfo{Name: "snap", VMID: "vm-1", SizeBytes: 2 << 20}))
-	res = fdRun(t, d.endpoint, "snapshot", "create", "vm-1", "snap")
-	require.NoError(t, res.err)
-	require.Contains(t, res.stderr, "Capturing snapshot snap")
-	require.Contains(t, res.stdout, "created snap (2.0M) from VM vm-1")
+	// What the daemon would refuse for what inspect shows is refused before
+	// the capture is announced: a name already taken, a VM with no Jerboa
+	// network, a VM sharing host folders live.
+	for _, c := range []struct {
+		name    string
+		detail  api.VMDetail
+		inspect fdHandler
+		msg     string
+	}{
+		{"name taken", api.VMDetail{ID: "vm-1", State: "running", Network: "net"}, fdOK(api.SnapshotInfo{Name: "snap"}), "snapshot snap already exists"},
+		{"no network", api.VMDetail{ID: "vm-1", State: "running"}, notFound, "named Jerboa network"},
+		{"shared folder", api.VMDetail{ID: "vm-1", State: "running", Network: "net", SharedFolders: []api.SharedFolderSpec{{GuestPath: "/data"}}}, notFound, "shares host folders"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d := fdNew(t).on("VM.Inspect", fdOK(c.detail)).on("Snapshot.Inspect", c.inspect).
+				on("VM.SnapshotCreate", fdOK(api.SnapshotInfo{Name: "snap"}))
+			res := fdRun(t, d.endpoint, "snapshot", "create", "vm-1", "snap")
+			fdRequireCleanFailure(t, res, c.msg)
+			require.NotContains(t, res.stderr, "Capturing")
+			require.Zero(t, d.count("VM.SnapshotCreate"))
+		})
+	}
+
+	for _, detail := range []api.VMDetail{
+		{ID: "vm-1", State: "running", Network: "net"},
+		{ID: "vm-1", State: "running", IPAddress: "10.100.0.5"}, // a daemon from before the network field
+	} {
+		d = fdNew(t).
+			on("VM.Inspect", fdOK(detail)).
+			on("Snapshot.Inspect", notFound).
+			on("VM.SnapshotCreate", fdOK(api.SnapshotInfo{Name: "snap", VMID: "vm-1", SizeBytes: 2 << 20}))
+		res = fdRun(t, d.endpoint, "snapshot", "create", "vm-1", "snap")
+		require.NoError(t, res.err)
+		require.Contains(t, res.stderr, "Capturing snapshot snap")
+		require.Contains(t, res.stdout, "created snap (2.0M) from VM vm-1")
+	}
 }

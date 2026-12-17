@@ -222,6 +222,21 @@ func TestBuildEnvFromFile(t *testing.T) {
 		require.Equal(t, []string{"URL=postgres://u:p@h/db?sslmode=require&x=y", "GREETING=hello  world"}, env)
 	})
 
+	// JSON would turn the bytes into U+FFFD and start the VM with a value
+	// the user never gave: refused, naming the variable and not the value.
+	t.Run("a value that is not UTF-8 is refused", func(t *testing.T) {
+		_, err := buildEnv([]string{"BAD=\xff\xfe"}, "")
+		require.ErrorContains(t, err, "environment variable BAD: its value is not valid UTF-8")
+		require.NotContains(t, err.Error(), "\xff")
+		_, err = buildEnv(nil, write("OK=caf\u00e9\nSECRET=p\xffw\n"))
+		require.ErrorContains(t, err, "environment variable SECRET")
+		_, err = buildEnv([]string{"B\xffD=1"}, "")
+		require.ErrorContains(t, err, "name is not valid UTF-8")
+		env, err := buildEnv([]string{"GREETING=caf\u00e9 \u2615"}, "")
+		require.NoError(t, err)
+		require.Equal(t, []string{"GREETING=caf\u00e9 \u2615"}, env)
+	})
+
 	t.Run("empty file", func(t *testing.T) {
 		env, err := buildEnv([]string{"A=1"}, write(""))
 		require.NoError(t, err)

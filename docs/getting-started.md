@@ -459,7 +459,7 @@ Important (Linux):
 **macOS and Windows:** every VM has a user-mode network of its own, so `-p`
 works without `--network`, for TCP and UDP; `--network NAME` puts it on a
 Jerboa network as on Linux. A port that is already taken fails `jerboa run`
-(`spark boot failed: ... Address already in use`). See
+(`host port 127.0.0.1:8080/tcp is already in use by another VM or program`). See
 [Networking on macOS]({% link macos-guide.md %}#networking-and-ports).
 
 ### Publish bind address

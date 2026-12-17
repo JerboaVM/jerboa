@@ -224,6 +224,14 @@ func (s *Server) handleImageRemove(params json.RawMessage) (any, *api.RPCError) 
 				if err != nil || digest != plan.Digest {
 					continue
 				}
+				// A VM run by name records the disk's digest as its
+				// reference and the name it was run by apart: that name is
+				// the tag it uses.
+				if tag == "" && v.Cfg.ImageName != "" {
+					if d, t, err := s.imgStore.ResolveRef(v.Cfg.ImageName); err == nil && d == digest {
+						tag = t
+					}
+				}
 				if !plan.RemovesDisk && (tag == "" || !slices.Contains(plan.Tags, tag)) {
 					continue
 				}

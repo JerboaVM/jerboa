@@ -4,6 +4,7 @@ package vm
 
 import (
 	"errors"
+	"fmt"
 	"os/exec"
 	"sync/atomic"
 	"syscall"
@@ -34,13 +35,64 @@ func TestNativeCPUWeightMapsToOSPriority(t *testing.T) {
 	cmd := exec.Command("/bin/sleep", "30")
 	require.NoError(t, cmd.Start())
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	// The child starts at the test's own nice value, which a shell that
+	// nices background jobs raises.
+	base, err := syscall.Getpriority(syscall.PRIO_PROCESS, cmd.Process.Pid)
+	require.NoError(t, err)
 	v := &VM{ID: "priority-test", Cfg: Config{CPUShares: 100}}
 	require.NoError(t, defaultApplyLimits(v, cmd.Process.Pid))
 	nice, err := syscall.Getpriority(syscall.PRIO_PROCESS, cmd.Process.Pid)
 	require.NoError(t, err)
-	require.Equal(t, nativeNice(100), nice)
-	require.Greater(t, nativeNice(1), nativeNice(100))
-	require.Greater(t, nativeNice(100), nativeNice(10000))
+	require.Equal(t, nativeNice(100, base), nice)
+}
+
+// The whole 1-10000 range maps onto nice values an unprivileged process may
+// set: never below the VMM's own nice value (2048 used to ask for nice 3 from a
+// daemon at nice 5 and fail with permission denied), never above 19, and in
+// the order of the weights.
+func TestNativeNiceStaysWithinWhatAnUnprivilegedProcessMaySet(t *testing.T) {
+	cases := []struct {
+		weight uint64
+		base   int
+		want   int
+	}{
+		{10000, 0, 0}, {100, 0, 10}, {1, 0, 19},
+		{10000, 5, 5}, {2048, 5, 7}, {1, 5, 19},
+		{10000, 19, 19}, {10000, -3, -3}, {1, -3, 19}, {100, -20, 0},
+	}
+	for _, c := range cases {
+		require.Equal(t, c.want, nativeNice(c.weight, c.base), "weight %d base %d", c.weight, c.base)
+	}
+	for _, base := range []int{-20, -3, 0, 5, 10, 18} {
+		prev := 20
+		for w := uint64(1); w <= 10000; w++ {
+			n := nativeNice(w, base)
+			require.GreaterOrEqual(t, n, base, "weight %d base %d", w, base)
+			require.LessOrEqual(t, n, 19)
+			require.LessOrEqual(t, n, prev, "weight %d base %d", w, base)
+			prev = n
+		}
+	}
+}
+
+// A VMM that already runs niced (a daemon started from a shell that nices
+// background jobs) takes every weight without privileges.
+func TestNativeCPUWeightFromANicedProcess(t *testing.T) {
+	for _, w := range []uint64{10000, 9999, 5000, 2048} {
+		cmd := exec.Command("/bin/sleep", "30")
+		require.NoError(t, cmd.Start())
+		t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+		own, err := syscall.Getpriority(syscall.PRIO_PROCESS, cmd.Process.Pid)
+		require.NoError(t, err)
+		base := min(own+5, 18)
+		require.NoError(t, syscall.Setpriority(syscall.PRIO_PROCESS, cmd.Process.Pid, base))
+		v := &VM{ID: "priority-test", Cfg: Config{CPUShares: w}}
+		require.NoError(t, defaultApplyLimits(v, cmd.Process.Pid), "weight %d", w)
+		nice, err := syscall.Getpriority(syscall.PRIO_PROCESS, cmd.Process.Pid)
+		require.NoError(t, err)
+		require.Equal(t, nativeNice(w, base), nice, "weight %d", w)
+		require.Contains(t, v.Warnings()[0], fmt.Sprintf("nice %d", base))
+	}
 }
 
 // The guest's memory is in the VMM, a child of the supervisor the daemon

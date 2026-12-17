@@ -96,8 +96,9 @@ def main():
                     for published in (f'{bind}{port}:8080', f'{bind}{udp_port}:8081/udp'):
                         error = cli('run', 'fc-smoke:latest', '-p', published, success=False)
                         # Spark fails the start when its network cannot open a
-                        # published port, and the daemon says so.
-                        assert 'spark boot failed' in error and 'Address already in use' in error, error
+                        # published port, and the daemon says so in words.
+                        assert 'the guest did not boot' in error and 'is already in use by another VM or program' in error, error
+                        assert 'fault_code' not in error, error
                     assert get()['count'] == count
                     if count == 1:
                         daemon.kill()

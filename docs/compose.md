@@ -70,8 +70,8 @@ networks:
 
 With the short form (`networks: [app]`), write the names as `aliases:
 [database]` on the service itself. A network takes one IPv4 subnet in a
-private range and must not overlap the host's own addresses or routes
-(see [`network create`]({% link cli-reference.md %}#jerboa-network-create-name)).
+private range; on Linux it must not overlap the host's own addresses or
+routes (see [`network create`]({% link cli-reference.md %}#jerboa-network-create-name)).
 `ipam.config[].gateway` is rejected: the
 gateway is always the first host of the subnet. An alias shared by several
 services is answered with all of them (see

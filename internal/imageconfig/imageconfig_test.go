@@ -126,15 +126,59 @@ func TestResolve_Pattern(t *testing.T) {
 }
 
 func TestLooksSecret(t *testing.T) {
-	for _, n := range []string{"POSTGRES_PASSWORD", "REDIS_PASSWORD", "db_passwd", "API_TOKEN", "AWS_SECRET_ACCESS_KEY",
-		"SSH_KEY", "KEY", "GITHUB_PAT_TOKEN", "MYSQL_ROOT_PASSWORD", "DB_PASS", "APIKEY", "STRIPE_APIKEY", "TLS_PRIVATE_KEY", "BASIC_AUTH", "CREDENTIALS"} {
-		require.True(t, LooksSecret(n), n)
-	}
-	for _, n := range []string{"PORT", "NGINX_PORT", "PWD", "PATH", "HOME", "KEYBOARD_LAYOUT", "MONKEY", "POSTGRES_USER", "LANG"} {
-		require.False(t, LooksSecret(n), n)
+	for _, tc := range []struct {
+		name   string
+		secret bool
+	}{
+		// Credentials.
+		{"POSTGRES_PASSWORD", true}, {"REDIS_PASSWORD", true}, {"db_passwd", true}, {"MYSQL_ROOT_PASSWORD", true},
+		{"DB_PASS", true}, {"DB_PWD", true}, {"DB_PW", true}, {"PW", true}, {"GPG_PASSPHRASE", true},
+		{"API_TOKEN", true}, {"GITHUB_PAT_TOKEN", true}, {"NGROK_AUTHTOKEN", true}, {"ACCESS_TOKENS", true},
+		{"AWS_SECRET_ACCESS_KEY", true}, {"CLIENT_SECRET", true}, {"JWT_SECRETS", true},
+		{"SSH_KEY", true}, {"KEY", true}, {"ENCRYPTION_KEY", true}, {"AWS_ACCESS_KEY_ID", true}, {"TLS_PRIVATE_KEY", true},
+		{"PRIVATEKEY", true}, {"APIKEY", true}, {"STRIPE_APIKEY", true}, {"stripeApiKey", true}, {"APIKey", true},
+		{"dbPassword", true}, {"DBPASSWORD", true}, {"api-token", true}, {"auth.token", true},
+		{"CREDENTIALS", true}, {"GCP_CREDENTIAL", true}, {"DB_CREDS", true},
+		{"BASIC_AUTH", true}, {"AUTH", true}, {"PROXY_AUTH_HEADER", true}, {"HTTP_AUTHORIZATION", true},
+		{"AUTH_KEY", true}, {"AUTH_TOKEN", true}, {"PUBLIC_KEY_PASSWORD", true},
+		{"MYSECRETVALUE", true}, {"DBPASSWORDHASH", true}, {"TOKENVALUE", true}, {"GITHUBTOKENS", true},
+		// Not credentials: the parts are compared whole.
+		{"PORT", false}, {"NGINX_PORT", false}, {"PWD", false}, {"OLDPWD", false}, {"PATH", false}, {"HOME", false},
+		{"LANG", false}, {"POSTGRES_USER", false}, {"KEYBOARD_LAYOUT", false}, {"MONKEY", false},
+		{"AUTH_URL", false}, {"AUTH_MODE", false}, {"AUTHORIZATION_SERVER", false}, {"OAUTH_ISSUER", false},
+		{"PUBLIC_KEY", false}, {"SSH_PUBLIC_KEY", false}, {"publicKey", false}, {"PRIVATE_NETWORK", false},
+		{"TOKENIZER", false}, {"TOKENIZER_PATH", false}, {"HF_TOKENIZERS", false}, {"SECRETARY", false}, {"PASSWORDLESS", false},
+		{"PASSPORT", false}, {"PASSTHROUGH", false}, {"COMPASS", false},
+		// Where a credential is, not the credential.
+		{"POSTGRES_PASSWORD_FILE", false}, {"SSH_KEY_PATH", false}, {"CREDENTIALS_FILE", false}, {"SECRETS_DIR", false},
+		{"", false},
+	} {
+		require.Equal(t, tc.secret, LooksSecret(tc.name), tc.name)
 	}
 	require.Equal(t, []string{"A=1", "DB_PASSWORD=****", "B_TOKEN=****", "C"}, MaskEnv([]string{"A=1", "DB_PASSWORD=hunter2", "B_TOKEN=", "C"}))
 	require.Nil(t, MaskEnv(nil))
+}
+
+func TestNameParts(t *testing.T) {
+	require.Equal(t, []string{"DB", "PASSWORD"}, nameParts("DB_PASSWORD"))
+	require.Equal(t, []string{"DB", "PASSWORD"}, nameParts("dbPassword"))
+	require.Equal(t, []string{"API", "KEY"}, nameParts("APIKey"))
+	require.Equal(t, []string{"STRIPE", "API", "KEY"}, nameParts("stripeApiKey"))
+	require.Equal(t, []string{"S3", "BUCKET"}, nameParts("s3-bucket"))
+	require.Equal(t, []string{"V2", "TOKEN"}, nameParts("v2Token"))
+	require.Empty(t, nameParts("__"))
+}
+
+func FuzzLooksSecret(f *testing.F) {
+	for _, s := range []string{"DB_PASSWORD", "publicKey", "AUTH_URL", "APIKey", "_", "ñÑaB"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, name string) {
+		_ = LooksSecret(name)
+		for _, p := range nameParts(name) {
+			require.NotEmpty(t, p)
+		}
+	})
 }
 
 func TestDefaults(t *testing.T) {

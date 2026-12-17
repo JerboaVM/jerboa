@@ -163,6 +163,18 @@ upgraded in place: their history is in the git history of this file.
 
 ### Security
 
+- **Build steps cannot read the account's credential stores under another
+  `HOME`.** The build sandbox hides `~/.jerboa`, `~/.aws`, `~/.docker`,
+  `~/.gnupg` and the other credential stores of the home directory the user
+  database gives the account, as well as those of `$HOME` when it differs.
+- **`jerboa inspect` hides credentials by the words of a name, not by what
+  it contains.** A name is split at `_`, `-`, `.` and camelCase and its
+  words are compared whole: `stripeApiKey`, `NGROK_AUTHTOKEN` and
+  `HTTP_AUTHORIZATION` are hidden, while `PUBLIC_KEY`, `AUTH_URL`,
+  `PRIVATE_NETWORK`, `TOKENIZER`, `SECRETARY`, `PASSWORDLESS` and names
+  ending in `_FILE`, `_PATH` or `_DIR` are shown. A doubtful name such as
+  `AWS_ACCESS_KEY_ID` or `MYSECRETVALUE` is still hidden (see build
+  concepts).
 - **A `copy_from` artifact of a multi-stage build is the file its stage
   produced.** When a compiled stage that a later stage copies from ends, the
   build checks that its output is a regular file and copies it to a private
@@ -198,6 +210,37 @@ upgraded in place: their history is in the git history of this file.
 
 ### Fixed
 
+- **`--cpu-shares` works across 1-10000 on macOS.** A weight is mapped to a
+  nice value between the daemon's own and 19, so no weight asks for more
+  priority than an unprivileged process may take: weights of 2048 and above
+  failed with `native CPU priority: permission denied` when the daemon ran
+  niced. The mapping is documented in the CLI reference and the macOS guide.
+- **`-e` and `--env-file` refuse a value that is not valid UTF-8** instead of
+  sending it with the bytes replaced by U+FFFD. The error names the variable,
+  not its value.
+- **A published port that is taken says so on macOS and Windows.** The
+  error is `host port 127.0.0.1:8080/tcp is already in use by another VM or
+  program`, not Spark's raw JSON, and other boot and exit errors show Spark's
+  message without the JSON around it.
+- **The system-call hint is shown only for a program that failed.** A
+  program that probed for a missing call and later exited with status 0 no
+  longer gets it; `run --attach` now prints hints for a program that failed,
+  before the error, where it printed them only after a clean exit.
+- **`rmi` refuses the tag a VM was run by** while another tag keeps the
+  disk, and `rmi registry:port/name` without a tag removes its `:latest`
+  instead of reading the port as a tag.
+- **`snapshot create` checks the name and the VM before it says it is
+  capturing:** a snapshot of that name, a VM with no Jerboa network or one
+  sharing host folders live are refused first. `inspect` shows the VM's
+  network (`network` in its JSON).
+- **`volume migrate` names the directory it looked in** when it holds no
+  volume of that name.
+- **`registry verify --output json` and `config list --output json` print
+  JSON.**
+- **Docs:** `exec` no longer suggests `SIGHUP` reloads any server (a server
+  that reloads by restarting workers cannot in a unikernel) and names
+  `jerboa stop --force` for `SIGKILL`; `compose.md` limits the subnet overlap
+  check to Linux; `completion --no-descriptions` is documented.
 - **Arguments that were accepted and ignored are refused.** `--output`
   other than `table` or `json`, `version --channel` other than `stable` or
   `beta`, `--cpu-shares 0` (and over 10000, with the value in the error), VM

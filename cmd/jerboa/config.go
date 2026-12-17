@@ -399,6 +399,18 @@ func newConfigListCmd() *cobra.Command {
 				return err
 			}
 			out := cmd.OutOrStdout()
+			if format, _ := cmd.Flags().GetString("output"); format == "json" {
+				// Every key, unset ones as null; secrets masked as in the table.
+				values := make(map[string]*string, len(configKeys))
+				for _, k := range configKeys {
+					var v *string
+					if d := k.display(*k.field(cfg)); d != "" {
+						v = &d
+					}
+					values[k.name] = v
+				}
+				return printJSON(out, values)
+			}
 			for _, k := range configKeys {
 				v := k.display(*k.field(cfg))
 				if v == "" {

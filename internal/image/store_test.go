@@ -190,6 +190,24 @@ func TestStore_Remove(t *testing.T) {
 	require.Empty(t, list)
 }
 
+// The ':' of a registry's port is not a tag: a name with a port and no tag
+// is its :latest, as for any other bare name.
+func TestStore_RemoveRegistryNameWithAPortAndNoTag(t *testing.T) {
+	s := makeStore(t)
+	require.NoError(t, s.Put("registry.example.com:8443/a/b", "latest", validManifest(), makeDiskFile(t)))
+	digest, tag, err := s.ResolveRef("registry.example.com:8443/a/b")
+	require.NoError(t, err)
+	require.Equal(t, "registry.example.com:8443/a/b:latest", tag)
+	require.NotEmpty(t, digest)
+	require.NoError(t, s.Remove("registry.example.com:8443/a/b"))
+	_, _, err = s.Get("registry.example.com:8443/a/b:latest")
+	require.Error(t, err)
+	require.True(t, hasTag("localhost:5000/x:v1"))
+	require.False(t, hasTag("localhost:5000/x"))
+	require.True(t, hasTag("x:v1"))
+	require.False(t, hasTag("x"))
+}
+
 func TestStore_Remove_not_found(t *testing.T) {
 	s := makeStore(t)
 	require.Error(t, s.Remove("nonexistent:latest"))

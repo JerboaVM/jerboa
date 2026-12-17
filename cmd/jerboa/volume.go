@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -51,8 +52,11 @@ func newVolumeMigrateCmd(endpoint, storePath *string) *cobra.Command {
 				return err
 			}
 			v, err := store.Get(args[0])
+			if errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("volume migrate %s: no legacy volume %q in %s (the volumes directory beside --store %s)", args[0], args[0], dir, *storePath)
+			}
 			if err != nil {
-				return err
+				return fmt.Errorf("volume migrate %s: %w", args[0], err)
 			}
 			f, err := os.Open(v.DiskPath)
 			if err != nil {

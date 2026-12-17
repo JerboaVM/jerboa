@@ -31,25 +31,50 @@ func EnterDaemonCgroup() {}
 
 // Limits apply to the running process (defaultApplyLimits): nothing to ready.
 func defaultPrepareLimits(*VM, *exec.Cmd) (func(), error) { return func() {}, nil }
-func nativeNice(weight uint64) int {
+
+// nativeNice maps a CPU weight (1-10000, as cgroup cpu.weight) onto the nice
+// range between base, the process's own nice value, and 19: weight 10000
+// keeps base and weight 1 gets 19, on a log scale so that the default 100 sits
+// in the middle. An unprivileged process may raise its nice value but never
+// lower it, so base is the floor: the mapping never asks for more priority than
+// the VMM already has, and needs no privileges.
+func nativeNice(weight uint64, base int) int {
+	if base >= 19 {
+		return 19
+	}
+	// A daemon started with more priority (a negative nice, by root) keeps
+	// it for weight 10000, so base is used as it is.
+	base = max(base, -20)
 	if weight >= 10000 {
-		return 0
+		return base
 	}
 	if weight < 1 {
 		return 19
 	}
-	return int(math.Round(19 * (1 - math.Log10(float64(weight))/4)))
+	span := float64(19 - base)
+	return base + int(math.Round(span*(1-math.Log10(float64(weight))/4)))
 }
 func defaultApplyLimits(v *VM, pid int) error {
 	if v.Cfg.CPUShares > 10000 {
 		return fmt.Errorf("CPU weight (--cpu-shares) %d is out of range: want 1-10000", v.Cfg.CPUShares)
 	}
 	if v.Cfg.CPUShares > 0 {
-		nice := nativeNice(v.Cfg.CPUShares)
-		if err := syscall.Setpriority(syscall.PRIO_PROCESS, pid, nice); err != nil {
-			return fmt.Errorf("native CPU priority: %w", err)
+		// On Darwin getpriority returns the nice value itself (-20..20).
+		base, err := syscall.Getpriority(syscall.PRIO_PROCESS, pid)
+		if err != nil {
+			return fmt.Errorf("native CPU priority: read the VMM's nice value: %w", err)
 		}
-		v.AddWarning(fmt.Sprintf("macOS maps CPU weight %d to nice %d; scheduler priority is not a proportional cgroup guarantee", v.Cfg.CPUShares, nice))
+		nice := nativeNice(v.Cfg.CPUShares, base)
+		if nice != base {
+			if err := syscall.Setpriority(syscall.PRIO_PROCESS, pid, nice); err != nil {
+				return fmt.Errorf("native CPU priority: set nice %d for CPU weight %d: %w", nice, v.Cfg.CPUShares, err)
+			}
+		}
+		msg := fmt.Sprintf("macOS maps CPU weight %d to nice %d; scheduler priority is not a proportional cgroup guarantee", v.Cfg.CPUShares, nice)
+		if base > 0 {
+			msg += fmt.Sprintf(" (the daemon runs at nice %d, the highest priority it can give a VM)", base)
+		}
+		v.AddWarning(msg)
 	}
 	if v.Cfg.MemoryMax > 0 {
 		// The guest's memory is in the VMM, a descendant of the supervisor

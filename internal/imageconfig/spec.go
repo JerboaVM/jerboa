@@ -23,9 +23,11 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // Where an image keeps what this package reads and writes. Guest paths.
@@ -358,31 +360,122 @@ func (s *Spec) SecretNames() []string {
 	return names
 }
 
-// secretWords are the parts of a variable name that say its value is a
-// credential.
-var secretWords = []string{"PASSWORD", "PASSWD", "PASSPHRASE", "SECRET", "TOKEN", "CREDENTIAL", "APIKEY", "PRIVATE"}
+// secretSuffixes are the words that make a part of a variable's name say its
+// value is a credential: the part is the word (DB_PASSWORD, API_TOKEN) or
+// ends with it (DBPASSWORD, NGROK_AUTHTOKEN, stripeApiKey's APIKEY). Only
+// the end of a part counts, so TOKENIZER, SECRETARY and PASSWORDLESS do not.
+var secretSuffixes = []string{
+	"PASSWORD", "PASSWORDS", "PASSWD", "PASSPHRASE",
+	"SECRET", "SECRETS", "TOKEN", "TOKENS",
+	"CREDENTIAL", "CREDENTIALS", "CREDS",
+	"APIKEY", "APIKEYS", "PRIVATEKEY", "SECRETKEY", "ACCESSKEY", "AUTHKEY",
+}
+
+// secretInfixes say a credential anywhere inside a part, as words run
+// together, except in notSecretWords.
+var secretInfixes = []string{"PASSWORD", "PASSWD", "PASSPHRASE", "SECRET", "TOKEN", "CREDENTIAL", "APIKEY", "PRIVATEKEY"}
+
+// notSecretWords are ordinary words that contain a secretInfix.
+var notSecretWords = []string{
+	"TOKENIZER", "TOKENIZERS", "TOKENIZE", "TOKENIZED", "TOKENIZATION", "DETOKENIZER",
+	"SECRETARY", "SECRETARIES", "SECRETARIAT", "PASSWORDLESS",
+}
+
+// secretParts are short words that say a credential only as a whole part:
+// DB_PASS, DB_PWD, DB_PW, SSH_KEY. KEY is a credential unless PUBLIC comes
+// before it (PUBLIC_KEY, publicKey).
+var secretParts = []string{"PASS", "PWD", "PW", "KEY", "KEYS"}
+
+// authParts name the credential itself (BASIC_AUTH, HTTP_AUTHORIZATION,
+// AUTH_HEADER) when last or followed by an authDetails word, and a setting
+// about it otherwise (AUTH_URL, AUTH_MODE, AUTHORIZATION_SERVER).
+var authParts = []string{"AUTH", "AUTHORIZATION"}
+var authDetails = []string{"HEADER", "VALUE", "STRING", "DATA", "BASIC", "BEARER"}
+
+// pathParts end the name of a variable that holds where a credential is, not
+// the credential: PASSWORD_FILE (Docker's convention), SSH_KEY_PATH.
+var pathParts = []string{"FILE", "PATH", "DIR"}
 
 // LooksSecret reports whether a variable's name says its value is a
-// credential (DB_PASSWORD, API_TOKEN, AWS_SECRET_ACCESS_KEY, SSH_KEY...),
-// whether or not an image declares it secret: what Jerboa shows of a
-// run's environment hides its value.
+// credential (DB_PASSWORD, API_TOKEN, AWS_SECRET_ACCESS_KEY, SSH_KEY,
+// stripeApiKey...), whether or not an image declares it secret: what Jerboa
+// shows of a run's environment hides its value. The name is split into parts
+// at '_', '-', '.' and camelCase boundaries and the parts are compared whole,
+// not searched for: AUTH_URL, PUBLIC_KEY and PRIVATE_NETWORK are not
+// credentials. A part with a credential word run into others
+// (MYSECRETVALUE) is hidden unless it is an ordinary word (TOKENIZER,
+// SECRETARY, PASSWORDLESS). A doubtful name (KEY, PW, ACCESS_KEY_ID) is
+// hidden.
 func LooksSecret(name string) bool {
-	n := strings.ToUpper(name)
-	for _, w := range secretWords {
-		if strings.Contains(n, w) {
-			return true
-		}
+	parts := nameParts(name)
+	if len(parts) == 0 {
+		return false
 	}
-	for _, part := range strings.Split(n, "_") {
-		switch part {
-		case "KEY", "PASS", "PW", "PWD", "AUTH":
-			// PWD alone is the working directory, not a password.
-			if n != "PWD" {
+	// PWD and OLDPWD alone are the shell's working directories.
+	if len(parts) == 1 && (parts[0] == "PWD" || parts[0] == "OLDPWD") {
+		return false
+	}
+	if len(parts) > 1 && slices.Contains(pathParts, parts[len(parts)-1]) {
+		return false
+	}
+	for i, p := range parts {
+		for _, w := range secretSuffixes {
+			if strings.HasSuffix(p, w) {
 				return true
 			}
 		}
+		// Words run together (MYSECRETVALUE, DBPASSWORDHASH) are hidden
+		// too, unless the word is a known one that only contains a
+		// credential word.
+		if !slices.Contains(notSecretWords, p) {
+			for _, w := range secretInfixes {
+				if strings.Contains(p, w) {
+					return true
+				}
+			}
+		}
+		if slices.Contains(secretParts, p) {
+			if (p == "KEY" || p == "KEYS") && i > 0 && parts[i-1] == "PUBLIC" {
+				continue
+			}
+			return true
+		}
+		if slices.Contains(authParts, p) && (i == len(parts)-1 || slices.Contains(authDetails, parts[i+1])) {
+			return true
+		}
 	}
 	return false
+}
+
+// nameParts splits a variable's name into upper-case parts at '_', '-', '.'
+// and camelCase boundaries: "dbPassword" and "DB_PASSWORD" are both DB and
+// PASSWORD, "APIKey" is API and KEY.
+func nameParts(name string) []string {
+	var parts []string
+	var cur []rune
+	flush := func() {
+		if len(cur) > 0 {
+			parts = append(parts, strings.ToUpper(string(cur)))
+			cur = cur[:0]
+		}
+	}
+	rs := []rune(name)
+	for i, r := range rs {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			flush()
+			continue
+		}
+		if i > 0 && unicode.IsUpper(r) && len(cur) > 0 {
+			prev := rs[i-1]
+			nextLower := i+1 < len(rs) && unicode.IsLower(rs[i+1])
+			if unicode.IsLower(prev) || unicode.IsDigit(prev) || (unicode.IsUpper(prev) && nextLower) {
+				flush()
+			}
+		}
+		cur = append(cur, r)
+	}
+	flush()
+	return parts
 }
 
 // MaskedValue is what Jerboa shows in place of a hidden value.

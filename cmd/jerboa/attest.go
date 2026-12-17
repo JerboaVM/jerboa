@@ -184,6 +184,32 @@ func printVerified(out io.Writer, subject string, results []attest.Result) {
 	}
 }
 
+// verifiedAttestation is one verified attestation in registry verify's JSON.
+type verifiedAttestation struct {
+	Predicate     string `json:"predicate"`
+	PredicateType string `json:"predicate_type"`
+	Signer        string `json:"signer"`
+	Commit        string `json:"commit,omitempty"`
+	Ref           string `json:"ref,omitempty"`
+	Run           string `json:"run,omitempty"`
+}
+
+// verifiedJSON is what registry verify --output json prints: the subject
+// digest and the attestations that verified, as printVerified lists them.
+func verifiedJSON(subject string, results []attest.Result) any {
+	out := struct {
+		Subject      string                `json:"subject"`
+		Attestations []verifiedAttestation `json:"attestations"`
+	}{Subject: subject, Attestations: []verifiedAttestation{}}
+	for _, r := range results {
+		out.Attestations = append(out.Attestations, verifiedAttestation{
+			Predicate: predicateName(r.PredicateType), PredicateType: r.PredicateType,
+			Signer: fmt.Sprint(r.Signer), Commit: r.Commit, Ref: r.Ref, Run: r.Run,
+		})
+	}
+	return out
+}
+
 func newRegistryVerifyCmd() *cobra.Command {
 	var identity, platform string
 	cmd := &cobra.Command{
@@ -225,9 +251,20 @@ or the one --platform names.`,
 			if err != nil {
 				return fmt.Errorf("verify: %w", err)
 			}
-			results, err := verifySubject(cmd.Context(), cmd.OutOrStdout(), ref, subject, v)
+			asJSON := false
+			if format, _ := cmd.Flags().GetString("output"); format == "json" {
+				asJSON = true
+			}
+			notes := cmd.OutOrStdout()
+			if asJSON {
+				notes = cmd.ErrOrStderr()
+			}
+			results, err := verifySubject(cmd.Context(), notes, ref, subject, v)
 			if err != nil {
 				return fmt.Errorf("verify: %w", err)
+			}
+			if asJSON {
+				return printJSON(cmd.OutOrStdout(), verifiedJSON(subject, results))
 			}
 			printVerified(cmd.OutOrStdout(), subject, results)
 			return nil

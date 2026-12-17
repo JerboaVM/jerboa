@@ -336,8 +336,27 @@ the environment, and `jerboa run` and `jerboa compose up` print a notice
 naming it: it configures nothing in the image unless the program reads it
 from its environment. An image with no `[templates]` and no `[init]` says
 so in the notice. `jerboa inspect` hides the value of every variable whose
-name says it is a credential (`PASSWORD`, `SECRET`, `TOKEN`, `KEY`...),
-declared or not.
+name says it is a credential, declared or not. The name is split into words
+at `_`, `-`, `.` and camelCase (`dbPassword` is `DB` and `PASSWORD`) and the
+words are compared whole:
+
+- a word that is, or ends with, `PASSWORD`, `PASSWD`, `PASSPHRASE`,
+  `SECRET`, `TOKEN`, `CREDENTIAL(S)`, `CREDS`, `APIKEY`, `PRIVATEKEY`,
+  `SECRETKEY`, `ACCESSKEY` or `AUTHKEY` (`DB_PASSWORD`, `NGROK_AUTHTOKEN`);
+- the words `PASS`, `PWD`, `PW` and `KEY`, except `PUBLIC_KEY` and the
+  shell's own `PWD`;
+- `AUTH` or `AUTHORIZATION` as the last word, or before `HEADER`, `VALUE`,
+  `STRING` or `DATA` (`BASIC_AUTH`, `HTTP_AUTHORIZATION`), but not
+  `AUTH_URL` or `AUTHORIZATION_SERVER`.
+
+A word with `PASSWORD`, `PASSWD`, `PASSPHRASE`, `SECRET`, `TOKEN`,
+`CREDENTIAL`, `APIKEY` or `PRIVATEKEY` run into others (`MYSECRETVALUE`) is
+hidden too, except ordinary words such as `TOKENIZER`, `SECRETARY` and
+`PASSWORDLESS`. A name ending in `_FILE`, `_PATH` or `_DIR`
+(`POSTGRES_PASSWORD_FILE`) holds where a credential is, and is shown, as are
+`PRIVATE_NETWORK` and `AUTH_URL`. A doubtful name such as
+`AWS_ACCESS_KEY_ID` is hidden. To hide any other
+variable, declare it a secret in the image.
 
 ## Configuration Templates
 

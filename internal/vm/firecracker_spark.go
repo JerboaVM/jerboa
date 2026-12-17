@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -93,6 +94,37 @@ type nativeFCState struct {
 	State     string          `json:"state"`
 	ExitCode  *int            `json:"exit_code"`
 	LastError json.RawMessage `json:"last_error"`
+}
+
+// portInUse matches Spark's account of a published port its user-mode
+// network could not listen on, e.g. "TCP forward 127.0.0.1:18117: Address
+// already in use (os error 48)".
+var portInUse = regexp.MustCompile(`(?i)\b(TCP|UDP) forward (\S+): address already in use`)
+
+// describeVMMFault turns Spark's last_error ({"fault_code": ...,
+// "fault_message": ...}, or null) into a sentence for the user: the message
+// without the JSON around it, and a published port that is already taken in
+// the words the Jerboa network uses for it.
+func describeVMMFault(raw json.RawMessage) string {
+	var fault struct {
+		Code    string `json:"fault_code"`
+		Message string `json:"fault_message"`
+	}
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return "no reason given"
+	}
+	if err := json.Unmarshal(raw, &fault); err != nil || (fault.Code == "" && fault.Message == "") {
+		return trimmed
+	}
+	if m := portInUse.FindStringSubmatch(fault.Message); m != nil {
+		return fmt.Sprintf("host port %s/%s is already in use by another VM or program: publish the VM on another port (-p)",
+			m[2], strings.ToLower(m[1]))
+	}
+	if fault.Message == "" {
+		return fault.Code
+	}
+	return fault.Message
 }
 
 // nativeFCShutdown requests the fork's guest-visible VirtIO power button and
@@ -285,7 +317,7 @@ func awaitFCReady(ctx context.Context, socket string, exit *fcExit) error {
 			case "Running", "Exited":
 				return nil
 			case "Failed":
-				return fmt.Errorf("spark boot failed: %s", s.LastError)
+				return fmt.Errorf("the guest did not boot: %s", describeVMMFault(s.LastError))
 			}
 		}
 		select {
@@ -295,9 +327,9 @@ func awaitFCReady(ctx context.Context, socket string, exit *fcExit) error {
 			// The supervisor outlives its guest: gone this early, it never
 			// started one, and nothing will answer on the socket.
 			if exit.err == nil {
-				return errors.New("spark boot failed: the VMM exited before the guest started")
+				return errors.New("the guest did not boot: the VMM exited before the guest started")
 			}
-			return fmt.Errorf("spark boot failed: the VMM exited before the guest started: %w", exit.err)
+			return fmt.Errorf("the guest did not boot: the VMM exited before the guest started: %w", exit.err)
 		case <-ticker.C:
 		}
 	}
@@ -362,7 +394,7 @@ func waitFCProcess(cmd *exec.Cmd, exit *fcExit, socket string, countVMMs func(in
 				if s.ExitCode != nil {
 					code = *s.ExitCode
 				}
-				guestErr = fmt.Errorf("guest exit: %s, code %d, error %s", s.State, code, s.LastError)
+				guestErr = fmt.Errorf("guest exit: %s, code %d (%s)", s.State, code, describeVMMFault(s.LastError))
 			}
 			// The guest is gone; the supervisor is not. Quit lets it remove its
 			// socket and workspace, which Windows cannot ask of it with a

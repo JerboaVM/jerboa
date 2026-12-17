@@ -180,3 +180,33 @@ func TestRunVerifyChecksSigstoreSignaturesOfPulledImages(t *testing.T) {
 		assert.Zero(t, d.count("VM.Run"))
 	})
 }
+
+// registry verify --output json prints the subject and the attestations that
+// verified, as JSON and nothing else on stdout.
+func TestRegistryVerifyJSON(t *testing.T) {
+	vs, err := ca.NewVirtualSigstore()
+	require.NoError(t, err)
+	useVirtualSigstore(t, vs)
+	reg := registrytest.New()
+	defer reg.Close()
+	signed := pushTestImage(t, reg, "v1", 7)
+	signTestImage(t, vs, signed)
+
+	res := fdExec(t, "", "registry", "verify", "--output", "json", signed.ref.String())
+	require.NoError(t, res.err, "stderr: %s", res.stderr)
+	var out struct {
+		Subject      string `json:"subject"`
+		Attestations []struct {
+			Predicate string `json:"predicate"`
+			Signer    string `json:"signer"`
+		} `json:"attestations"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(res.stdout), &out), res.stdout)
+	assert.True(t, strings.HasPrefix(out.Subject, "sha256:"), out.Subject)
+	require.NotEmpty(t, out.Attestations)
+	assert.NotEmpty(t, out.Attestations[0].Signer)
+
+	res = fdExec(t, "", "registry", "verify", signed.ref.String())
+	require.NoError(t, res.err)
+	assert.Contains(t, res.stdout, "Verified "+out.Subject)
+}
