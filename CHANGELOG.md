@@ -147,7 +147,10 @@ upgraded in place: their history is in the git history of this file.
   change, and an image with templates still pulls and runs, with its
   defaults, on Jerboa 0.1.1. A secret variable is kept out of the VM's
   environment, `jerboa inspect`, the daemon's state and its logs. Building
-  such an image needs this release of the daemon.
+  such an image needs this release of the daemon. A variable's `pattern`
+  (a regular expression the whole value must match) refuses a value its
+  place in the file cannot take, a quote in a quoted password say, before
+  the VM starts and without showing the value.
 - **Database initialization from the environment.** An image with `[init]`
   (`engine = "postgres"` or `"mysql"`) takes `POSTGRES_PASSWORD`,
   `POSTGRES_USER` and `POSTGRES_DB`, or `MYSQL_ROOT_PASSWORD`,

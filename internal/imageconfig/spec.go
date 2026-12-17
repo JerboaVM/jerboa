@@ -22,7 +22,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"path"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -50,6 +52,7 @@ const (
 	MaxVars           = 128
 	MaxNameLen        = 64
 	MaxDescriptionLen = 512
+	MaxPatternLen     = 1024
 	// MaxValueLen bounds a variable's value, default or given.
 	MaxValueLen = 64 << 10
 	// MaxTemplateSize bounds one template, as source and as rendered.
@@ -74,6 +77,11 @@ type Var struct {
 	// Multiline lets the value hold line breaks. Off, a value with one is
 	// refused: a line break in a configuration file is a new directive.
 	Multiline bool `json:"multiline,omitempty"`
+	// Pattern, when set, is a regular expression (RE2 syntax) the whole
+	// value must match, the default included: what a configuration file
+	// can take where the variable goes, since a template inserts the
+	// value as it is.
+	Pattern string `json:"pattern,omitempty"`
 	// Description says what the variable is for, for inspect and the docs.
 	Description string `json:"description,omitempty"`
 }
@@ -189,8 +197,16 @@ func (s *Spec) Validate() error {
 		if v.Required && v.Default != nil {
 			return fmt.Errorf("templates: variable %s is required and has a default: it is one or the other", name)
 		}
+		if v.Pattern != "" {
+			if len(v.Pattern) > MaxPatternLen {
+				return fmt.Errorf("templates: pattern of %s is longer than %d bytes", name, MaxPatternLen)
+			}
+			if _, err := compilePattern(v.Pattern); err != nil {
+				return fmt.Errorf("templates: pattern of %s: %w", name, err)
+			}
+		}
 		if v.Default != nil {
-			if err := checkValue(name, *v.Default, v.Multiline); err != nil {
+			if err := checkValue(name, *v.Default, v); err != nil {
 				return fmt.Errorf("templates: default of %w", err)
 			}
 		}
@@ -233,9 +249,27 @@ func ValidateName(name string) error {
 	return nil
 }
 
+// compilePattern compiles a variable's pattern, anchored: it matches the
+// whole value. RE2 runs in time linear in the value, whatever the pattern,
+// which comes from an image.
+func compilePattern(p string) (*regexp.Regexp, error) {
+	return regexp.Compile(`^(?:` + p + `)$`)
+}
+
+// quotePattern writes p between backquotes, as it is, when it can: a
+// pattern is full of quotes and backslashes that %q would double.
+func quotePattern(p string) string {
+	if strconv.CanBackquote(p) {
+		return "`" + p + "`"
+	}
+	return strconv.Quote(p)
+}
+
 // checkValue refuses a value the templates cannot take. The error names the
-// variable, never the value: it may be a secret.
-func checkValue(name, value string, multiline bool) error {
+// variable and, for a pattern, the pattern, never the value: it may be a
+// secret.
+func checkValue(name, value string, v Var) error {
+	multiline := v.Multiline
 	if len(value) > MaxValueLen {
 		return fmt.Errorf("%s: longer than %d bytes", name, MaxValueLen)
 	}
@@ -244,6 +278,15 @@ func checkValue(name, value string, multiline bool) error {
 	}
 	if !multiline && strings.ContainsAny(value, "\r\n") {
 		return fmt.Errorf("%s: holds a line break, which the image does not allow for it", name)
+	}
+	if v.Pattern != "" {
+		re, err := compilePattern(v.Pattern)
+		if err != nil {
+			return fmt.Errorf("%s: pattern: %w", name, err)
+		}
+		if !re.MatchString(value) {
+			return fmt.Errorf("%s: does not match the pattern the image gives for it, %s", name, quotePattern(v.Pattern))
+		}
 	}
 	return nil
 }
