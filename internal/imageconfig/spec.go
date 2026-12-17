@@ -253,7 +253,11 @@ func ValidateName(name string) error {
 // whole value. RE2 runs in time linear in the value, whatever the pattern,
 // which comes from an image.
 func compilePattern(p string) (*regexp.Regexp, error) {
-	return regexp.Compile(`^(?:` + p + `)$`)
+	re, err := regexp.Compile(`^(?:` + p + `)$`)
+	if err != nil {
+		return nil, fmt.Errorf("compile: %w", err)
+	}
+	return re, nil
 }
 
 // quotePattern writes p between backquotes, as it is, when it can: a
