@@ -85,6 +85,29 @@ upgraded in place: their history is in the git history of this file.
   `listeners`, now stops the daemon:** remove them (published ports
   declare a VM's listeners).
 
+- **`jerboa run` says when the image ignores a variable.** A variable given
+  with `-e` or `--env-file` that the image does not declare (as a template
+  variable, a secret or one its `[init]` reads) still reaches the program's
+  environment, as with Docker, and `run` and `compose up` now print a notice
+  naming it; an image with no `[templates]` and no `[init]` says so. It is
+  also in the `notices` of the API's run response. `jerboa inspect` hides the
+  value of a variable whose name says it is a credential (`PASSWORD`,
+  `SECRET`, `TOKEN`, `KEY`...), declared or not.
+- **Environment values may hold spaces.** `-e 'MOTD=hello world'` and a
+  non-secret template variable with spaces (`NGINX_SERVER_NAME="a.test
+  b.test"`) are accepted: the environment reaches the guest one variable per
+  line, not as kernel boot arguments. A value with a line break is still
+  refused for the environment, with an error naming the variable; a
+  `multiline` template variable now takes one, and its value reaches only
+  the rendered files.
+- **`--env-file` follows Docker's format, documented.** A line with only
+  `KEY` takes this shell's value (as `-e KEY` now does), quotes are kept
+  literally, and `export KEY=...` is refused with the line number and a hint.
+- **`jerboa stop` and `jerboa rm` take several VMs**, as Docker's do.
+- **`jerboa pull` labels its digests** (`Resolved to recipe ...`, `Disk
+  digest: ...`), and `ps`, `status`, `inspect` and the dashboard show the
+  name an image was run by instead of its digest or its disk path.
+
 ### Added
 
 - **Host folders, copied: `jerboa run -v ./dir:/path:copy`.** The folder is
@@ -158,6 +181,29 @@ upgraded in place: their history is in the git history of this file.
 
 ### Fixed
 
+- **Arguments that were accepted and ignored are refused.** `--output`
+  other than `table` or `json`, `version --channel` other than `stable` or
+  `beta`, `--cpu-shares 0` (and over 10000, with the value in the error), VM
+  names with spaces or symbols (`--name`), image names and tags with spaces
+  (`build --name`, `--tag`, `jerboa tag`), and a live folder at `/.jerboa`
+  or under it.
+- **`network create --subnet` refuses the host's networks on Linux again.**
+  A subnet that overlaps an address or route of the host (its LAN,
+  `docker0`, a VPN), the default route aside, is refused, as documented.
+- **Errors speak of the user's terms.** Daemon errors lose the `client run:`
+  and `spark start <id>:` prefixes, a configuration Spark refuses no longer
+  says `HVF` on KVM, a missing network or volume is named instead of the
+  path of its `meta.json`, a bad memory size says so instead of
+  `parseMiB: strconv.Atoi`, an image that was never pulled says to pull it
+  (with `--pull never`) instead of asking for an absolute path, a port
+  published twice names the port, a refused request no longer ends in
+  `(rpc -32602)`, and `POSTGRES_PASSWORD initializes` agrees with its verb.
+- **No system-call hint for a program that is still running.** Programs
+  that probe for an optional system call and fall back (MySQL 8.4 does at
+  startup) make the kernel log `unimplemented system call`. `jerboa logs`
+  and the `build --smoke` test no longer present that line as the cause of a
+  failure while the VM is running; it is explained once the program stops.
+
 - **Names in `jerboa dns`, `doctor`, `system df`, `system prune` and
   `pkg from-docker` print clean.** VM names, image references, daemon
   messages and a Docker image's Entrypoint and Cmd lose terminal control
@@ -195,6 +241,50 @@ upgraded in place: their history is in the git history of this file.
   another one, for a daemon that runs as a different user. Without a home
   directory or with a relative signing directory, push and pull are
   disabled.
+- **`run --verify` checks the Sigstore signatures of pulled images.**
+  `jerboa run --verify enforce` (and `warn`) accepted only a signature made
+  with `jerboa sign`, so official images signed in CI failed with `no
+  signature found`. Without such a signature it now checks the Sigstore
+  signatures of the recipe the image was pulled from, as `jerboa pull
+  --verify` does (the policy's rule, the remembered signer, else the
+  registry's record of the publisher), and runs the VM only on the disk that
+  recipe names. Under `enforce`, a missing image is pulled only if it is
+  signed.
+- **Pull and registry messages.** A pull the daemon's own signature check
+  refuses fails at `Checking signatures in the daemon`, not at the download;
+  a signature failure states each cause once, on one line; `jerboa registry
+  signers --output json` prints JSON.
+- **Flags checked before the work.** `jerboa build` refuses a bad
+  `--size-report` or `--lang` before building; `snapshot create` checks the
+  name and that the VM is running before it says it is capturing; `registry
+  repo rm` checks the login before asking to confirm, and an answer of no
+  exits with an error; `registry repo edit` refuses more than three
+  categories before asking for a login; `pkg` commands refuse a `--source`
+  other than `ops` or `jerboa`.
+- **`volume create --size 0` is refused** instead of creating a 1 GiB
+  volume, and new volume disks are created with mode `0600`.
+- **Readable listings.** `snapshot ls` shows sizes like other listings and
+  the VM by its name; `volume ls` and `volume inspect` print indented JSON;
+  `compose ls --output json` shows the
+  compose file, its directory and the `compose-<hash>` id instead of a state
+  file that no longer exists; `dns list` shows the aliases a VM answers to,
+  such as compose service names.
+- **`rmi` of a tag another tag keeps** is allowed while a VM runs the other
+  tag, and a digest prefix that names several images is reported as
+  ambiguous instead of not found.
+- **`pkg remove` and `pkg load`.** `pkg remove` without `--platform` no
+  longer removes every platform of a package downloaded for several (it asks
+  which); `pkg load` stores its image as the package's `name:version`
+  instead of always `pkg-load:latest`.
+- **`logout` without a session** writes no credentials file.
+- **`pkg from-docker` explains a docker CLI that cannot reach its daemon**
+  (its context is read from `$HOME/.docker`: set `DOCKER_CONFIG` or
+  `DOCKER_HOST` when `HOME` points elsewhere).
+- **`system df`** says which prune flags free its RECLAIMABLE column.
+- **Docs.** The nginx host-folder example serves `/etc/nginx/html`;
+  `compose.md` no longer mentions a `jerboa start` command; host folders
+  document the links a VM can create in a shared folder; `images recipe`
+  explains the empty-digest `boot` and `kernel`.
 
 - **`jerboad --trace-addr` starts.** The daemon's tracing resource no
   longer conflicts with the OpenTelemetry SDK's default one (`conflicting

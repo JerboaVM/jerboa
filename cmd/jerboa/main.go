@@ -52,6 +52,9 @@ func newRootCmd() *cobra.Command {
 		// Resolve the daemon endpoint before any subcommand runs:
 		// --host > --socket > JERBOA_HOST > config file > platform default.
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			if outputFmt != "table" && outputFmt != "json" {
+				return fmt.Errorf("--output %q is not supported: use table or json", outputFmt)
+			}
 			override := hostFlag
 			if override == "" {
 				override = socketFlag

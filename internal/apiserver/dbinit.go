@@ -55,12 +55,12 @@ func planInit(t *runTemplates, vols []api.VolumeMountSpec) (*pendingInit, []stri
 	}
 	if data == nil {
 		return nil, nil, &api.RPCError{Code: -32602, Message: fmt.Sprintf(
-			"%s initialize the database on its volume: mount one on %s (-v NAME:%s)",
-			strings.Join(plan.Vars, ", "), init.Data, init.Data)}
+			"%s %s the database on its volume: mount one on %s (-v NAME:%s)",
+			strings.Join(plan.Vars, ", "), initVerb(plan.Vars), init.Data, init.Data)}
 	}
 	if data.ReadOnly {
 		return nil, nil, &api.RPCError{Code: -32602, Message: fmt.Sprintf(
-			"%s initialize the database on its volume, and the volume on %s is read-only", strings.Join(plan.Vars, ", "), init.Data)}
+			"%s %s the database on its volume, and the volume on %s is read-only", strings.Join(plan.Vars, ", "), initVerb(plan.Vars), init.Data)}
 	}
 	name := volumeName(*data)
 	rec, done, err := volume.ReadInit(data.DiskPath)
@@ -73,6 +73,14 @@ func planInit(t *runTemplates, vols []api.VolumeMountSpec) (*pendingInit, []stri
 			strings.Join(plan.Vars, ", "), name, rec.At.UTC().Format(time.DateOnly))}, nil
 	}
 	return &pendingInit{plan: plan, disk: data.DiskPath, volume: name}, nil, nil
+}
+
+// initVerb agrees with the variables that initialize a database.
+func initVerb(vars []string) string {
+	if len(vars) == 1 {
+		return "initializes"
+	}
+	return "initialize"
 }
 
 func volumeName(m api.VolumeMountSpec) string {

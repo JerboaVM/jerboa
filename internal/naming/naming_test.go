@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestValidateResourceName(t *testing.T) {
@@ -158,5 +160,24 @@ func TestComposeLocalName(t *testing.T) {
 		if got := ComposeLocalName(scoped); got != want {
 			t.Errorf("ComposeLocalName(%q) = %q, want %q", scoped, got, want)
 		}
+	}
+}
+
+func TestValidateVMName(t *testing.T) {
+	for _, ok := range []string{"", "web", "db-1", "my_vm.v2", "A1"} {
+		require.NoError(t, ValidateVMName(ok), ok)
+	}
+	for _, bad := range []string{"my vm", " web", "web\n", "-web", ".web", "a/b", strings.Repeat("a", MaxResourceNameLen+1)} {
+		require.Error(t, ValidateVMName(bad), bad)
+	}
+	require.EqualError(t, ValidateVMName("my vm"), `invalid name "my vm": use letters, digits and _.- , starting with a letter or digit`)
+}
+
+func TestValidateLocalImageName(t *testing.T) {
+	for _, ok := range [][2]string{{"web", "latest"}, {"aitorcons/web", "v1.2"}, {"localhost:5000/a/b", ""}, {"pkg-load", "1_0"}} {
+		require.NoError(t, ValidateLocalImageName(ok[0], ok[1]), ok)
+	}
+	for _, bad := range [][2]string{{"Bad Tag", "latest"}, {"", "latest"}, {"web\t", "latest"}, {"a@b", "latest"}, {"web", "bad tag"}, {"web", "-x"}, {"web", strings.Repeat("t", 129)}} {
+		require.Error(t, ValidateLocalImageName(bad[0], bad[1]), bad)
 	}
 }

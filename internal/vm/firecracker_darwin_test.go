@@ -249,7 +249,8 @@ func TestExplainFCStartPrefersTheVMMsRejection(t *testing.T) {
 
 	rejects, _ := fcCheckScript(t, dir, 1)
 	err := rejects.explainFCStart(context.Background(), path, boot)
-	require.ErrorContains(t, err, "HVF configuration rejected")
+	require.ErrorContains(t, err, "the VMM refused the VM's configuration")
+	require.NotContains(t, err.Error(), "HVF", "the error does not name the macOS backend: it is the same on KVM")
 	require.ErrorContains(t, err, "unknown field")
 }
 

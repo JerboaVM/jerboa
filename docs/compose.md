@@ -144,12 +144,14 @@ file the caller owns; see [`jerboa run`]({% link cli-reference.md %}#jerboa-run-
   state, and `down` says so
 - one `up`, `down` or state hand-over runs per stack at a time; a second one is
   refused as in progress instead of waiting
-- a service's VM stays the stack's when you stop it and `jerboa start` it again,
-  although `start` boots it as a new VM with a new ID: the daemon records the
-  new ID before booting it, and keeps the stack and service with every VM it
-  starts for one, so `ps` shows it and `down` takes it away even if the daemon
-  died in between. `jerboa start` of a service's VM is refused while an `up`,
-  `down` or hand-over of its stack runs
+- a service's VM stays the stack's when it is stopped and started again (by
+  its restart policy, or through the daemon's `VM.Start`, as Jerboa Desktop
+  does; the CLI has no `start` command: `jerboa compose down` then `up`
+  recreates the stack). A start boots it as a new VM with a new ID:
+  the daemon records the new ID before booting it, and keeps the stack and
+  service with every VM it starts for one, so `ps` shows it and `down` takes
+  it away even if the daemon died in between. Starting a service's VM is
+  refused while an `up`, `down` or hand-over of its stack runs
 - an image given as a file must be a disk image: the daemon refuses an ELF
   binary (build it with `jerboa build` first), for `compose up` as for
   `jerboa run`
@@ -165,7 +167,10 @@ jerboa compose down stack.yaml --volumes
 ```
 
 `compose ls` lists every stack the daemon keeps, by compose file path, with
-its number of services and how many are running.
+its number of services and how many are running. With `--output json` each
+stack is `file` (its compose file), `dir` (the file's directory), `id` (the
+`compose-<hash>` prefix of the networks and volumes it owns), `services`,
+`volumes` and `networks`.
 
 `compose down` flags: `--volumes` also removes the volumes the stack created,
 and `--force` sends SIGKILL at once instead of stopping the services

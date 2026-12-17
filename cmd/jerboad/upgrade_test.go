@@ -23,6 +23,7 @@ import (
 	"github.com/AitorConS/jerboa/internal/config"
 	"github.com/AitorConS/jerboa/internal/durable"
 	"github.com/AitorConS/jerboa/internal/durable/durabletest"
+	"github.com/AitorConS/jerboa/internal/imageconfig"
 	"github.com/AitorConS/jerboa/internal/snapshot"
 	"github.com/AitorConS/jerboa/internal/upgradetest"
 )
@@ -220,7 +221,9 @@ func (u *upgraded) assertRecordedState(client *api.Client) {
 		detail, err := client.Inspect(ctx, v.ID)
 		require.NoError(t, err)
 		assert.Equal(t, rec.State == "running", detail.DaemonRecovered, v.Name)
-		assert.Equal(t, rec.Env, detail.Env, v.Name)
+		// Since 0.1.2 inspect hides the value of a variable whose name says
+		// it is a credential (API_KEY here); the record keeps it.
+		assert.Equal(t, imageconfig.MaskEnv(rec.Env), detail.Env, v.Name)
 		assert.Equal(t, rec.Memory, detail.Memory, v.Name)
 		assert.Equal(t, rec.IPAddress, detail.IPAddress, v.Name)
 	}
@@ -285,6 +288,9 @@ func TestUpgrade_DaemonServesAReleasedHome(t *testing.T) {
 			out, err := u.cli("", "inspect", rec.ID)
 			require.NoError(t, err, out)
 			require.NoError(t, json.Unmarshal([]byte(out), &after))
+			// Since 0.1.2 inspect hides credential values (see
+			// assertRecordedState).
+			rec.Env = imageconfig.MaskEnv(rec.Env)
 			raw, err := json.Marshal(rec)
 			require.NoError(t, err)
 			require.NoError(t, json.Unmarshal(raw, &before))

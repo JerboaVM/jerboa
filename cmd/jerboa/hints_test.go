@@ -20,7 +20,7 @@ func TestScanNanosHintsMatchesKnownFailures(t *testing.T) {
 		{"[    0.412000] unimplemented system call 400 (args 0x0 0x0 0x0)", "unimplemented system call"},
 	}
 	for _, tt := range tests {
-		hints := scanNanosHints(tt.logs)
+		hints := scanNanosHints(tt.logs, true)
 		if len(hints) == 0 {
 			t.Errorf("no hint matched for %q", tt.logs)
 			continue
@@ -33,15 +33,41 @@ func TestScanNanosHintsMatchesKnownFailures(t *testing.T) {
 
 func TestScanNanosHintsPopenBeforeOOM(t *testing.T) {
 	// "popen failure: Cannot allocate memory" must explain fork/exec, not OOM.
-	hints := scanNanosHints("popen failure: Cannot allocate memory")
+	hints := scanNanosHints("popen failure: Cannot allocate memory", true)
 	if len(hints) == 0 || hints[0].pattern != "popen failure" {
 		t.Fatalf("expected popen hint first, got %v", hints)
 	}
 }
 
 func TestScanNanosHintsCleanLogs(t *testing.T) {
-	if hints := scanNanosHints("database system is ready to accept connections"); len(hints) != 0 {
+	if hints := scanNanosHints("database system is ready to accept connections", true); len(hints) != 0 {
 		t.Fatalf("expected no hints for healthy logs, got %v", hints)
+	}
+}
+
+// A healthy program that probes for an optional system call makes the kernel
+// log "unimplemented system call" and carries on (mysql does at startup). While
+// it runs, that line must not be presented as the cause of a failure.
+func TestUnimplementedSyscallHintWaitsForTheProgramToEnd(t *testing.T) {
+	logs := "[    0.412000] unimplemented system call 236 (args 0x0 0x0 0x0)\nready for connections"
+	if hints := scanNanosHints(logs, false); len(hints) != 0 {
+		t.Fatalf("running program: got hints %v, want none", hints)
+	}
+	var out bytes.Buffer
+	printNanosHints(&out, logs, false)
+	if out.Len() != 0 {
+		t.Fatalf("running program: printed %q, want nothing", out.String())
+	}
+	if hints := scanNanosHints(logs, true); len(hints) != 1 || hints[0].pattern != "unimplemented system call" {
+		t.Fatalf("ended program: got %v, want the syscall hint", hints)
+	}
+}
+
+// Signatures that only failing programs print are explained even while the VM
+// is still up (e.g. a server whose worker could not load a library).
+func TestFailureHintsDoNotWaitForTheProgramToEnd(t *testing.T) {
+	if hints := scanNanosHints("Error loading shared library libpq.so.5", false); len(hints) != 1 {
+		t.Fatalf("got %v, want the shared library hint", hints)
 	}
 }
 
@@ -120,7 +146,7 @@ func TestIndentLines(t *testing.T) {
 
 func TestPrintNanosHintsFormat(t *testing.T) {
 	var out bytes.Buffer
-	printNanosHints(&out, "error loading shared library libssl.so.3")
+	printNanosHints(&out, "error loading shared library libssl.so.3", true)
 	s := out.String()
 	if !strings.Contains(s, `hint: matched "error loading shared library"`) {
 		t.Fatalf("missing hint header: %q", s)
@@ -129,7 +155,7 @@ func TestPrintNanosHintsFormat(t *testing.T) {
 		t.Fatalf("missing hint body: %q", s)
 	}
 	out.Reset()
-	printNanosHints(&out, "all good")
+	printNanosHints(&out, "all good", true)
 	if out.Len() != 0 {
 		t.Fatalf("expected no output for clean logs, got %q", out.String())
 	}

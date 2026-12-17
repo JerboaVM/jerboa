@@ -11,9 +11,9 @@ import (
 func newStopCmd(socketPath *string) *cobra.Command {
 	var force bool
 	cmd := &cobra.Command{
-		Use:   "stop <id>",
-		Short: "Stop a running VM (graceful by default)",
-		Args:  cobra.ExactArgs(1),
+		Use:   "stop <id>...",
+		Short: "Stop one or more running VMs (graceful by default)",
+		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := api.Dial(*socketPath)
 			if err != nil {
@@ -25,10 +25,9 @@ func newStopCmd(socketPath *string) *cobra.Command {
 				}
 			}()
 
-			if err := client.Stop(cmd.Context(), args[0], force); err != nil {
-				return fmt.Errorf("stop: %w", err)
-			}
-			return nil
+			return eachVM(cmd, "stop", args, func(id string) error {
+				return client.Stop(cmd.Context(), id, force)
+			})
 		},
 	}
 	cmd.Flags().BoolVar(&force, "force", false, "send SIGKILL immediately")

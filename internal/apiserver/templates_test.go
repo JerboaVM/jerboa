@@ -97,6 +97,7 @@ func TestTemplates_RunRendersTheConfiguration(t *testing.T) {
 	v, err := e.mgr.Get(info.ID)
 	require.NoError(t, err)
 	require.Equal(t, []string{"PORT=8080", "OTHER=1"}, v.Cfg.Env, "the secret is not in the VM's environment")
+	require.Equal(t, []string{"the image does not declare OTHER: it reaches only the program's environment, not the image's configuration files or database initialization"}, info.Notices)
 	mount, ok := e.s.configVolumeOf(v)
 	require.True(t, ok)
 	require.Equal(t, imageconfig.ConfigDir, mount.GuestPath)
@@ -141,6 +142,11 @@ func TestTemplates_Refusals(t *testing.T) {
 	require.NoError(t, err)
 	_, rpcErr = e.run(api.RunParams{Name: "app", ImagePath: disk, Env: []string{"PASSWORD=x"}, Volumes: []api.VolumeMountSpec{{Name: "v", GuestPath: "/.jerboa/config"}}})
 	requireRPCError(t, rpcErr, -32602, "Jerboa keeps /.jerboa")
+	// A live folder may not cover it either, however the path is spelled.
+	for _, g := range []string{"/.jerboa", "/.jerboa/config", "/.jerboa/", "//.jerboa/config/../config"} {
+		_, rpcErr = e.run(api.RunParams{Name: "app", ImagePath: disk, Env: []string{"PASSWORD=x"}, SharedFolders: []api.SharedFolderSpec{{HostPath: t.TempDir(), GuestPath: g}}})
+		requireRPCError(t, rpcErr, -32602, "a folder cannot be shared at "+g+": Jerboa keeps /.jerboa")
+	}
 	require.Empty(t, configVolumes(t, e.s), "a refused run leaves no configuration behind")
 	require.Empty(t, e.mgr.List())
 }
@@ -197,6 +203,16 @@ func TestTemplates_ImageWithoutTemplates(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"PASSWORD=x"}, v.Cfg.Env)
 	require.Empty(t, v.Cfg.Volumes)
+	// The run says the variable configures nothing in the image, and
+	// inspect does not show a value whose name says it is a credential.
+	require.Len(t, info.Notices, 1)
+	require.Contains(t, info.Notices[0], "the image declares no configuration variables")
+	require.Contains(t, info.Notices[0], "PASSWORD reaches only the program's environment")
+	inspected, rpcErr := e.call("VM.Inspect", api.IDParams{ID: info.ID})
+	require.Nil(t, rpcErr)
+	shown, err := json.Marshal(inspected)
+	require.NoError(t, err)
+	require.Contains(t, string(shown), `"PASSWORD=****"`)
 	require.True(t, strings.HasPrefix(string(mustRead(t, disk)), "BURROWFS"))
 }
 
@@ -205,4 +221,54 @@ func mustRead(t *testing.T, p string) []byte {
 	data, err := os.ReadFile(p)
 	require.NoError(t, err)
 	return data
+}
+
+// A disk the daemon cannot read as an image says nothing about what it
+// declares: no notice.
+func TestTemplates_UnreadableImageHasNoNotice(t *testing.T) {
+	e := newFaultEnv(t)
+	e.s.paths.DataDir = t.TempDir()
+	disk := filepath.Join(t.TempDir(), "raw.img")
+	require.NoError(t, os.WriteFile(disk, []byte("not burrow"), 0o600))
+	info, rpcErr := e.run(api.RunParams{Name: "raw", ImagePath: disk, Env: []string{"A=1"}})
+	require.Nil(t, rpcErr)
+	require.Empty(t, info.Notices)
+}
+
+// A non-secret variable takes spaces, and a multiline one line breaks: the
+// first stays in the program's environment, the second reaches only the
+// rendered files, as the environment cannot carry a line break.
+func TestTemplates_ValuesWithSpacesAndLineBreaks(t *testing.T) {
+	e := newFaultEnv(t)
+	e.s.burrow = treeBurrow
+	e.s.paths.DataDir = t.TempDir()
+	disk := templatedImage(t, &imageconfig.Spec{
+		Version: imageconfig.SpecVersion,
+		Files:   []string{"/etc/app/app.conf"},
+		Vars: map[string]imageconfig.Var{
+			"NAMES": {Default: strp("a.test")},
+			"MOTD":  {Default: strp(""), Multiline: true},
+		},
+	}, map[string]string{"/etc/app/app.conf": "server_name ${NAMES};\n${MOTD}\n"})
+	info, rpcErr := e.run(api.RunParams{Name: "app", ImagePath: disk, Env: []string{"NAMES=a.test b.test", "MOTD=one\ntwo"}})
+	require.Nil(t, rpcErr)
+	require.Empty(t, info.Notices)
+	v, err := e.mgr.Get(info.ID)
+	require.NoError(t, err)
+	require.Equal(t, []string{"NAMES=a.test b.test"}, v.Cfg.Env)
+	mount, ok := e.s.configVolumeOf(v)
+	require.True(t, ok)
+	rendered, err := os.ReadFile(filepath.Join(mount.DiskPath+".d", "etc", "app", "app.conf"))
+	require.NoError(t, err)
+	require.Equal(t, "server_name a.test b.test;\none\ntwo\n", string(rendered))
+}
+
+// A registry image that was never pulled is named as such, not as a path
+// that must be absolute (v0.1.2 with run --pull never).
+func TestRunUnpulledImageSaysPullIt(t *testing.T) {
+	e := newFaultEnv(t)
+	_, rpcErr := e.run(api.RunParams{Image: "jerboa/redis:7.2.16"})
+	require.NotNil(t, rpcErr)
+	require.Contains(t, rpcErr.Message, "image jerboa/redis:7.2.16 is not in the local image store: pull it first")
+	require.NotContains(t, rpcErr.Message, "absolute")
 }

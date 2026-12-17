@@ -14,7 +14,7 @@ func TestRPCError_Error(t *testing.T) {
 		{"application error hides code", &RPCError{Code: -32000, Message: `vm "web" not found`}, `vm "web" not found`},
 		{"top of application range hides code", &RPCError{Code: -32099, Message: "boom"}, "boom"},
 		{"method not found keeps code", &RPCError{Code: -32601, Message: "method not found: Foo.Bar"}, "method not found: Foo.Bar (rpc -32601)"},
-		{"invalid params keeps code", &RPCError{Code: -32602, Message: "bad params"}, "bad params (rpc -32602)"},
+		{"invalid params is for the user", &RPCError{Code: -32602, Message: "bad params"}, "bad params"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

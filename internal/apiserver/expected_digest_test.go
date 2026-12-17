@@ -38,6 +38,16 @@ func TestHandleRun_ExpectedDigest(t *testing.T) {
 	require.NotNil(t, rpcErr)
 	require.Contains(t, rpcErr.Message, "expected_digest applies only")
 
-	_, rpcErr = e.run(api.RunParams{Image: "app:v1", ExpectedDigest: m.DiskDigest})
+	info, rpcErr := e.run(api.RunParams{Image: "app:v1", ExpectedDigest: m.DiskDigest})
 	require.Nil(t, rpcErr)
+
+	// Listings show the name the image was run by, not its digest; the
+	// VM's record still pins the digest.
+	require.Equal(t, "app:v1", info.Image)
+	v, err := e.mgr.Get(info.ID)
+	require.NoError(t, err)
+	require.Equal(t, m.DiskDigest, v.Cfg.ImageRef)
+	listed, rpcErr := e.call("VM.Inspect", api.IDParams{ID: info.ID})
+	require.Nil(t, rpcErr)
+	require.Equal(t, "app:v1", listed.(api.VMDetail).Image)
 }

@@ -24,7 +24,7 @@ Every `jerboa` command accepts:
 |---|---|
 | `-H, --host` | Daemon endpoint override |
 | `--store` | Where an older CLI kept its client-side state (default `~/.jerboa/images`). Only `jerboa volume migrate` reads it, from the `volumes` directory beside it; every other command ignores it |
-| `--output table\|json` | Output format |
+| `--output table\|json` | Output format; any other value is refused |
 | `-V, --verbose` | Show raw build/download output |
 | `-v, --version` | Show CLI version |
 
@@ -109,9 +109,9 @@ Key flags:
 | `--memory` | VM memory, default `256M` |
 | `--cpus` | vCPU count, default `1` |
 | `-p, --port` | Port mapping `[bindaddr:]host:guest[/tcp\|udp]`; without a bind address the port publishes on all interfaces, `127.0.0.1:host:guest` restricts it to localhost |
-| `-e, --env` | Repeatable environment variable; also renders the image's [configuration templates]({% link build-concepts.md %}#configuration-templates) and, on a first run, [initializes its database]({% link build-concepts.md %}#database-initialization) (`POSTGRES_PASSWORD`, `MYSQL_ROOT_PASSWORD`, ...) |
-| `--env-file` | Read env vars from file; explicit `-e` flags override matching keys |
-| `--name` | Human-readable VM name |
+| `-e, --env` | Repeatable environment variable `KEY=VALUE` (`KEY` alone takes the value of this shell's variable, or is left out when it is not set); also renders the image's [configuration templates]({% link build-concepts.md %}#configuration-templates) and, on a first run, [initializes its database]({% link build-concepts.md %}#database-initialization) (`POSTGRES_PASSWORD`, `MYSQL_ROOT_PASSWORD`, ...). A variable the image does not declare reaches only the program's environment, with a notice. A value may hold spaces but not a line break ([environment variables]({% link build-concepts.md %}#environment-variables)) |
+| `--env-file` | Read env vars from a file in Docker's format: one `KEY=VALUE` per line, the value taken literally (quotes included, no `export`, no variable expansion); empty lines and lines starting with `#` are ignored, and a line with only `KEY` takes this shell's value. Explicit `-e` flags override matching keys |
+| `--name` | Human-readable VM name: letters, digits and `_.-`, starting with a letter or digit, at most 64 characters |
 | `--rm` | Auto-remove after stop |
 | `-v, --volume` | Named volume mount `name:path[:ro]`; a host folder shared live, as a bind mount: `./dir:/path[:ro]`; or a host folder copied into a volume of the VM's own, removed with it: `./dir:/path:copy[,ro]` ([host folders]({% link build-concepts.md %}#host-folders)) |
 | `--attach` | Stream serial console and block |
@@ -122,8 +122,8 @@ Key flags:
 | `--health-check` | `tcp:PORT` or `http:PORT:/path`. Probed every 10 s with a 3 s timeout; 3 failures in a row mark the VM unhealthy. An HTTP probe is healthy on any 2xx or 3xx status and does not follow redirects: a redirect is the answer |
 | `--restart` | `never`, `on-failure`, `always[:max-retries]` |
 | `--pull` | When to pull the image from its registry: `missing` (default; only when the daemon does not store it), `always` (pull the tag again first) or `never` (run only a stored image) |
-| `--verify` | Signature verification mode: `off`, `warn`, `enforce` |
-| `--cpu-shares` | CPU weight of the VM's Spark process, 1-10000. Linux: a cgroup v2 `cpu.weight`; macOS: process priority; Windows: refused |
+| `--verify` | Signature verification mode: `off`, `warn`, `enforce`. An image signed with `jerboa sign` is checked against that signature; any other image pulled from a registry is checked against its Sigstore signatures as `jerboa pull --verify` checks them (the policy's rule, the remembered signer, else the registry's record of the publisher), which needs the registry to be reachable. `enforce` refuses an image that passes neither, and pulls a missing image only if it is signed; `warn` runs it with a warning. See [`jerboa verify`](#jerboa-verify-image) |
+| `--cpu-shares` | CPU weight of the VM's Spark process, 1-10000 (0 and larger values are refused). Linux: a cgroup v2 `cpu.weight`; macOS: process priority; Windows: refused |
 | `--memory-max` | Memory limit of the VM's Spark process. Linux: a cgroup v2 `memory.max`; macOS: the VM is stopped when its resident memory exceeds it (checked every 100 ms); Windows: refused |
 | `--emulate-x86` | Refused: Spark has no x86 emulation (`x86 emulation is not available`). An image runs only on a host of its own architecture |
 | `--disk-iops` | Boot-disk IOPS throttle |
@@ -203,7 +203,11 @@ Flags:
 - `-w, --watch`: refresh continuously
 - `-i, --interval`: refresh interval with `--watch` (default `2s`)
 
-### `jerboa stop <id>`
+### `jerboa stop <id>...`
+
+Stops each VM named, as `docker stop` does: one that fails does not stop the
+others, and the command fails when any did. With several VMs, each one stopped
+is printed.
 
 Graceful stop by default. Idempotent: stopping a VM that is already stopped
 (for example a program that ran to completion and exited on its own) is a no-op
@@ -220,9 +224,10 @@ Flag:
 
 - `--force`: immediate kill
 
-### `jerboa rm <id>`
+### `jerboa rm <id>...`
 
-Remove a stopped VM from the daemon registry.
+Remove stopped VMs from the daemon registry. As with `stop`, a failure does not
+stop the others and fails the command.
 
 ### `jerboa exec <id>`
 
@@ -247,8 +252,8 @@ Key flags:
 
 | Flag | Description |
 |---|---|
-| `--name` | Image name (default: the binary's file name) |
-| `--tag` | Image tag, default `latest` |
+| `--name` | Image name (default: the binary's file name); no spaces, control characters, quotes, backslashes or `@` |
+| `--tag` | Image tag, default `latest`: letters, digits and `_.-`, at most 128 characters, not starting with `.` or `-` |
 | `--memory` | Default memory baked into the image, default `256M` |
 | `--cpus` | Default CPU count baked into the image, default `1` |
 | `--pkg` | Include runtime package(s); appends to `[build] pkgs` from `unikernel.toml` |
@@ -471,10 +476,12 @@ that room is not stored; `--output json` gives both, `stored_size` and
 ### `jerboa rmi <ref>`
 
 Remove an image from the daemon store. Refused with an error if any VM (running
-or stopped) still references the image; remove those VMs first. This mirrors
-`docker rmi` and prevents leaving a VM pointing at a disk that no longer exists.
-Removing by digest removes all tags pointing to that image. Ambiguous digest
-prefixes are rejected.
+or stopped) still uses what would be removed: the tag it was run by, or the
+disk when no other tag keeps it; remove those VMs first. Removing another tag
+of the same disk is allowed. This mirrors `docker rmi` and prevents leaving a
+VM pointing at an image that no longer exists. Removing by digest removes all
+tags pointing to that image. A digest prefix that more than one image starts
+with is rejected as ambiguous.
 
 ### `jerboa sign <image>`
 
@@ -483,7 +490,14 @@ Resolve the image through the daemon and sign its disk digest with the default E
 ### `jerboa verify <image>`
 
 Resolve the image through the daemon, hash its actual disk contents, and verify the
-signature against that digest. `run --verify enforce` pins the verified digest:
+signature against that digest. This is the signature `jerboa sign` makes on
+this machine; images from a registry carry Sigstore signatures instead, which
+`jerboa pull` and `jerboa registry verify` check. `run --verify warn|enforce`
+accepts either: a `jerboa sign` signature of the disk, or, without one, the
+Sigstore signatures of the recipe the image was pulled from, checked against
+the registry as a `pull --verify` checks them (so an official `jerboa/` image
+must be signed by its publishing workflow). An image built locally and never
+pulled has only the first kind. `run --verify enforce` pins the verified digest:
 the VM runs the named tag, with that tag's own defaults, and the daemon refuses
 it if the tag no longer names the verified disk; the daemon verifies the
 bytes while writing its private boot copy and starts the VM only if the digest
@@ -506,7 +520,7 @@ A recipe of the C kernel, which Jerboa no longer runs, is refused. See the [regi
 |---|---|
 | `login [registry]` | Log in with GitHub (device flow: approve the code shown in a browser). `--token-stdin` stores the personal access token read from the first line of standard input instead (`printf '%s\n' "$TOKEN" \| jerboa login --token-stdin`); a CI job can set `JERBOA_REGISTRY_TOKEN` and skip the login. `--token <pat>` still works but is deprecated and prints a warning: a token on the command line is visible in the process list and stays in the shell history |
 | `logout [registry]` | Forget the stored credential |
-| `tag <image> <target>` | Give a stored image another name, e.g. the reference to push it as |
+| `tag <image> <target>` | Give a stored image another name, e.g. the reference to push it as; the name and tag follow the rules of `build --name` and `--tag` |
 | `push <[registry/]namespace/repository[:tag]>` | Push a tagged image; you may push to your GitHub user and to organizations you belong to. `push --index <target> <image>…` tags an image index of images already pushed, one per platform. A trusted publisher's push (GitHub Actions, with the job's OIDC token) is signed with Sigstore (provenance and SBOM attestations); `--sign=false` skips it |
 | `pull <[registry/]namespace/repository[:tag\|@digest]>` | Pull an image into the daemon's store; for a tag published for several platforms, this host's, or `--platform linux/amd64\|linux/arm64`. Signed images are pulled only if their signatures verify, which is checked before anything is downloaded, against the rule of `~/.jerboa/policy.json` for the namespace (always one for `jerboa/`), the signer remembered for the repository, or the workflow the registry recorded, and also against `--identity <owner/repo[/workflow[@ref]]>` when given (it adds to a rule, never replaces it); the first verified pull remembers the signer, and later pulls refuse another one or an unsigned image. `--verify` also refuses unsigned images |
 | `registry pat create\|ls\|rm` | Manage personal access tokens for CI (`--registry`, on every `registry` subcommand, selects the host, default `registry.jerboa.dev`; `create` takes `--expires-in <days>`, `--namespace` and `--delete`) |
@@ -537,13 +551,13 @@ Subcommands:
 | `pkg list` | List locally cached packages; with no `--source` it lists **both** the ops and jerboa sources (so `pkg create` packages are visible), `--source ops\|jerboa` filters to one |
 | `pkg search <query>` | Search remote index |
 | `pkg get <ref>` | Download package |
-| `pkg remove <ref>` | Remove cached package |
+| `pkg remove <ref>` | Remove cached package (every version without `:version`). A package downloaded for more than one platform needs `--platform` to say which variant goes |
 | `pkg create <name>[:version] <binary>` | Create a local package |
 | `pkg from-docker <name>[:version] <image>` | Extract a binary and libraries from a Docker image |
 | `pkg push <name>:<version> <index-url>` | Push a local package to a remote index |
-| `pkg load <package>` | Download a package, build an image from it, and run it in one step (`-d/--detach` runs in the background; `--raw` keeps terminal control sequences in the console output) |
+| `pkg load <package>` | Download a package, build an image from it, and run it in one step (`-d/--detach` runs in the background; `--raw` keeps terminal control sequences in the console output). The image is stored as `<name>:<version>` of the package |
 
-Supported package sources (`--source`, default `ops`):
+Supported package sources (`--source`, default `ops`; any other value is refused):
 
 - `ops` — the [nanovms/ops](https://ops.city) ecosystem at `repo.ops.city`;
   refs are `<namespace>/<name>:<version>` (e.g. `eyberg/postgresql:11.3.0`)
@@ -568,6 +582,12 @@ with it, and every version of each package it finds, newest first.
 - `--libs <path>` — additional library paths inside the container (repeatable).
 - `--platform` — the Docker platform to export (default: this host's, `linux/arm64` or `linux/amd64`).
 - `--description`, `--runtime` — metadata.
+
+`pkg from-docker` runs the `docker` CLI with your environment. The CLI finds
+its context (Docker Desktop, Colima, OrbStack, a remote host) in
+`$HOME/.docker`, so with `HOME` pointed elsewhere it cannot reach the daemon:
+set `DOCKER_CONFIG` to your Docker configuration directory, or `DOCKER_HOST`
+to the daemon's socket.
 
 ```sh
 # redis is a shell-launcher image, so name the real binary with --file.
@@ -608,6 +628,10 @@ are kept once each in the daemon's blob store (`~/.jerboa/blobs`). A recipe
 rebuilds the same disk byte-for-byte on any host, which is how registry pushes
 and pulls transfer images. `jerboa images inspect`
 shows the recipe digest and `jerboa images recipe <ref>` prints the recipe.
+Its `toolset` is `jerboa-disk/1` with `boot` and `kernel` set to the SHA-256 of
+no bytes (`sha256:e3b0c442…`): on purpose, since the image carries no kernel
+and the daemon boots it with its own (see the
+[registry protocol]({% link registry-protocol.md %}#objects)).
 `jerboa images sbom <ref>` prints the image's software bill of materials, a
 CycloneDX 1.6 document the build stores with the disk (see
 [What a build produces]({% link build-concepts.md %}#software-bill-of-materials)).
@@ -628,7 +652,9 @@ Flags:
 
 - `--subnet`: an IPv4 subnet from /16 to /29 inside 10.0.0.0/8, 172.16.0.0/12,
   192.168.0.0/16 or 100.64.0.0/10. On Linux it must not overlap an address or
-  route the host already has, nor hold the guest DNS address 10.53.0.53. The
+  route the host already has (its LAN, `docker0`, a VPN's routes; the default
+  route does not count): the guests would take those addresses for their own
+  network and could not reach them. Nor may it hold the guest DNS address 10.53.0.53. The
   gateway is the subnet's first address. Without `--subnet`, a free /24 in
   10.100.0.0/16 is chosen.
 
@@ -686,7 +712,9 @@ holds for every client of the daemon, not only the CLI.
 ### `jerboa dns resolve-all <name>`
 ### `jerboa dns list`
 
-Each DNS command accepts `--network` where relevant.
+Each DNS command accepts `--network` where relevant. `dns list` shows each
+running VM on a network with the other names it answers to (ALIASES, such as
+a compose service's name).
 
 ### Published ports on Linux
 
@@ -867,7 +895,9 @@ Volumes       3      2       1.2GB    80.0MB (6%)
 Build cache   418    260     900.0MB  310.0MB (34%)
 ```
 
-Snapshots are listed as a row of their own when the daemon keeps any. Sizes are what the files occupy on disk: a 10 GB volume holding 80 MB counts as 80 MB. Images are counted per stored disk, so two tags of the same build are one. An image counts as active while any VM, running or stopped, was created from it. Build cache written or reused in the last hour, and leftovers of an interrupted volume operation from the last hour, count toward the size but not toward what can be reclaimed: `jerboa system prune` leaves them for a build or operation that may still be running, so the reclaimable column is what a prune frees now.
+Snapshots are listed as a row of their own when the daemon keeps any. Sizes are what the files occupy on disk: a 10 GB volume holding 80 MB counts as 80 MB. Images are counted per stored disk, so two tags of the same build are one. An image counts as active while any VM, running or stopped, was created from it. Build cache written or reused in the last hour, and leftovers of an interrupted volume operation from the last hour, count toward the size but not toward what can be reclaimed: `jerboa system prune` leaves them for a build or operation that may still be running.
+
+RECLAIMABLE is what nothing uses now, which is not all what a plain `jerboa system prune` removes: unused images that still have a name need `--all`, and unmounted volumes need `--volumes`. A plain prune frees the reclaimable build cache, boot disks of VMs that are gone and images left without a name; `jerboa system prune --all --volumes` frees the whole column.
 
 ### `jerboa system prune`
 
@@ -895,7 +925,8 @@ Read-only readout of the installed CLI and the running daemon, alongside the lat
 
 When no daemon answers (it is never started for this, and is given 2 seconds), its lines are left out. The latest versions are fetched with a 5-second limit, so an offline machine prints `Latest release: (unavailable — …)` instead of waiting.
 
-Add `--channel beta` to query the beta channel instead of stable.
+Add `--channel beta` to query the beta channel instead of stable; any channel
+other than `stable` and `beta` is refused.
 
 ---
 

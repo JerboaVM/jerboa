@@ -273,6 +273,12 @@ func (o *Orchestrator) Up(ctx context.Context, req UpRequest) (events []api.Comp
 			return events, err
 		}
 		emit("service-started", name, info.ID, "")
+		// What the daemon says of the run (an environment variable the
+		// image does not declare, a database already initialized) reaches
+		// the user as it does for jerboa run.
+		for _, n := range info.Notices {
+			emit("warning", name, info.ID, fmt.Sprintf("service %q: %s", name, n))
+		}
 		if svc.HealthCheck != "" {
 			if err := o.waitHealthy(ctx, info.ID); err != nil {
 				emit("warning", name, info.ID, fmt.Sprintf("service %q not healthy: %v", name, err))
@@ -529,7 +535,7 @@ func (o *Orchestrator) describe(ctx context.Context, state State) api.ComposePro
 }
 
 // Replaced records that the daemon replaced the VM oldID with newID, as
-// `jerboa start` does to boot a stopped VM: the project whose service
+// VM.Start does to boot a stopped VM: the project whose service
 // recorded oldID records newID. A VM no project records is no error. The
 // project is claimed as for up and down, so ErrBusy is returned while one
 // of those runs.

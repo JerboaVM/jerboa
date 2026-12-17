@@ -24,6 +24,7 @@ import (
 	"github.com/AitorConS/jerboa/internal/builder"
 	"github.com/AitorConS/jerboa/internal/image"
 	"github.com/AitorConS/jerboa/internal/imageconfig"
+	"github.com/AitorConS/jerboa/internal/naming"
 	pkg "github.com/AitorConS/jerboa/internal/package"
 	"github.com/AitorConS/jerboa/internal/preflight"
 	"github.com/AitorConS/jerboa/internal/sbom"
@@ -74,8 +75,29 @@ If --lang is omitted for a directory, the language is auto-detected from
 project markers (go.mod, package.json, etc.).`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			// A name or tag the store refuses stops the build before it
+			// compiles anything.
+			if name != "" || cmd.Flags().Changed("tag") {
+				checkName := name
+				if checkName == "" {
+					checkName = "image"
+				}
+				if err := naming.ValidateLocalImageName(checkName, tag); err != nil {
+					return fmt.Errorf("build: %w", err)
+				}
+			}
 			buildStart := time.Now()
 			sp := newSpinner(cmd.ErrOrStderr(), *verbose)
+
+			// Flags that need nothing built are refused before anything is.
+			if sizeReportF != "" && sizeReportF != "text" && sizeReportF != "json" {
+				return fmt.Errorf("build: --size-report must be text or json, not %q", sizeReportF)
+			}
+			if lang != "" {
+				if _, err := builder.ParseLang(lang); err != nil {
+					return fmt.Errorf("build: --lang: %w", err)
+				}
+			}
 
 			srcPath := absPath(args[0])
 
@@ -276,6 +298,9 @@ project markers (go.mod, package.json, etc.).`,
 			if name == "" {
 				name = filepath.Base(filepath.Clean(args[0]))
 			}
+			if err := naming.ValidateLocalImageName(name, tag); err != nil {
+				return fmt.Errorf("build: %w (set the image's name with --name)", err)
+			}
 
 			var diskSize string
 			var runPorts []string
@@ -328,9 +353,6 @@ project markers (go.mod, package.json, etc.).`,
 			}
 
 			if sizeReportF != "" {
-				if sizeReportF != "text" && sizeReportF != "json" {
-					return fmt.Errorf("build: --size-report must be text or json")
-				}
 				report, err := buildSizeReport(binaryPath, programPath, pkgFiles)
 				if err != nil {
 					return fmt.Errorf("build: %w", err)

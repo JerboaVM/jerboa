@@ -6,7 +6,9 @@ package volume
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"math"
 	"os"
@@ -296,8 +298,8 @@ func (s *Store) readMeta(name string) (*Volume, error) {
 	// so it is written again from what the disk itself says.
 	info, serr := os.Stat(disk)
 	if serr != nil || !info.Mode().IsRegular() {
-		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("volume %q not found: %w", name, err)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, &naming.NotFoundError{Kind: "volume", Name: name, Err: err}
 		}
 		return nil, fmt.Errorf("volume %q %w", name, err)
 	}
@@ -320,12 +322,17 @@ func writeMeta(dir string, v *Volume) error {
 	return nil
 }
 
+// diskMode is the mode of a new volume's disk file: only the daemon reads
+// and writes a volume's data. Formatting, seeding or restoring a disk keeps
+// the mode it has.
+const diskMode = 0o600
+
 // allocate is allocateDisk, replaceable so tests can make allocation fail.
 var allocate = allocateDisk
 
 // allocateDisk creates a sparse raw disk image of exactly sizeBytes.
 func allocateDisk(path string, sizeBytes int64) error {
-	f, err := os.Create(path)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_RDWR, diskMode) //nolint:gosec // G304: a path of the volume store.
 	if err != nil {
 		return fmt.Errorf("create disk file: %w", err)
 	}

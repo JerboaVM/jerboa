@@ -38,6 +38,9 @@ func newVersionCmd(endpoint *string) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			out := cmd.OutOrStdout()
+			if channel != release.ChannelStable && channel != release.ChannelBeta {
+				return fmt.Errorf("version: unknown release channel %q: use %s or %s", channel, release.ChannelStable, release.ChannelBeta)
+			}
 
 			// The manifest comes from the network and the daemon answers
 			// locally; ask both at once so the slower one sets the wait.

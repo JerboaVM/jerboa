@@ -55,7 +55,7 @@ func pullImage(cmd *cobra.Command, endpoint string, arg string, o pullOptions) (
 		sp.Fail("Resolving " + termField(ref.String()))
 		return api.ImagePullResult{}, err
 	}
-	sp.Done("Resolved to " + termField(shortDigest(subject)))
+	sp.Done("Resolved to recipe " + termField(shortDigest(subject)))
 
 	// Verified before the daemon fetches anything, and the daemon pulls the
 	// recipe that verified, not what the tag names a moment later: an image
@@ -111,7 +111,13 @@ func pullImage(cmd *cobra.Command, endpoint string, arg string, o pullOptions) (
 	})
 	close(stop)
 	if err != nil {
-		sp.Fail(label)
+		if api.IsSignatureRefused(err) {
+			// The daemon checks with its own policy and signers, which
+			// can be stricter than this client's: nothing was downloaded.
+			sp.Fail("Checking signatures in the daemon")
+		} else {
+			sp.Fail(label)
+		}
 		return api.ImagePullResult{}, err
 	}
 	// A daemon older than this CLI resolves the tag itself.
@@ -129,7 +135,7 @@ func pullImage(cmd *cobra.Command, endpoint string, arg string, o pullOptions) (
 	} else {
 		sp.Done(fmt.Sprintf("Downloaded %d of %d files (%s) in %d requests, %s", res.BlobsFetched, res.Blobs, humanBytes(res.BytesFetched), res.Requests, took))
 	}
-	fmt.Fprintf(out, "Pulled %s:%s (%s)\nDigest: %s\n", termField(res.Image.Name), termField(res.Image.Tag), termField(res.Image.Platform), termField(res.Image.DiskDigest))
+	fmt.Fprintf(out, "Pulled %s:%s (%s)\nDisk digest: %s\n", termField(res.Image.Name), termField(res.Image.Tag), termField(res.Image.Platform), termField(res.Image.DiskDigest))
 	return res, nil
 }
 

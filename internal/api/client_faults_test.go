@@ -444,7 +444,7 @@ func TestClientFaults_RPCErrorsKeepTheirCodeThroughEveryWrapper(t *testing.T) {
 		"application":      {-32000, false, `vm "x" not found`},
 		"busy":             {api.ErrCodeBusy, false, `vm "x" not found`},
 		"method not found": {-32601, false, `vm "x" not found (rpc -32601)`},
-		"invalid params":   {-32602, false, `vm "x" not found (rpc -32602)`},
+		"invalid params":   {-32602, false, `vm "x" not found`},
 		"parse error":      {-32700, false, `vm "x" not found (rpc -32700)`},
 		"zero":             {0, false, `vm "x" not found (rpc 0)`},
 	}

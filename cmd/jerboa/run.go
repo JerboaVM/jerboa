@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
-	"log"
 	"math"
 	"net"
 	"os"
@@ -12,12 +11,15 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
 	"github.com/AitorConS/jerboa/internal/api"
+	"github.com/AitorConS/jerboa/internal/image"
 	"github.com/AitorConS/jerboa/internal/naming"
 	"github.com/AitorConS/jerboa/internal/netconst"
+	"github.com/AitorConS/jerboa/internal/registry/recipe"
 	"github.com/AitorConS/jerboa/internal/signing"
 )
 
@@ -86,6 +88,14 @@ func newRunCmd(socketPath *string) *cobra.Command {
 			// from "explicitly requested", which both map to CPUs == 0 on the wire.
 			if cmd.Flags().Changed("cpus") && cpus < 1 {
 				return fmt.Errorf("run: --cpus must be at least 1")
+			}
+			if err := naming.ValidateVMName(name); err != nil {
+				return fmt.Errorf("run: --name: %w", err)
+			}
+			// 0 is what the API takes for "no weight": a flag set to it
+			// would silently mean the default, not a weight of zero.
+			if cmd.Flags().Changed("cpu-shares") && (cpuShares < 1 || cpuShares > maxCPUShares) {
+				return fmt.Errorf("run: --cpu-shares %d is out of range: want 1-%d", cpuShares, maxCPUShares)
 			}
 
 			env, err := buildEnv(envs, envFile)
@@ -222,7 +232,7 @@ func newRunCmd(socketPath *string) *cobra.Command {
 			// daemon asked for the image, and pulls it when it is missing.
 			storedDigest := ""
 			if imageRef != "" {
-				imageRef, storedDigest, err = ensureImage(cmd, *socketPath, imageRef, pullPolicy)
+				imageRef, storedDigest, err = ensureImage(cmd, *socketPath, imageRef, pullPolicy, isEnforce(verify))
 				if err != nil {
 					return fmt.Errorf("run: %w", err)
 				}
@@ -306,7 +316,7 @@ func newRunCmd(socketPath *string) *cobra.Command {
 	cmd.Flags().BoolVar(&emulateX86, "emulate-x86", false, "emulate an x86 image (not available: Spark runs only guests of the host's architecture)")
 	cmd.Flags().StringVar(&healthCheck, "health-check", "", "health check: tcp:PORT or http:PORT:/path")
 	cmd.Flags().StringVar(&restart, "restart", "", "restart policy: never, on-failure, always[:max-retries]")
-	cmd.Flags().StringVar(&verify, "verify", "off", "image signature verification: off, warn, enforce")
+	cmd.Flags().StringVar(&verify, "verify", "off", "image signature verification: off, warn, enforce (a jerboa sign signature, else the Sigstore signatures of a pulled image, checked as jerboa pull --verify checks them)")
 	cmd.Flags().StringVar(&pullPolicy, "pull", pullMissing, "pull the image from its registry: missing (when it is not stored here), always, or never")
 	cmd.Flags().Uint64Var(&cpuShares, "cpu-shares", 0, "CPU weight (1-10000; Linux cgroup, macOS scheduler priority)")
 	cmd.Flags().StringVar(&memoryMax, "memory-max", "", "memory limit (e.g. 512M; Linux hard limit, macOS RSS watchdog)")
@@ -363,13 +373,19 @@ func isFilePath(s string) bool {
 	return len(s) >= 3 && s[1] == ':' && (s[2] == '/' || s[2] == '\\')
 }
 
-// buildEnv merges -e flags with an optional --env-file.
-// File lines starting with # or empty are ignored.
+// maxCPUShares is the largest CPU weight, cgroup v2's cpu.weight.
+const maxCPUShares = 10000
+
+// buildEnv merges -e flags with an optional --env-file, in Docker's format:
+// one KEY=VALUE per line, the value taken literally (quotes included); lines
+// that are empty or start with # are ignored, and a KEY without "=" takes
+// its value from this shell's environment, or is left out when it has none
+// (as -e KEY does). A flag overrides a line of the file.
 func buildEnv(envFlags []string, envFile string) ([]string, error) {
 	result := make([]string, 0, len(envFlags))
 
 	if envFile == "" {
-		return mergeEnv(envFlags), nil
+		return mergeEnv(fromHostEnv(envFlags)), nil
 	}
 	f, err := os.Open(envFile)
 	if err != nil {
@@ -378,17 +394,43 @@ func buildEnv(envFlags []string, envFile string) ([]string, error) {
 	defer func() { _ = f.Close() }()
 
 	scanner := bufio.NewScanner(f)
+	n := 0
 	for scanner.Scan() {
+		n++
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
+		}
+		key, _, _ := strings.Cut(line, "=")
+		if strings.ContainsFunc(key, unicode.IsSpace) {
+			hint := ""
+			if strings.HasPrefix(key, "export ") || strings.HasPrefix(key, "export\t") {
+				hint = ": drop \"export\", an env-file is not a shell script"
+			}
+			return nil, fmt.Errorf("env-file %s line %d: variable name %q contains whitespace (want KEY=VALUE)%s", envFile, n, key, hint)
 		}
 		result = append(result, line)
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("read env-file %s: %w", envFile, err)
 	}
-	return mergeEnv(append(result, envFlags...)), nil
+	return mergeEnv(fromHostEnv(append(result, envFlags...))), nil
+}
+
+// fromHostEnv resolves each KEY without "=" from this process's environment,
+// as Docker does, and drops it when the variable is not set.
+func fromHostEnv(values []string) []string {
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		if strings.Contains(v, "=") {
+			out = append(out, v)
+			continue
+		}
+		if val, ok := os.LookupEnv(v); ok {
+			out = append(out, v+"="+val)
+		}
+	}
+	return out
 }
 
 func mergeEnv(values []string) []string {
@@ -475,7 +517,7 @@ func verifyImageSignature(cmd *cobra.Command, endpoint *string, imageRef, digest
 			if policy == signing.VerifyEnforce {
 				return fmt.Errorf("run: verify: %w", err)
 			}
-			log.Printf("warning: verify: %v", err)
+			fmt.Fprintf(cmd.ErrOrStderr(), "warning: verify: %v\n", err)
 			return nil
 		}
 	}
@@ -485,24 +527,67 @@ func verifyImageSignature(cmd *cobra.Command, endpoint *string, imageRef, digest
 		if policy == signing.VerifyEnforce {
 			return fmt.Errorf("run: verify: open signing store: %w", err)
 		}
-		log.Printf("warning: verify: open signing store: %v", err)
+		fmt.Fprintf(cmd.ErrOrStderr(), "warning: verify: open signing store: %v\n", err)
 		return nil
 	}
 
+	// A signature made here with jerboa sign is checked first; without
+	// one, the Sigstore signatures a registry holds for the recipe the
+	// image was pulled from, as jerboa pull checks them.
 	sig, verifyErr := sigStore.VerifyDigest(digest)
-	if policy == signing.VerifyWarn {
-		if verifyErr != nil {
-			log.Printf("warning: verify: %v", verifyErr)
-		} else if sig == nil {
-			log.Printf("warning: no signature found for %s", imageRef)
-		}
-		return nil
+	if verifyErr == nil && sig == nil {
+		verifyErr = verifyPulledSignature(cmd, *endpoint, imageRef, digest)
 	}
 	if verifyErr != nil {
+		if policy == signing.VerifyWarn {
+			fmt.Fprintf(cmd.ErrOrStderr(), "warning: verify: %v\n", verifyErr)
+			return nil
+		}
 		return fmt.Errorf("run: verify: %w", verifyErr)
 	}
-	if sig == nil {
-		return fmt.Errorf("run: verify: no signature found for %s", imageRef)
+	return nil
+}
+
+// verifyPulledSignature checks the Sigstore signatures of the stored image
+// imageRef, whose disk is digest, against the registry it was pulled from:
+// the policy's rule, the remembered signer, else the registry's record of
+// its publisher (see attest.Store.VerifyStored). The signatures are of the
+// image's recipe, so the recipe the daemon holds must be the one whose
+// digest is recorded for the image and must name digest as its disk.
+func verifyPulledSignature(cmd *cobra.Command, endpoint, imageRef, digest string) error {
+	notSigned := fmt.Errorf("no signature found for %s: it has no signature from jerboa sign", imageRef)
+	ref, err := naming.ParseImageReference(imageRef)
+	if err != nil {
+		return fmt.Errorf("%w, and it is not a registry image (namespace/repository[:tag]) whose Sigstore signatures can be checked", notSigned)
+	}
+	c, err := api.Dial(endpoint)
+	if err != nil {
+		return fmt.Errorf("connect to daemon: %w", err)
+	}
+	defer func() { _ = c.Close() }()
+	m, err := c.ImageGet(cmd.Context(), imageRef)
+	if err != nil {
+		return err
+	}
+	if m.Recipe == "" {
+		return fmt.Errorf("%w, and it was not pulled from a registry, so it has no Sigstore signatures", notSigned)
+	}
+	data, err := c.ImageRecipe(cmd.Context(), imageRef)
+	if err != nil {
+		return fmt.Errorf("read the recipe of %s: %w", imageRef, err)
+	}
+	r, err := recipe.Parse(data)
+	if err != nil {
+		return fmt.Errorf("the recipe of %s: %w", imageRef, err)
+	}
+	if got := image.DigestSHA256(data); got != m.Recipe {
+		return fmt.Errorf("the daemon holds recipe %s for %s, not %s", got, imageRef, m.Recipe)
+	}
+	if r.DiskDigest != digest {
+		return fmt.Errorf("the recipe of %s names disk %s, not %s", imageRef, r.DiskDigest, digest)
+	}
+	if _, err := signingStore().VerifyStored(cmd.Context(), ref, m.Recipe); err != nil {
+		return err
 	}
 	return nil
 }
@@ -558,7 +643,7 @@ const (
 // (empty with --pull never). A name that is not a registry reference
 // (namespace/repository) can only be a local image. Any other failure to
 // look the image up ends the run there.
-func ensureImage(cmd *cobra.Command, endpoint, ref, policy string) (string, string, error) {
+func ensureImage(cmd *cobra.Command, endpoint, ref, policy string, requireSigned bool) (string, string, error) {
 	if policy == pullNever {
 		return ref, "", nil
 	}
@@ -588,11 +673,20 @@ func ensureImage(cmd *cobra.Command, endpoint, ref, policy string) (string, stri
 		}
 		return "", "", fmt.Errorf("image %s is not stored here, and it is not a registry reference to pull (namespace/repository[:tag]): build it with jerboa build, or check the name with jerboa images", ref)
 	}
-	res, err := pullImage(cmd, endpoint, ref, pullOptions{})
+	// Under --verify enforce an unsigned image is refused before it is
+	// downloaded, as jerboa pull --verify refuses it.
+	res, err := pullImage(cmd, endpoint, ref, pullOptions{verify: requireSigned})
 	if err != nil {
 		return "", "", fmt.Errorf("pull %s: %w", ref, err)
 	}
 	return res.Image.Name + ":" + res.Image.Tag, res.Image.DiskDigest, nil
+}
+
+// isEnforce reports whether --verify is enforce; checkImageFlags has
+// already refused a value that does not parse.
+func isEnforce(verify string) bool {
+	p, err := signing.ParseVerifyPolicy(verify)
+	return err == nil && p == signing.VerifyEnforce
 }
 
 // checkImageFlags checks --verify and --pull, which need nothing from the

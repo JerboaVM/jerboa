@@ -521,7 +521,7 @@ func TestServer_Inspect(t *testing.T) {
 		Memory:    "512M",
 		CPUs:      2,
 		Name:      "inspect-test",
-		Env:       []string{"KEY=VAL"},
+		Env:       []string{"MODE=VAL", "DB_PASSWORD=hunter2"},
 	})
 	require.NoError(t, err)
 
@@ -531,7 +531,7 @@ func TestServer_Inspect(t *testing.T) {
 	require.Equal(t, "inspect-test", detail.Name)
 	require.Equal(t, "512M", detail.Memory)
 	require.Equal(t, 2, detail.CPUs)
-	require.Equal(t, []string{"KEY=VAL"}, detail.Env)
+	require.Equal(t, []string{"MODE=VAL", "DB_PASSWORD=****"}, detail.Env, "inspect hides a credential's value")
 	require.Equal(t, "running", detail.State)
 }
 

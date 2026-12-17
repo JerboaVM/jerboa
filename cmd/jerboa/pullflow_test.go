@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/AitorConS/jerboa/internal/api"
+	"github.com/AitorConS/jerboa/internal/naming"
 	"github.com/AitorConS/jerboa/internal/registry/attest"
 )
 
@@ -85,14 +86,14 @@ func TestPullPrintsEachStep(t *testing.T) {
 	require.NoError(t, res.err)
 	for _, want := range []string{
 		"Pulling " + reg.host + "/acme/web:v1\n",
-		"✓ Resolved to sha256:e9339d1efd2e\n",
+		"✓ Resolved to recipe sha256:e9339d1efd2e\n",
 		"✓ Not signed: pulled without a signature check\n",
 		"✓ Downloaded 6 of 6 files (40.0M) in 5 requests, ",
-		"Pulled " + reg.host + "/acme/web:v1 (linux/arm64)\nDigest: " + pfDisk + "\n",
+		"Pulled " + reg.host + "/acme/web:v1 (linux/arm64)\nDisk digest: " + pfDisk + "\n",
 	} {
 		assert.Contains(t, res.stdout, want)
 	}
-	assert.True(t, strings.HasSuffix(res.stdout, "Digest: "+pfDisk+"\n"), "the digest is the last line: %q", res.stdout)
+	assert.True(t, strings.HasSuffix(res.stdout, "Disk digest: "+pfDisk+"\n"), "the digest is the last line: %q", res.stdout)
 	assert.NotContains(t, res.stdout, "\r", "no spinner frames outside a terminal")
 
 	// Pulled again, nothing is downloaded.
@@ -240,4 +241,45 @@ func TestArgumentCountErrorsExplainThemselves(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A pull the daemon's own signature check refuses fails at that check, not
+// at the download it never started.
+func TestPullRefusedByTheDaemonsCheckFailsThatStep(t *testing.T) {
+	reg := pfRegistry(t)
+	lfRegistryEnv(t, reg.host)
+	d := fdNew(t).on("Image.Pull", fdFail(api.CodeSignatureRefused, reg.host+"/acme/web:v1 is not signed by acme/images (the policy): unsigned; nothing was pulled"))
+	res := fdRunHere(t, d.endpoint, "pull", reg.host+"/acme/web:v1")
+	fdRequireCleanFailure(t, res, "nothing was pulled")
+	assert.Contains(t, res.stdout, "✗ Checking signatures in the daemon\n")
+	assert.NotContains(t, res.stdout, "✗ Downloading")
+
+	d = fdNew(t).on("Image.Pull", fdFail(-32000, "disk full"))
+	res = fdRunHere(t, d.endpoint, "pull", reg.host+"/acme/web:v1")
+	fdRequireCleanFailure(t, res, "disk full")
+	assert.Contains(t, res.stdout, "✗ Downloading files and assembling the disk\n")
+}
+
+// registry signers --output json prints JSON, an empty list when nothing is
+// remembered.
+func TestRegistrySignersJSON(t *testing.T) {
+	fdIsolate(t)
+	res := fdExec(t, "", "registry", "signers", "--output", "json")
+	require.NoError(t, res.err)
+	assert.JSONEq(t, `[]`, res.stdout)
+
+	signers, err := attest.LoadSigners(signersPath())
+	require.NoError(t, err)
+	ref, err := naming.ParseImageReference("acme/web:v1")
+	require.NoError(t, err)
+	id, err := attest.ParseIdentity("acme/web/.github/workflows/publish.yml")
+	require.NoError(t, err)
+	require.NoError(t, signers.Remember(ref, id))
+	res = fdExec(t, "", "registry", "signers", "--output", "json")
+	require.NoError(t, res.err)
+	var rows []map[string]string
+	require.NoError(t, json.Unmarshal([]byte(res.stdout), &rows), res.stdout)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "registry.jerboa.dev/acme/web", rows[0]["repository"])
+	assert.Equal(t, id.String(), rows[0]["signer"])
 }
