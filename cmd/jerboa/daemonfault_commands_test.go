@@ -297,6 +297,8 @@ func TestDaemonFault_RunAttachSyscallHintOnlyOnFailure(t *testing.T) {
 		{"clean exit", append(fdFrames(probe, "jk: exit 0\n"), status(api.AttachResult{Done: true})...), false},
 		{"failed", append(fdFrames(probe, "jk: exit 1\n", "[spark error] guest exit: Exited, code 1 (no reason given)\n"),
 			status(api.AttachResult{Done: true, Error: "guest exit: Exited, code 1 (no reason given)"})...), true},
+		// The connection drops while the program still runs: it did not fail.
+		{"attach cut short", fdFrames(probe, "ready for connections\n"), false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			handler := func(int, api.Request) fdReply {
@@ -305,9 +307,12 @@ func TestDaemonFault_RunAttachSyscallHintOnlyOnFailure(t *testing.T) {
 			d := fdNew(t).on("VM.Run", fdOK(api.VMInfo{ID: "vm-9", State: "running"})).on("VM.Attach", handler)
 			res := fdRun(t, d.endpoint, "run", "--attach", "web:latest")
 			assert.Equal(t, c.hint, strings.Contains(res.stderr, "hint: matched \"unimplemented system call\""), res.stderr)
-			if c.hint {
+			switch c.name {
+			case "failed":
 				fdRequireCleanFailure(t, res, "run: attach", "code 1")
-			} else {
+			case "attach cut short":
+				fdRequireCleanFailure(t, res, "run: attach", "terminal status")
+			default:
 				require.NoError(t, res.err)
 			}
 		})

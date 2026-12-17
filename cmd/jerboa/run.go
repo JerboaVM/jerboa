@@ -291,8 +291,10 @@ func newRunCmd(socketPath *string) *cobra.Command {
 				collector := newHintCollector(guestOutput(cmd.OutOrStdout(), raw))
 				err := client.Attach(cmd.Context(), info.ID, collector)
 				// A program that failed is the case hints are for: they are
-				// printed before the attach error, not instead of it.
-				collector.PrintHints(cmd.ErrOrStderr())
+				// printed before the attach error, not instead of it. An
+				// attach that ended otherwise (Ctrl-C, a dropped
+				// connection) leaves the program running.
+				collector.PrintHintsAfter(cmd.ErrOrStderr(), err)
 				if err != nil {
 					return fmt.Errorf("run: attach: %w", err)
 				}

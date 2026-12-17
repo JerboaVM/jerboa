@@ -184,3 +184,13 @@ func (h *hintCollector) Write(p []byte) (int, error) {
 func (h *hintCollector) PrintHints(w io.Writer) {
 	printNanosHints(w, string(h.buf), true)
 }
+
+// PrintHintsAfter is PrintHints for a stream that ended with streamErr. A
+// stream cut short (Ctrl-C, a dropped connection) does not mean the program
+// stopped: it counts as ended only if its output says so, with the kernel's
+// exit line or the daemon's error marker.
+func (h *hintCollector) PrintHintsAfter(w io.Writer, streamErr error) {
+	logs := string(h.buf)
+	ended := streamErr == nil || strings.Contains(logs, kernelExitPrefix) || strings.Contains(logs, vmmErrorMarker)
+	printNanosHints(w, logs, ended)
+}
