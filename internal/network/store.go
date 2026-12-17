@@ -512,7 +512,10 @@ func (s *Store) readMeta(name string) (*Network, error) {
 	path := filepath.Join(dir, metaFile)
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("network %q not found: %w", name, err)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, &naming.NotFoundError{Kind: "network", Name: name, Err: err}
+		}
+		return nil, fmt.Errorf("network %q: read its record: %w", name, err)
 	}
 	var n Network
 	if err := json.Unmarshal(data, &n); err != nil {

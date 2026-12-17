@@ -6,7 +6,9 @@ package volume
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"math"
 	"os"
@@ -296,8 +298,8 @@ func (s *Store) readMeta(name string) (*Volume, error) {
 	// so it is written again from what the disk itself says.
 	info, serr := os.Stat(disk)
 	if serr != nil || !info.Mode().IsRegular() {
-		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("volume %q not found: %w", name, err)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, &naming.NotFoundError{Kind: "volume", Name: name, Err: err}
 		}
 		return nil, fmt.Errorf("volume %q %w", name, err)
 	}

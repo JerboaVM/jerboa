@@ -214,10 +214,14 @@ func localName(target string) (string, string, error) {
 		}
 		return ref.Name(), ref.Tag, nil
 	}
+	name, tag := target, "latest"
 	if i := strings.LastIndex(target, ":"); i > 0 {
-		return target[:i], target[i+1:], nil
+		name, tag = target[:i], target[i+1:]
 	}
-	return target, "latest", nil
+	if err := naming.ValidateLocalImageName(name, tag); err != nil {
+		return "", "", err
+	}
+	return name, tag, nil
 }
 
 func newTagCmd(endpoint *string) *cobra.Command {
@@ -228,15 +232,15 @@ func newTagCmd(endpoint *string) *cobra.Command {
   jerboa push aitorcons/web:v1`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			name, tag, err := localName(args[1])
+			if err != nil {
+				return fmt.Errorf("tag: %w", err)
+			}
 			c, err := api.Dial(*endpoint)
 			if err != nil {
 				return fmt.Errorf("tag: connect to daemon: %w", err)
 			}
 			defer func() { _ = c.Close() }()
-			name, tag, err := localName(args[1])
-			if err != nil {
-				return fmt.Errorf("tag: %w", err)
-			}
 			if _, err := c.ImageTag(cmd.Context(), api.ImageTagParams{Source: args[0], Name: name, Tag: tag}); err != nil {
 				return fmt.Errorf("tag: %w", err)
 			}

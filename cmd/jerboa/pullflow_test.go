@@ -86,14 +86,14 @@ func TestPullPrintsEachStep(t *testing.T) {
 	require.NoError(t, res.err)
 	for _, want := range []string{
 		"Pulling " + reg.host + "/acme/web:v1\n",
-		"✓ Resolved to sha256:e9339d1efd2e\n",
+		"✓ Resolved to recipe sha256:e9339d1efd2e\n",
 		"✓ Not signed: pulled without a signature check\n",
 		"✓ Downloaded 6 of 6 files (40.0M) in 5 requests, ",
-		"Pulled " + reg.host + "/acme/web:v1 (linux/arm64)\nDigest: " + pfDisk + "\n",
+		"Pulled " + reg.host + "/acme/web:v1 (linux/arm64)\nDisk digest: " + pfDisk + "\n",
 	} {
 		assert.Contains(t, res.stdout, want)
 	}
-	assert.True(t, strings.HasSuffix(res.stdout, "Digest: "+pfDisk+"\n"), "the digest is the last line: %q", res.stdout)
+	assert.True(t, strings.HasSuffix(res.stdout, "Disk digest: "+pfDisk+"\n"), "the digest is the last line: %q", res.stdout)
 	assert.NotContains(t, res.stdout, "\r", "no spinner frames outside a terminal")
 
 	// Pulled again, nothing is downloaded.

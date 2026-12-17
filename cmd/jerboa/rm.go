@@ -10,9 +10,9 @@ import (
 
 func newRmCmd(socketPath *string) *cobra.Command {
 	return &cobra.Command{
-		Use:   "rm <id>",
-		Short: "Remove a stopped VM",
-		Args:  cobra.ExactArgs(1),
+		Use:   "rm <id>...",
+		Short: "Remove one or more stopped VMs",
+		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := api.Dial(*socketPath)
 			if err != nil {
@@ -24,10 +24,9 @@ func newRmCmd(socketPath *string) *cobra.Command {
 				}
 			}()
 
-			if err := client.Remove(cmd.Context(), args[0]); err != nil {
-				return fmt.Errorf("rm: %w", err)
-			}
-			return nil
+			return eachVM(cmd, "rm", args, func(id string) error {
+				return client.Remove(cmd.Context(), id)
+			})
 		},
 	}
 }

@@ -159,3 +159,25 @@ func (r ImageReference) String() string {
 	}
 	return s
 }
+
+// ValidateLocalImageName checks the name and tag an image is stored under
+// (jerboa build --name, jerboa tag): what listings print and commands take
+// back as one argument, so neither holds whitespace, control characters or
+// "@", and the tag is a registry tag. An empty tag is "latest".
+func ValidateLocalImageName(name, tag string) error {
+	if name == "" {
+		return fmt.Errorf("image name must not be empty")
+	}
+	if len(name) > 255 {
+		return fmt.Errorf("image name %.32q... is longer than 255 characters", name)
+	}
+	for _, r := range name {
+		if r <= ' ' || r == 0x7f || r == '@' || r == '"' || r == '\\' {
+			return fmt.Errorf("invalid image name %q: no spaces, control characters, quotes, backslashes or @", name)
+		}
+	}
+	if tag != "" && !tagRE.MatchString(tag) {
+		return fmt.Errorf("invalid tag %q: letters, digits and _.- , at most 128 characters, not starting with . or -", tag)
+	}
+	return nil
+}

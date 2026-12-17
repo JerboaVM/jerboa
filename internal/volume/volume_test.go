@@ -175,6 +175,15 @@ func TestRemoveGoesThroughStaging(t *testing.T) {
 	require.Empty(t, entries)
 }
 
+// A missing volume is reported by name, not by the path of its record.
+func TestGetMissingVolumeHidesThePath(t *testing.T) {
+	s, err := NewStore(t.TempDir())
+	require.NoError(t, err)
+	_, err = s.Get("nope")
+	require.EqualError(t, err, `volume "nope" not found`)
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
 // A new volume's disk is readable and writable by the daemon's user only,
 // whatever the umask lets through.
 func TestStore_Create_disk_is_private(t *testing.T) {

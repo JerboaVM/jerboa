@@ -75,6 +75,29 @@ upgraded in place: their history is in the git history of this file.
   `198.51.100.0/24`, `203.0.113.0/24`). An explicit `--spark-security`
   egress rule still opens any of them.
 
+- **`jerboa run` says when the image ignores a variable.** A variable given
+  with `-e` or `--env-file` that the image does not declare (as a template
+  variable, a secret or one its `[init]` reads) still reaches the program's
+  environment, as with Docker, and `run` and `compose up` now print a notice
+  naming it; an image with no `[templates]` and no `[init]` says so. It is
+  also in the `notices` of the API's run response. `jerboa inspect` hides the
+  value of a variable whose name says it is a credential (`PASSWORD`,
+  `SECRET`, `TOKEN`, `KEY`...), declared or not.
+- **Environment values may hold spaces.** `-e 'MOTD=hello world'` and a
+  non-secret template variable with spaces (`NGINX_SERVER_NAME="a.test
+  b.test"`) are accepted: the environment reaches the guest one variable per
+  line, not as kernel boot arguments. A value with a line break is still
+  refused for the environment, with an error naming the variable; a
+  `multiline` template variable now takes one, and its value reaches only
+  the rendered files.
+- **`--env-file` follows Docker's format, documented.** A line with only
+  `KEY` takes this shell's value (as `-e KEY` now does), quotes are kept
+  literally, and `export KEY=...` is refused with the line number and a hint.
+- **`jerboa stop` and `jerboa rm` take several VMs**, as Docker's do.
+- **`jerboa pull` labels its digests** (`Resolved to recipe ...`, `Disk
+  digest: ...`), and `ps`, `status`, `inspect` and the dashboard show the
+  name an image was run by instead of its digest or its disk path.
+
 ### Added
 
 - **Host folders, copied: `jerboa run -v ./dir:/path:copy`.** The folder is
@@ -140,6 +163,23 @@ upgraded in place: their history is in the git history of this file.
 
 ### Fixed
 
+- **Arguments that were accepted and ignored are refused.** `--output`
+  other than `table` or `json`, `version --channel` other than `stable` or
+  `beta`, `--cpu-shares 0` (and over 10000, with the value in the error), VM
+  names with spaces or symbols (`--name`), image names and tags with spaces
+  (`build --name`, `--tag`, `jerboa tag`), and a live folder at `/.jerboa`
+  or under it.
+- **`network create --subnet` refuses the host's networks on Linux again.**
+  A subnet that overlaps an address or route of the host (its LAN,
+  `docker0`, a VPN), the default route aside, is refused, as documented.
+- **Errors speak of the user's terms.** Daemon errors lose the `client run:`
+  and `spark start <id>:` prefixes, a configuration Spark refuses no longer
+  says `HVF` on KVM, a missing network or volume is named instead of the
+  path of its `meta.json`, a bad memory size says so instead of
+  `parseMiB: strconv.Atoi`, an image that was never pulled says to pull it
+  (with `--pull never`) instead of asking for an absolute path, a port
+  published twice names the port, a refused request no longer ends in
+  `(rpc -32602)`, and `POSTGRES_PASSWORD initializes` agrees with its verb.
 - **No system-call hint for a program that is still running.** Programs
   that probe for an optional system call and fall back (MySQL 8.4 does at
   startup) make the kernel log `unimplemented system call`. `jerboa logs`

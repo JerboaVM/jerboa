@@ -77,7 +77,7 @@ func (n *NativeNetwork) exposeOwned(proto, local, remote string) error {
 		n.published = map[string]*nativePublication{}
 	}
 	if n.published[key] != nil {
-		return fmt.Errorf("port already exposed")
+		return fmt.Errorf("host port %s/%s is already published", local, proto)
 	}
 	ip, port, err := net.SplitHostPort(remote)
 	if err != nil {

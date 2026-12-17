@@ -42,10 +42,8 @@ func TestEveryCommandChecksItsArgumentCount(t *testing.T) {
 		{[]string{"status", "extra"}, `unknown command "extra" for "jerboa status"`},
 		{[]string{"logs"}, "accepts 1 arg(s), received 0"},
 		{[]string{"logs", "a", "b"}, "accepts 1 arg(s), received 2"},
-		{[]string{"stop"}, "accepts 1 arg(s), received 0"},
-		{[]string{"stop", "a", "b"}, "accepts 1 arg(s), received 2"},
-		{[]string{"rm"}, "accepts 1 arg(s), received 0"},
-		{[]string{"rm", "a", "b"}, "accepts 1 arg(s), received 2"},
+		{[]string{"stop"}, "requires at least 1 arg(s), only received 0"},
+		{[]string{"rm"}, "requires at least 1 arg(s), only received 0"},
 		{[]string{"inspect"}, "accepts 1 arg(s), received 0"},
 		{[]string{"exec"}, "accepts 1 arg(s), received 0"},
 		{[]string{"stats"}, "accepts 1 arg(s), received 0"},
@@ -323,6 +321,32 @@ func TestDeprecatedSocketFlagStillSelectsTheEndpoint(t *testing.T) {
 	require.Zero(t, e.dials.Load())
 }
 
+// A name with a space is refused by build and tag before anything is built
+// or sent to the daemon: listings print it and commands take it back as one
+// argument.
+func TestBuildAndTagRefuseBadNames(t *testing.T) {
+	e := afIsolate(t)
+	marker := filepath.Join(t.TempDir(), "built")
+	dir := t.TempDir()
+	toml := "[build]\nrun = [\"touch " + filepath.ToSlash(marker) + "\"]\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "unikernel.toml"), []byte(toml), 0o600))
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"build", "--name", "my app", dir}, `invalid image name "my app"`},
+		{[]string{"build", "--tag", "v 1", dir}, `invalid tag "v 1"`},
+		{[]string{"tag", "web:latest", "Bad Tag"}, `invalid image name "Bad Tag"`},
+		{[]string{"tag", "web:latest", "web:bad tag"}, `invalid tag "bad tag"`},
+	} {
+		res := e.run(tc.args...)
+		require.Error(t, res.err, tc.args)
+		require.Contains(t, res.err.Error(), tc.want)
+	}
+	require.NoFileExists(t, marker, "the build ran")
+	require.Zero(t, e.dials.Load())
+}
+
 // Run defaults jerboa run would refuse stop the build before anything is
 // built: an image built with them could not be run, nor rebuilt.
 func TestBuildRefusesRunDefaultsARunWouldRefuse(t *testing.T) {
@@ -349,6 +373,18 @@ func TestBuildRefusesRunDefaultsARunWouldRefuse(t *testing.T) {
 			require.NoFileExists(t, marker, "the build ran")
 		})
 	}
+}
+
+// A format or a channel the CLI does not have is an error, not the default.
+func TestUnknownOutputFormatAndChannelAreRefused(t *testing.T) {
+	e := afIsolate(t)
+	res := e.run("--output", "yaml", "ps")
+	require.Error(t, res.err)
+	require.Contains(t, res.err.Error(), `--output "yaml" is not supported: use table or json`)
+	res = e.run("version", "--channel", "nope")
+	require.Error(t, res.err)
+	require.Contains(t, res.err.Error(), `unknown release channel "nope"`)
+	require.Zero(t, e.dials.Load())
 }
 
 // A --size-report or --lang that cannot be honored is refused before the

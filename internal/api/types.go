@@ -34,13 +34,16 @@ type RPCError struct {
 // plumbing that means nothing to a user, so for application/server failures
 // (the -32000..-32099 range the daemon uses for VM/build/volume errors) only the
 // self-contained message is shown — no "rpc error -32000:" prefix (E2E finding
-// F-004). Protocol-level codes (method not found, invalid params, …) keep the
+// F-004). Protocol-level codes (method not found, parse errors, …) keep the
 // code appended, since those signal a client/daemon mismatch worth reporting.
 func (e *RPCError) Error() string {
 	if e == nil {
 		return ""
 	}
-	if e.Code <= -32000 && e.Code >= -32099 {
+	// Invalid params (-32602) is how the daemon refuses a request the user
+	// got wrong (a name, a path, a value): its message is written for the
+	// user, like a server error's.
+	if (e.Code <= -32000 && e.Code >= -32099) || e.Code == -32602 {
 		return e.Message
 	}
 	// Built with strconv rather than fmt.Sprintf on purpose: a %s+%d Sprintf in

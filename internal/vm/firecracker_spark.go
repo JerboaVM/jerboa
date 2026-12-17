@@ -109,16 +109,16 @@ func nativeFCShutdown(socket string) error {
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, "http://localhost/actions", body)
 	if err != nil {
-		return fmt.Errorf("HVF shutdown request: %w", err)
+		return fmt.Errorf("VMM shutdown request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Transport: transport}).Do(req)
 	if err != nil {
-		return fmt.Errorf("HVF shutdown: %w", err)
+		return fmt.Errorf("VMM shutdown: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusAccepted && resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
-		return fmt.Errorf("HVF shutdown: HTTP %d", resp.StatusCode)
+		return fmt.Errorf("VMM shutdown: HTTP %d", resp.StatusCode)
 	}
 	return nil
 }
@@ -168,7 +168,7 @@ func (m *FirecrackerManager) checkFCConfig(ctx context.Context, path string) err
 			return nil
 		}
 	}
-	return fmt.Errorf("HVF configuration rejected: %w: %s", err, out)
+	return fmt.Errorf("the VMM refused the VM's configuration: %s", strings.TrimSpace(string(out)))
 }
 
 // stripPeerControl removes security.unix_control from a config file and
@@ -213,21 +213,21 @@ func readNativeFCStateWithClient(ctx context.Context, client *http.Client) (nati
 	var state nativeFCState
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://localhost/", nil)
 	if err != nil {
-		return state, fmt.Errorf("build HVF status request: %w", err)
+		return state, fmt.Errorf("build VMM status request: %w", err)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return state, fmt.Errorf("HVF status: %w", err)
+		return state, fmt.Errorf("VMM status: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return state, fmt.Errorf("HVF status: HTTP %d", resp.StatusCode)
+		return state, fmt.Errorf("VMM status: HTTP %d", resp.StatusCode)
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&state); err != nil {
-		return state, fmt.Errorf("decode HVF status: %w", err)
+		return state, fmt.Errorf("decode VMM status: %w", err)
 	}
 	if _, err := io.Copy(io.Discard, resp.Body); err != nil {
-		return state, fmt.Errorf("read HVF status: %w", err)
+		return state, fmt.Errorf("read VMM status: %w", err)
 	}
 	return state, nil
 }
@@ -253,7 +253,7 @@ func awaitFCReachable(ctx context.Context, socket string) error {
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("HVF supervisor unavailable: %w", last)
+			return fmt.Errorf("VMM supervisor unavailable: %w", last)
 		case <-ticker.C:
 		}
 	}
@@ -336,7 +336,7 @@ func waitFCProcess(cmd *exec.Cmd, exit *fcExit, socket string) error {
 				if s.ExitCode != nil {
 					code = *s.ExitCode
 				}
-				guestErr = fmt.Errorf("HVF guest exit: %s, code %d, error %s", s.State, code, s.LastError)
+				guestErr = fmt.Errorf("guest exit: %s, code %d, error %s", s.State, code, s.LastError)
 			}
 			// The guest is gone; the supervisor is not. Quit lets it remove its
 			// socket and workspace, which Windows cannot ask of it with a
@@ -628,10 +628,10 @@ func (m *FirecrackerManager) writeNativeFCConfig(id string, cfg Config, rootfs s
 	c.Security = map[string]json.RawMessage{"version": json.RawMessage("1")}
 	if len(m.fcSecurity) > 0 {
 		if err := json.Unmarshal(m.fcSecurity, &c.Security); err != nil {
-			return "", fmt.Errorf("HVF security: %w", err)
+			return "", fmt.Errorf("VMM security: %w", err)
 		}
 		if c.Security == nil {
-			return "", fmt.Errorf("HVF security must be a JSON object")
+			return "", fmt.Errorf("VMM security must be a JSON object")
 		}
 	} else if m.fcCapabilities().PublicEgress {
 		// No policy was supplied: the guest reaches public addresses through
@@ -646,7 +646,7 @@ func (m *FirecrackerManager) writeNativeFCConfig(id string, cfg Config, rootfs s
 	var listeners []nativeFCListener
 	if data := c.Security["listeners"]; len(data) > 0 {
 		if err := json.Unmarshal(data, &listeners); err != nil {
-			return "", fmt.Errorf("HVF listeners: %w", err)
+			return "", fmt.Errorf("VMM listeners: %w", err)
 		}
 	}
 	for _, p := range cfg.PortMaps {

@@ -324,6 +324,21 @@ their configuration from the environment. It does not change the program's
 arguments: those are the image's, and changing them means building again.
 For a program that reads a file instead, make the file a template (below).
 
+A value may hold spaces, tabs and any other character except a line break or
+a NUL: the environment reaches the VM one variable per line, so a value on
+several lines is refused with an error that names the variable. A value on
+several lines reaches the image's configuration files only, through a
+template variable declared `multiline` (below).
+
+A variable the image does not declare (as a template variable, a secret or
+one its `[init]` reads) is still passed to the program, as Docker passes
+the environment, and `jerboa run` and `jerboa compose up` print a notice
+naming it: it configures nothing in the image unless the program reads it
+from its environment. An image with no `[templates]` and no `[init]` says
+so in the notice. `jerboa inspect` hides the value of every variable whose
+name says it is a credential (`PASSWORD`, `SECRET`, `TOKEN`, `KEY`...),
+declared or not.
+
 ## Configuration Templates
 
 Most servers read a configuration file, not their environment. An image
@@ -361,11 +376,13 @@ jerboa run my-nginx -e NGINX_PORT=8080 -p 8080:8080
 - A variable has a `default`, or is `required`, or neither (the empty
   string). `multiline = true` lets its value hold line breaks; otherwise a
   value with one is refused, since in most configuration files a line break
-  starts a new directive.
+  starts a new directive. Values may hold spaces.
 - A `secret` variable is removed from the VM's environment before the VM is
   created: it is not in `jerboa inspect`, the daemon's state, its logs or
   any error, and the program sees it only in the rendered file. The other
-  variables stay in the environment as well.
+  variables stay in the environment as well, except a `multiline` one whose
+  value holds a line break: the environment cannot carry it, so that value
+  reaches the program only through the rendered files.
 - The image itself holds every template rendered with its defaults (when no
   variable is required), so it runs as it is, also on an older Jerboa.
 
@@ -376,7 +393,8 @@ variables. A run renders the templates into a small volume of the VM's own,
 mounted read-only on `/.jerboa/config`, so the links lead to the run's files;
 the rest of the image, and its digest, are unchanged. The volume is kept for
 the VM's life (restarts reuse it) and removed with it. `/.jerboa` is Jerboa's:
-an image may not have files there and a volume may not be mounted there.
+an image may not have files there, and neither a volume nor a live folder
+may be mounted there or under it.
 
 Limits: 64 templates of at most 256 KiB, 128 variables, 64 KiB per value.
 

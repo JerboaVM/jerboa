@@ -273,6 +273,12 @@ func (o *Orchestrator) Up(ctx context.Context, req UpRequest) (events []api.Comp
 			return events, err
 		}
 		emit("service-started", name, info.ID, "")
+		// What the daemon says of the run (an environment variable the
+		// image does not declare, a database already initialized) reaches
+		// the user as it does for jerboa run.
+		for _, n := range info.Notices {
+			emit("warning", name, info.ID, fmt.Sprintf("service %q: %s", name, n))
+		}
 		if svc.HealthCheck != "" {
 			if err := o.waitHealthy(ctx, info.ID); err != nil {
 				emit("warning", name, info.ID, fmt.Sprintf("service %q not healthy: %v", name, err))

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/AitorConS/jerboa/internal/imageconfig"
+	"github.com/AitorConS/jerboa/internal/naming"
 	"github.com/AitorConS/jerboa/internal/netconst"
 	pkg "github.com/AitorConS/jerboa/internal/package"
 )
@@ -488,6 +489,9 @@ func injectFile(cfg *BuildConfig, guest, content string) (cleanup func(), err er
 func validateBuildConfig(cfg BuildConfig) error {
 	if cfg.Name == "" {
 		return fmt.Errorf("name is required")
+	}
+	if err := naming.ValidateLocalImageName(cfg.Name, cfg.Tag); err != nil {
+		return err
 	}
 	if cfg.BinaryPath == "" {
 		return fmt.Errorf("binary path is required")

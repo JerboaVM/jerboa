@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // logicalNetworkNameRe matches the name of the network a VM joins.
@@ -21,13 +22,31 @@ var memoryRe = regexp.MustCompile(`^[1-9][0-9]*([KkMmGgTt]i?[Bb]?)?$`)
 // envKeyRe matches a valid environment variable name.
 var envKeyRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// hasBootArgUnsafe reports whether s contains whitespace or control characters
-// that would break or inject into the space-separated kernel boot-args line the
-// Firecracker backend builds (env and mounts are delivered as boot args, not
-// fw_cfg). QEMU uses fw_cfg, but the same values feed both backends, so the
-// constraint is applied uniformly.
+// hasBootArgUnsafe reports whether s contains whitespace or control characters,
+// which a volume label or a guest path cannot hold: they reach the guest in
+// Spark's "mounts" firmware file, one LABEL:/path per line.
 func hasBootArgUnsafe(s string) bool {
 	return strings.ContainsAny(s, " \t\r\n\v\f\x00")
+}
+
+// checkEnvValue refuses a value the program's environment cannot carry. The
+// environment reaches the guest in Spark's "env" firmware file, one
+// KEY=VALUE per line, which Spark hands to the kernel as text: spaces, tabs
+// and any other character travel, a line break or a NUL does not. The error
+// names the variable, never the value: it may be a secret.
+func checkEnvValue(key, val string) error {
+	if strings.ContainsAny(val, "\r\n") {
+		return fmt.Errorf("environment variable %s: its value holds a line break, which the program's environment cannot carry "+
+			"(it reaches the VM one variable per line); a value on several lines reaches an image's configuration files "+
+			"only through a variable the image declares multiline", key)
+	}
+	if strings.IndexByte(val, 0) >= 0 {
+		return fmt.Errorf("environment variable %s: its value holds a NUL byte", key)
+	}
+	if !utf8.ValidString(val) {
+		return fmt.Errorf("environment variable %s: its value is not valid UTF-8", key)
+	}
+	return nil
 }
 
 // validateVMConfig checks user-supplied VM configuration before it is turned
@@ -64,6 +83,9 @@ func validateVMConfig(cfg Config) error {
 
 	if cfg.CPUs < 0 {
 		return fmt.Errorf("validate config: CPUs must be >= 0, got %d", cfg.CPUs)
+	}
+	if cfg.CPUShares > 10000 {
+		return fmt.Errorf("CPU weight (--cpu-shares) %d is out of range: want 1-10000", cfg.CPUShares)
 	}
 	if err := validateDiskIO(cfg); err != nil {
 		return err
@@ -119,9 +141,8 @@ func validateVMConfig(cfg Config) error {
 		if !envKeyRe.MatchString(key) {
 			return fmt.Errorf("validate config: Env[%d] key %q is invalid (want [A-Za-z_][A-Za-z0-9_]*)", i, key)
 		}
-		if hasBootArgUnsafe(val) {
-			return fmt.Errorf("validate config: Env[%d] value for %q contains whitespace or control characters, "+
-				"which cannot be delivered safely via kernel boot args", i, key)
+		if err := checkEnvValue(key, val); err != nil {
+			return err
 		}
 	}
 

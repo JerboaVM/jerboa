@@ -37,21 +37,22 @@ func (s *Server) configVolumesRoot() string {
 
 // imageTemplates reads the templates of the image at disk; nil when it has
 // none, or when this daemon cannot read images (no burrow), in which case
-// the image runs with the files its build rendered.
-func (s *Server) imageTemplates(ctx context.Context, disk string) (*imageconfig.Image, error) {
+// the image runs with the files its build rendered. read says whether the
+// image could be read at all: only then does nil mean it has none.
+func (s *Server) imageTemplates(ctx context.Context, disk string) (img *imageconfig.Image, read bool, err error) {
 	if s.burrow == nil || disk == "" {
-		return nil, nil
+		return nil, false, nil
 	}
 	// Only a Burrow file system has the files templates.json names; any
 	// other disk runs as it is.
 	if held, err := volume.Probe(disk); err != nil || held != volume.Burrow {
-		return nil, nil //nolint:nilerr // a disk that cannot be probed is refused where it is opened
+		return nil, false, nil //nolint:nilerr // a disk that cannot be probed is refused where it is opened
 	}
-	img, err := imageconfig.Load(ctx, imageconfig.BurrowReader(s.burrow, disk))
+	img, err = imageconfig.Load(ctx, imageconfig.BurrowReader(s.burrow, disk))
 	if err != nil {
-		return nil, fmt.Errorf("image %s: %w", filepath.Base(disk), err)
+		return nil, true, fmt.Errorf("image %s: %w", filepath.Base(disk), err)
 	}
-	return img, nil
+	return img, true, nil
 }
 
 // runTemplates is what an image's templates make of a run's environment.
@@ -62,17 +63,23 @@ type runTemplates struct {
 	given map[string]bool
 	// env is the environment the program gets: without the secret variables.
 	env []string
+	// notices name the variables of the run the image does not declare.
+	notices []string
 }
 
 // resolveTemplates reads the templates of the image at disk and resolves
 // them against the environment of a run. No value reaches an error.
 func (s *Server) resolveTemplates(ctx context.Context, disk string, env []string) (*runTemplates, *api.RPCError) {
-	img, err := s.imageTemplates(ctx, disk)
+	img, read, err := s.imageTemplates(ctx, disk)
 	if err != nil {
 		return nil, &api.RPCError{Code: -32000, Message: err.Error()}
 	}
+	var notices []string
+	if read {
+		notices = undeclaredEnvNotices(img, env)
+	}
 	if img == nil {
-		return &runTemplates{env: env}, nil
+		return &runTemplates{env: env, notices: notices}, nil
 	}
 	values, keep, err := img.Spec.Resolve(env)
 	if err != nil {
@@ -86,7 +93,43 @@ func (s *Server) resolveTemplates(ctx context.Context, disk string, env []string
 			}
 		}
 	}
-	return &runTemplates{img: img, values: values, given: given, env: keep}, nil
+	return &runTemplates{img: img, values: values, given: given, env: keep, notices: notices}, nil
+}
+
+// undeclaredEnvNotices tells the user which variables of a run the image
+// does not declare (as a template variable, a secret or one its [init]
+// reads): those reach only the program's environment, and a program that
+// reads its configuration from a file, or a database initialized from
+// them, never sees them. Docker passes the environment as it is, so this
+// is a notice, not an error. It names variables, never values.
+func undeclaredEnvNotices(img *imageconfig.Image, env []string) []string {
+	var names []string
+	seen := map[string]bool{}
+	for _, kv := range env {
+		k, _, _ := strings.Cut(kv, "=")
+		if k == "" || seen[k] {
+			continue
+		}
+		seen[k] = true
+		if img != nil {
+			if _, declared := img.Spec.Vars[k]; declared {
+				continue
+			}
+		}
+		names = append(names, k)
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	list := strings.Join(names, ", ")
+	reach, them, they := "reach", "them", "they"
+	if len(names) == 1 {
+		reach, them, they = "reaches", "it", "it"
+	}
+	if img == nil {
+		return []string{fmt.Sprintf("the image declares no configuration variables ([templates] or [init]), so %s %s only the program's environment: no configuration file or database is set from %s", list, reach, them)}
+	}
+	return []string{fmt.Sprintf("the image does not declare %s: %s %s only the program's environment, not the image's configuration files or database initialization", list, they, reach)}
 }
 
 // makeConfigVolume renders the templates of img with values, and initSQL

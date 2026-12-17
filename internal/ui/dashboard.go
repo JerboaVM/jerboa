@@ -132,7 +132,7 @@ func (h *Handler) serveDashboard(w http.ResponseWriter, _ *http.Request) {
 			ID:     v.ID,
 			Name:   name,
 			State:  string(v.GetState()),
-			Image:  v.Cfg.ImagePath,
+			Image:  v.Cfg.DisplayImage(),
 			Health: health,
 		}
 	}
@@ -188,7 +188,7 @@ func (h *Handler) serveVMsJSON(w http.ResponseWriter, _ *http.Request) {
 			ID:     v.ID,
 			Name:   name,
 			State:  string(v.GetState()),
-			Image:  v.Cfg.ImagePath,
+			Image:  v.Cfg.DisplayImage(),
 			Health: string(v.GetHealthStatus()),
 		}
 	}
@@ -279,7 +279,7 @@ func vmToDetailRow(v *vm.VM) VMDetailRow {
 		ID:            v.ID,
 		Name:          name,
 		State:         string(v.GetState()),
-		Image:         v.Cfg.ImagePath,
+		Image:         v.Cfg.DisplayImage(),
 		Memory:        v.Cfg.Memory,
 		CPUs:          v.Cfg.CPUs,
 		Health:        health,

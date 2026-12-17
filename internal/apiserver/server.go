@@ -17,9 +17,11 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,6 +34,7 @@ import (
 	"github.com/AitorConS/jerboa/internal/image"
 	"github.com/AitorConS/jerboa/internal/imageconfig"
 	"github.com/AitorConS/jerboa/internal/metrics"
+	"github.com/AitorConS/jerboa/internal/naming"
 	"github.com/AitorConS/jerboa/internal/netconst"
 	"github.com/AitorConS/jerboa/internal/network"
 	"github.com/AitorConS/jerboa/internal/registry/attest"
@@ -656,6 +659,13 @@ func (s *Server) resolveImageRef(image string) (string, error) {
 		return diskPath, nil
 	}
 	if looksLikePath(image) {
+		// "jerboa/redis:7.2" not yet pulled looks like a relative path:
+		// say what it is missing rather than that a path must be absolute.
+		if s.imgStore != nil && !filepath.IsAbs(image) {
+			if _, err := naming.ParseImageReference(image); err == nil {
+				return "", fmt.Errorf("image %s is not in the local image store: pull it first (jerboa pull %s)", image, image)
+			}
+		}
 		return image, nil
 	}
 	if s.imgStore == nil {
@@ -700,11 +710,14 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, &api.RPCError{Code: -32602, Message: "invalid params: " + err.Error()}
 	}
+	if err := naming.ValidateVMName(p.Name); err != nil {
+		return nil, &api.RPCError{Code: -32602, Message: err.Error()}
+	}
 	s.resourceMu.Lock()
 	defer s.resourceMu.Unlock()
 	imagePath := p.ImagePath
 	var imageOwner *uint32
-	imageDigest := ""
+	imageDigest, imageName := "", ""
 	var resolvedManifest *image.Manifest
 	if p.Image != "" {
 		if s.imgStore != nil && (!looksLikePath(p.Image) || s.isStoredImage(p.Image)) {
@@ -718,6 +731,9 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 			resolvedManifest = &m
 			imagePath = disk
 			imageDigest = m.DiskDigest
+			if !strings.HasPrefix(p.Image, "sha256:") {
+				imageName = p.Image
+			}
 			p.Image = imageDigest
 		} else {
 			if p.ExpectedDigest != "" {
@@ -782,6 +798,18 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 			return nil, &api.RPCError{Code: -32602, Message: err.Error()}
 		}
 	}
+	// Jerboa keeps /.jerboa for the image's configuration: nothing the run
+	// mounts, volume or live folder, may cover it or a path under it.
+	for _, m := range p.Volumes {
+		if underJerboaDir(m.GuestPath) {
+			return nil, &api.RPCError{Code: -32602, Message: fmt.Sprintf("a volume cannot be mounted at %s: Jerboa keeps %s for the image's configuration", m.GuestPath, imageconfig.Dir)}
+		}
+	}
+	for _, f := range p.SharedFolders {
+		if underJerboaDir(f.GuestPath) {
+			return nil, &api.RPCError{Code: -32602, Message: fmt.Sprintf("a folder cannot be shared at %s: Jerboa keeps %s for the image's configuration", f.GuestPath, imageconfig.Dir)}
+		}
+	}
 	shares, rerr := s.checkSharedFolders(ctx, p.SharedFolders)
 	if rerr != nil {
 		return nil, rerr
@@ -795,11 +823,6 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 	// An image with templates gets its configuration rendered from this
 	// run's environment, on a volume of the VM's own; the secret variables
 	// leave the environment here and are kept nowhere else.
-	for _, m := range p.Volumes {
-		if m.GuestPath == imageconfig.Dir || strings.HasPrefix(m.GuestPath, imageconfig.Dir+"/") {
-			return nil, &api.RPCError{Code: -32602, Message: fmt.Sprintf("a volume cannot be mounted at %s: Jerboa keeps %s for the image's configuration", m.GuestPath, imageconfig.Dir)}
-		}
-	}
 	tpl, rerr := s.resolveTemplates(ctx, imagePath, p.Env)
 	if rerr != nil {
 		return nil, rerr
@@ -828,7 +851,7 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 	// ports. It is what a run without --network already is where VMs have
 	// no network of their own; macOS gives every VM a userspace network and
 	// cannot leave it out yet.
-	notices := initNotices
+	notices := slices.Concat(tpl.notices, initNotices)
 	noNetwork := p.NetworkName == netconst.NoNetwork
 	if noNetwork {
 		if !portsJoinDefaultNetwork {
@@ -945,6 +968,7 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 		ImageKernel:    image.KernelJerboa,
 		MinDiskSize:    minDiskSize,
 		ImageRef:       p.Image,
+		ImageName:      imageName,
 		Memory:         memory,
 		CPUs:           cpus,
 		NetworkName:    p.NetworkName,
@@ -1440,14 +1464,19 @@ func (s *Server) handleStats(params json.RawMessage) (any, *api.RPCError) {
 	}, nil
 }
 
-// imageDisplay returns the image reference the VM was created from (e.g.
-// "flaskapp:latest") for display, falling back to the raw disk path when the
-// VM was started without a registered image reference.
+// imageDisplay is the image a VM shows in listings and inspect.
 func imageDisplay(cfg vm.Config) string {
-	if cfg.ImageRef != "" {
-		return cfg.ImageRef
+	return cfg.DisplayImage()
+}
+
+// underJerboaDir reports whether guest path g is imageconfig.Dir or under
+// it, however it is spelled.
+func underJerboaDir(g string) bool {
+	if g == "" {
+		return false
 	}
-	return cfg.ImagePath
+	c := path.Clean("/" + g)
+	return c == imageconfig.Dir || strings.HasPrefix(c, imageconfig.Dir+"/")
 }
 
 func toInfo(v *vm.VM) api.VMInfo {
@@ -1469,7 +1498,7 @@ func toDetail(v *vm.VM) api.VMDetail {
 		Memory:          v.Cfg.Memory,
 		CPUs:            v.Cfg.CPUs,
 		Ports:           portMapsToSpec(v.Cfg.PortMaps),
-		Env:             v.Cfg.Env,
+		Env:             imageconfig.MaskEnv(v.Cfg.Env),
 		Volumes:         volumeMountsToSpec(v.Cfg.Volumes),
 		SharedFolders:   sharedFoldersToSpec(v.Cfg.SharedFolders),
 		IPAddress:       v.Cfg.IPAddress,

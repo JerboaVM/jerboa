@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -87,6 +88,14 @@ func newRunCmd(socketPath *string) *cobra.Command {
 			// from "explicitly requested", which both map to CPUs == 0 on the wire.
 			if cmd.Flags().Changed("cpus") && cpus < 1 {
 				return fmt.Errorf("run: --cpus must be at least 1")
+			}
+			if err := naming.ValidateVMName(name); err != nil {
+				return fmt.Errorf("run: --name: %w", err)
+			}
+			// 0 is what the API takes for "no weight": a flag set to it
+			// would silently mean the default, not a weight of zero.
+			if cmd.Flags().Changed("cpu-shares") && (cpuShares < 1 || cpuShares > maxCPUShares) {
+				return fmt.Errorf("run: --cpu-shares %d is out of range: want 1-%d", cpuShares, maxCPUShares)
 			}
 
 			env, err := buildEnv(envs, envFile)
@@ -364,13 +373,19 @@ func isFilePath(s string) bool {
 	return len(s) >= 3 && s[1] == ':' && (s[2] == '/' || s[2] == '\\')
 }
 
-// buildEnv merges -e flags with an optional --env-file.
-// File lines starting with # or empty are ignored.
+// maxCPUShares is the largest CPU weight, cgroup v2's cpu.weight.
+const maxCPUShares = 10000
+
+// buildEnv merges -e flags with an optional --env-file, in Docker's format:
+// one KEY=VALUE per line, the value taken literally (quotes included); lines
+// that are empty or start with # are ignored, and a KEY without "=" takes
+// its value from this shell's environment, or is left out when it has none
+// (as -e KEY does). A flag overrides a line of the file.
 func buildEnv(envFlags []string, envFile string) ([]string, error) {
 	result := make([]string, 0, len(envFlags))
 
 	if envFile == "" {
-		return mergeEnv(envFlags), nil
+		return mergeEnv(fromHostEnv(envFlags)), nil
 	}
 	f, err := os.Open(envFile)
 	if err != nil {
@@ -379,17 +394,43 @@ func buildEnv(envFlags []string, envFile string) ([]string, error) {
 	defer func() { _ = f.Close() }()
 
 	scanner := bufio.NewScanner(f)
+	n := 0
 	for scanner.Scan() {
+		n++
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
+		}
+		key, _, _ := strings.Cut(line, "=")
+		if strings.ContainsFunc(key, unicode.IsSpace) {
+			hint := ""
+			if strings.HasPrefix(key, "export ") || strings.HasPrefix(key, "export\t") {
+				hint = ": drop \"export\", an env-file is not a shell script"
+			}
+			return nil, fmt.Errorf("env-file %s line %d: variable name %q contains whitespace (want KEY=VALUE)%s", envFile, n, key, hint)
 		}
 		result = append(result, line)
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("read env-file %s: %w", envFile, err)
 	}
-	return mergeEnv(append(result, envFlags...)), nil
+	return mergeEnv(fromHostEnv(append(result, envFlags...))), nil
+}
+
+// fromHostEnv resolves each KEY without "=" from this process's environment,
+// as Docker does, and drops it when the variable is not set.
+func fromHostEnv(values []string) []string {
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		if strings.Contains(v, "=") {
+			out = append(out, v)
+			continue
+		}
+		if val, ok := os.LookupEnv(v); ok {
+			out = append(out, v+"="+val)
+		}
+	}
+	return out
 }
 
 func mergeEnv(values []string) []string {

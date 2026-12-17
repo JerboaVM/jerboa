@@ -43,6 +43,8 @@ type fakeBackend struct {
 	runGate chan struct{}
 	runHit  chan struct{}
 	health  string
+	// notices are what the daemon says of the run of each service.
+	notices map[string][]string
 }
 
 func newFakeBackend() *fakeBackend {
@@ -124,6 +126,7 @@ func (b *fakeBackend) Run(_ context.Context, project string, p api.RunParams) (a
 	id := fmt.Sprintf("%064x", b.nextID)
 	info := api.VMInfo{ID: id, Name: p.Name, State: "running", Health: b.health}
 	b.vms[id] = info
+	info.Notices = b.notices[p.Name]
 	b.owner[id] = project
 	b.params[p.Name] = p
 	b.runOrder = append(b.runOrder, p.Name)
@@ -311,6 +314,25 @@ func TestUpRecordsTheStack(t *testing.T) {
 
 	_, err = up(t, o)
 	require.ErrorIs(t, err, compose.ErrExists)
+}
+
+// What the daemon says of a service's run reaches the user as a warning, as
+// it does for jerboa run: an image that ignores POSTGRES_PASSWORD must not
+// be silent under compose either.
+func TestUpReportsRunNotices(t *testing.T) {
+	o, _, b, _ := newOrchestrator(t)
+	b.notices = map[string][]string{"db": {"the image does not declare POSTGRES_PASSWORD: it reaches only the program's environment"}}
+	events, err := up(t, o)
+	require.NoError(t, err)
+	var warnings []api.ComposeEvent
+	for _, e := range events {
+		if e.Kind == "warning" {
+			warnings = append(warnings, e)
+		}
+	}
+	require.Len(t, warnings, 1)
+	require.Equal(t, "db", warnings[0].Name)
+	require.Equal(t, `service "db": the image does not declare POSTGRES_PASSWORD: it reaches only the program's environment`, warnings[0].Message)
 }
 
 func TestDownRemovesTheStack(t *testing.T) {

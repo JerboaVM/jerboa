@@ -410,7 +410,7 @@ func TestNativeFaults_ExposeConflictsAndBadInput(t *testing.T) {
 	n.publishMu.Unlock()
 	require.NoError(t, busy.Close())
 	require.NoError(t, n.Expose("tcp", busyAddr, "172.29.0.2:80"))
-	require.ErrorContains(t, n.Expose("tcp", busyAddr, "172.29.0.3:81"), "already exposed")
+	require.ErrorContains(t, n.Expose("tcp", busyAddr, "172.29.0.3:81"), "host port "+busyAddr+"/tcp is already published")
 
 	for name, tc := range map[string][3]string{
 		"unknown protocol":      {"sctp", "127.0.0.1:0", "172.29.0.2:80"},

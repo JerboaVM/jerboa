@@ -62,6 +62,9 @@ func (s *Server) handleImageTag(params json.RawMessage) (any, *api.RPCError) {
 	if err := json.Unmarshal(params, &p); err != nil || p.Source == "" || p.Name == "" || p.Tag == "" {
 		return nil, &api.RPCError{Code: -32602, Message: "invalid params: source, name and tag are required"}
 	}
+	if err := naming.ValidateLocalImageName(p.Name, p.Tag); err != nil {
+		return nil, &api.RPCError{Code: -32602, Message: err.Error()}
+	}
 	m, err := s.imgStore.Tag(p.Source, p.Name, p.Tag)
 	if err != nil {
 		return nil, rpcErr(err)

@@ -310,3 +310,50 @@ func (s *Spec) SecretNames() []string {
 	}
 	return names
 }
+
+// secretWords are the parts of a variable name that say its value is a
+// credential.
+var secretWords = []string{"PASSWORD", "PASSWD", "PASSPHRASE", "SECRET", "TOKEN", "CREDENTIAL", "APIKEY", "PRIVATE"}
+
+// LooksSecret reports whether a variable's name says its value is a
+// credential (DB_PASSWORD, API_TOKEN, AWS_SECRET_ACCESS_KEY, SSH_KEY...),
+// whether or not an image declares it secret: what Jerboa shows of a
+// run's environment hides its value.
+func LooksSecret(name string) bool {
+	n := strings.ToUpper(name)
+	for _, w := range secretWords {
+		if strings.Contains(n, w) {
+			return true
+		}
+	}
+	for _, part := range strings.Split(n, "_") {
+		switch part {
+		case "KEY", "PASS", "PW", "PWD", "AUTH":
+			// PWD alone is the working directory, not a password.
+			if n != "PWD" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// MaskedValue is what Jerboa shows in place of a hidden value.
+const MaskedValue = "****"
+
+// MaskEnv returns env (KEY=VALUE) with the value of every variable whose
+// name LooksSecret replaced by MaskedValue.
+func MaskEnv(env []string) []string {
+	if env == nil {
+		return nil
+	}
+	out := make([]string, len(env))
+	for i, kv := range env {
+		k, _, ok := strings.Cut(kv, "=")
+		if ok && LooksSecret(k) {
+			kv = k + "=" + MaskedValue
+		}
+		out[i] = kv
+	}
+	return out
+}
