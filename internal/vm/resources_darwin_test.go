@@ -84,14 +84,17 @@ func TestNativeCPUWeightFromANicedProcess(t *testing.T) {
 		t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
 		own, err := syscall.Getpriority(syscall.PRIO_PROCESS, cmd.Process.Pid)
 		require.NoError(t, err)
-		base := min(own+5, 18)
+		// The runner may start the test with a negative nice; the case under
+		// test is a VMM that runs niced, so base is always above zero.
+		base := min(max(own, 0)+5, 18)
 		require.NoError(t, syscall.Setpriority(syscall.PRIO_PROCESS, cmd.Process.Pid, base))
 		v := &VM{ID: "priority-test", Cfg: Config{CPUShares: w}}
 		require.NoError(t, defaultApplyLimits(v, cmd.Process.Pid), "weight %d", w)
 		nice, err := syscall.Getpriority(syscall.PRIO_PROCESS, cmd.Process.Pid)
 		require.NoError(t, err)
 		require.Equal(t, nativeNice(w, base), nice, "weight %d", w)
-		require.Contains(t, v.Warnings()[0], fmt.Sprintf("nice %d", base))
+		require.Contains(t, v.Warnings()[0], fmt.Sprintf("to nice %d;", nice), "weight %d", w)
+		require.Contains(t, v.Warnings()[0], fmt.Sprintf("the daemon runs at nice %d", base), "weight %d", w)
 	}
 }
 
