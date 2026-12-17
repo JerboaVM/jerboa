@@ -527,6 +527,7 @@ default = ""
 [templates.vars.PASSWORD]
 required = true
 secret = true
+pattern = '[^"\\]*'
 `
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ConfigFileName), []byte(content), 0o644))
 	cfg, err := LoadConfig(dir)
@@ -539,6 +540,7 @@ secret = true
 	require.NotNil(t, spec.Vars["EMPTY"].Default, "an empty default is a default")
 	require.True(t, spec.Vars["PASSWORD"].Required)
 	require.True(t, spec.Vars["PASSWORD"].Secret)
+	require.Equal(t, `[^"\\]*`, spec.Vars["PASSWORD"].Pattern)
 
 	var none Config
 	require.Nil(t, none.Templates.Spec(), "no [templates], no spec")
@@ -546,11 +548,13 @@ secret = true
 
 func TestLoadConfigTemplatesRefused(t *testing.T) {
 	for name, content := range map[string]string{
-		"relative": "[templates]\nfiles = [\"etc/app.conf\"]\n",
-		"no files": "[templates.vars.X]\ndefault = \"x\"\n",
-		"both":     "[templates]\nfiles = [\"/a\"]\n[templates.vars.X]\nrequired = true\ndefault = \"x\"\n",
-		"bad name": "[templates]\nfiles = [\"/a\"]\n[templates.vars.1X]\n",
-		"ours":     "[templates]\nfiles = [\"/.jerboa/x\"]\n",
+		"relative":          "[templates]\nfiles = [\"etc/app.conf\"]\n",
+		"no files":          "[templates.vars.X]\ndefault = \"x\"\n",
+		"both":              "[templates]\nfiles = [\"/a\"]\n[templates.vars.X]\nrequired = true\ndefault = \"x\"\n",
+		"bad name":          "[templates]\nfiles = [\"/a\"]\n[templates.vars.1X]\n",
+		"ours":              "[templates]\nfiles = [\"/.jerboa/x\"]\n",
+		"bad pattern":       "[templates]\nfiles = [\"/a\"]\n[templates.vars.X]\npattern = \"[a-\"\n",
+		"default unmatched": "[templates]\nfiles = [\"/a\"]\n[templates.vars.X]\npattern = \"[0-9]+\"\ndefault = \"80x\"\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()

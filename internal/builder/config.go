@@ -81,6 +81,7 @@ type TemplateVar struct {
 	Required    bool    `toml:"required"`
 	Secret      bool    `toml:"secret"`
 	Multiline   bool    `toml:"multiline"`
+	Pattern     string  `toml:"pattern"`
 	Description string  `toml:"description"`
 }
 
@@ -94,7 +95,7 @@ func (t TemplatesConfig) Spec() *imageconfig.Spec {
 	if len(t.Vars) > 0 {
 		s.Vars = map[string]imageconfig.Var{}
 		for name, v := range t.Vars {
-			s.Vars[name] = imageconfig.Var{Default: v.Default, Required: v.Required, Secret: v.Secret, Multiline: v.Multiline, Description: v.Description}
+			s.Vars[name] = imageconfig.Var{Default: v.Default, Required: v.Required, Secret: v.Secret, Multiline: v.Multiline, Pattern: v.Pattern, Description: v.Description}
 		}
 	}
 	return s

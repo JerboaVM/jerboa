@@ -95,6 +95,36 @@ func TestResolve_Refusals(t *testing.T) {
 	require.Equal(t, []string{"TOKEN=t", "NAME=a b"}, env)
 }
 
+func TestResolve_Pattern(t *testing.T) {
+	s := spec()
+	s.Vars["PORT"] = Var{Default: ptr("80"), Pattern: `[0-9]{1,5}`}
+	s.Vars["PASSWORD"] = Var{Required: true, Secret: true, Pattern: `[^"\\]*`}
+
+	values, _, err := s.Resolve([]string{"PASSWORD=p w'x", "PORT=8080"})
+	require.NoError(t, err)
+	require.Equal(t, "p w'x", values["PASSWORD"])
+	require.Equal(t, "8080", values["PORT"])
+
+	// The pattern matches the whole value, not a part of it, and the error
+	// names the variable and the pattern, never the value.
+	for name, bad := range map[string]string{
+		"PASSWORD": `p w"x`,
+		"PORT":     "80; root /",
+	} {
+		env := []string{"PASSWORD=ok", "PORT=1"}
+		env = append(env, name+"="+bad)
+		_, _, err := s.Resolve(env)
+		require.Error(t, err, name)
+		require.Contains(t, err.Error(), name)
+		require.Contains(t, err.Error(), "does not match the pattern")
+		require.NotContains(t, err.Error(), bad)
+	}
+	_, _, err = s.Resolve([]string{"PASSWORD=ok", "PORT=x"})
+	require.EqualError(t, err, "templates: variable PORT: does not match the pattern the image gives for it, `[0-9]{1,5}`")
+	_, _, err = s.Resolve([]string{"PASSWORD=back\\slash"})
+	require.ErrorContains(t, err, "PASSWORD")
+}
+
 func TestLooksSecret(t *testing.T) {
 	for _, n := range []string{"POSTGRES_PASSWORD", "REDIS_PASSWORD", "db_passwd", "API_TOKEN", "AWS_SECRET_ACCESS_KEY",
 		"SSH_KEY", "KEY", "GITHUB_PAT_TOKEN", "MYSQL_ROOT_PASSWORD", "DB_PASS", "APIKEY", "STRIPE_APIKEY", "TLS_PRIVATE_KEY", "BASIC_AUTH", "CREDENTIALS"} {
@@ -134,6 +164,9 @@ func TestValidate(t *testing.T) {
 		{"name chars", func(s *Spec) { s.Vars["A-B"] = Var{} }, "letters, digits"},
 		{"required and default", func(s *Spec) { s.Vars["X"] = Var{Required: true, Default: ptr("")} }, "one or the other"},
 		{"default with a line break", func(s *Spec) { s.Vars["X"] = Var{Default: ptr("a\nb")} }, "line break"},
+		{"pattern", func(s *Spec) { s.Vars["X"] = Var{Pattern: "[a-"} }, "pattern of X"},
+		{"long pattern", func(s *Spec) { s.Vars["X"] = Var{Pattern: strings.Repeat("a", MaxPatternLen+1)} }, "pattern of X"},
+		{"default outside the pattern", func(s *Spec) { s.Vars["X"] = Var{Default: ptr("80x"), Pattern: "[0-9]+"} }, "does not match"},
 		{"description", func(s *Spec) { s.Vars["X"] = Var{Description: strings.Repeat("d", MaxDescriptionLen+1)} }, "description"},
 		{"too many files", func(s *Spec) {
 			s.Files = nil

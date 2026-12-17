@@ -34,7 +34,7 @@ func (s *Spec) Resolve(env []string) (Values, []string, error) {
 		case v.Default != nil:
 			value = *v.Default
 		}
-		if err := checkValue(name, value, v.Multiline); err != nil {
+		if err := checkValue(name, value, v); err != nil {
 			return nil, nil, fmt.Errorf("templates: variable %w", err)
 		}
 		values[name] = value

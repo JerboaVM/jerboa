@@ -377,6 +377,26 @@ jerboa run my-nginx -e NGINX_PORT=8080 -p 8080:8080
   string). `multiline = true` lets its value hold line breaks; otherwise a
   value with one is refused, since in most configuration files a line break
   starts a new directive. Values may hold spaces.
+- A template inserts the value as it is, with no quoting: a value with a
+  quote, a `;` or a `#` can break the file or add to it. `pattern` is a
+  regular expression ([RE2 syntax](https://github.com/google/re2/wiki/Syntax))
+  the whole value must match, the default included; a run with a value
+  outside it is refused with an error that names the variable and the
+  pattern, never the value. Give every variable the pattern of what its
+  place in the file can take:
+
+  ```toml
+  [templates.vars.NGINX_PORT]
+  default = "80"
+  pattern = "[0-9]{1,5}"
+
+  [templates.vars.REDIS_PASSWORD]   # requirepass "${REDIS_PASSWORD}"
+  secret = true
+  pattern = '[^"\\]*'             # no double quote or backslash
+  ```
+
+  A program that rejects its configuration often prints the line, value
+  and all: a `secret` variable without a pattern can end up on the console.
 - A `secret` variable is removed from the VM's environment before the VM is
   created: it is not in `jerboa inspect`, the daemon's state, its logs or
   any error, and the program sees it only in the rendered file. The other
@@ -722,6 +742,7 @@ files = ["/etc/app/app.conf"]  # absolute paths of regular files in the image
 default = "8080"         # value when the run gives none (or required = true)
 secret = false           # true: never shown or kept, not in the environment
 multiline = false        # true: the value may hold line breaks
+pattern = "[0-9]{1,5}"   # RE2 regular expression the whole value must match
 description = "Port the app listens on."
 
 [init]                   # database initialization from the run's variables, once per volume
