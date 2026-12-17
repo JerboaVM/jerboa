@@ -26,6 +26,9 @@ func IsCgroupV2Available() bool        { return false }
 func releaseLimits(*VM)   {}
 func restoreLimits([]*VM) {}
 
+// EnterDaemonCgroup does nothing: only Linux limits VMs with cgroups.
+func EnterDaemonCgroup() {}
+
 // Limits apply to the running process (defaultApplyLimits): nothing to ready.
 func defaultPrepareLimits(*VM, *exec.Cmd) (func(), error) { return func() {}, nil }
 func nativeNice(weight uint64) int {

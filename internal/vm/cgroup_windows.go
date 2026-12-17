@@ -19,6 +19,9 @@ func releaseLimits(*VM) {}
 
 func restoreLimits([]*VM) {}
 
+// EnterDaemonCgroup does nothing: only Linux limits VMs with cgroups.
+func EnterDaemonCgroup() {}
+
 func defaultPrepareLimits(*VM, *exec.Cmd) (func(), error) { return func() {}, nil }
 
 func defaultApplyLimits(v *VM, _ int) error {

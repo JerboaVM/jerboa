@@ -5,9 +5,13 @@ package vm
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net"
+	"reflect"
 	"strconv"
+	"strings"
 )
 
 type fcResolver struct {
@@ -16,11 +20,14 @@ type fcResolver struct {
 }
 
 type fcHostPolicy struct {
-	Version   int                `json:"version"`
-	Mode      string             `json:"mode,omitempty"`
-	Egress    []nativeFCListener `json:"egress,omitempty"`
-	Listeners []nativeFCListener `json:"listeners,omitempty"`
-	DNS       *fcResolver        `json:"dns,omitempty"`
+	Version int                `json:"version"`
+	Mode    string             `json:"mode,omitempty"`
+	Egress  []nativeFCListener `json:"egress,omitempty"`
+	// Listeners is only read to refuse it, whatever it holds (even []; null
+	// is absent): a
+	// VM's listeners come from its published ports.
+	Listeners json.RawMessage `json:"listeners,omitempty"`
+	DNS       *fcResolver     `json:"dns,omitempty"`
 	// PublicEgress grants TCP and UDP to every public IPv4 address beside the
 	// exact Egress rules: the Internet, but not the host's loopback or its
 	// own interface addresses, nor private, shared, link-local or other
@@ -77,12 +84,70 @@ func parseSecurityPolicy(data []byte) (fcHostPolicy, error) {
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
 	if err := d.Decode(&p); err != nil {
-		return p, fmt.Errorf("decode Spark security policy: %w", err)
+		return p, fmt.Errorf("decode Spark security policy: %w", policyDecodeError(err))
 	}
 	if d.More() {
 		return p, fmt.Errorf("decode Spark security policy: more than one JSON value")
 	}
 	return p, nil
+}
+
+// policyDecodeError says what is wrong with a policy in the terms of the
+// file the user wrote: the field as a path (egress[0].port) and the kind of
+// value it takes, rather than encoding/json's Go types (fcHostPolicy,
+// uint16, []vm.nativeFCListener).
+func policyDecodeError(err error) error {
+	var syntax *json.SyntaxError
+	var typ *json.UnmarshalTypeError
+	switch {
+	case errors.As(err, &syntax):
+		return fmt.Errorf("not valid JSON (at byte %d): %s", syntax.Offset, strings.TrimPrefix(syntax.Error(), "json: "))
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return errors.New("not valid JSON: the file is empty or ends too early")
+	case errors.As(err, &typ):
+		field := policyFieldPath(typ.Field)
+		if field == "" {
+			return fmt.Errorf("the policy must be a JSON object, got %s", typ.Value)
+		}
+		return fmt.Errorf("%s must be %s, got %s", field, policyKind(typ.Type), typ.Value)
+	}
+	return errors.New(strings.TrimPrefix(err.Error(), "json: "))
+}
+
+// policyFieldPath writes encoding/json's dotted field (egress.0.port) as an
+// index path (egress[0].port).
+func policyFieldPath(field string) string {
+	var b strings.Builder
+	for i, part := range strings.Split(field, ".") {
+		if _, err := strconv.Atoi(part); err == nil && i > 0 {
+			b.WriteString("[" + part + "]")
+			continue
+		}
+		if i > 0 {
+			b.WriteByte('.')
+		}
+		b.WriteString(part)
+	}
+	return b.String()
+}
+
+// policyKind names the kind of JSON value a policy field takes.
+func policyKind(t reflect.Type) string {
+	switch t.Kind() {
+	case reflect.Uint16:
+		return "a whole number from 0 to 65535"
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint32, reflect.Uint64:
+		return "a whole number"
+	case reflect.String:
+		return "a string"
+	case reflect.Bool:
+		return "true or false"
+	case reflect.Slice, reflect.Array:
+		return "a list"
+	default:
+		return "an object"
+	}
 }
 
 // ValidateSecurityPolicy checks a --spark-security object when the daemon
@@ -108,7 +173,9 @@ func checkSecurityPolicy(p fcHostPolicy) error {
 	if p.Mode != "" && p.Mode != "hardened" {
 		return fmt.Errorf("the Spark security policy: mode %q is not supported (want hardened, or leave it out)", p.Mode)
 	}
-	if len(p.Listeners) > 0 {
+	// Present with any value but null, which reads as absent (as it did
+	// before the field was kept raw).
+	if p.Listeners != nil && !bytes.Equal(bytes.TrimSpace(p.Listeners), []byte("null")) {
 		return fmt.Errorf("the Spark security policy: listeners are not accepted; a VM's listeners come from its published ports (-p)")
 	}
 	if len(p.Egress) > maxPolicyEgress {

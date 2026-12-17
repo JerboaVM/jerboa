@@ -51,6 +51,16 @@ Authentication token resolution:
 1. `JERBOA_AUTH_TOKEN`
 2. `[daemon] token` in `~/.jerboa/config.toml`
 
+A daemon that serves a Unix socket without a token admits every client that
+can open the socket, whose permissions decide who may use it: a client that
+has a token (for another daemon, say) uses it without authenticating, as long
+as the socket's directory belongs to you or to root and no one else may write
+to it. In a shared directory such as `/tmp`, where another user could have
+bound the socket first, the client refuses instead. A
+daemon on a TCP endpoint without a token (`--insecure`) is refused by a client
+that has one, which says so: the token is what proves the endpoint is your
+daemon. Unset the token, or give the daemon the same one.
+
 `JERBOA_RELEASE_BASE` replaces the release origin (`https://releases.jerboa.dev`)
 that `jerboa version` reads, for a mirror or a staging
 origin. Manifests from it must still carry the release signature.
@@ -137,10 +147,13 @@ Notes:
   `vm-<id>` below the cgroup `jerboad` runs in, which must be delegated to it
   with the controllers asked for: the service `install.sh` writes has
   `Delegate=cpu memory`, and a daemon started by hand can run under
-  `systemd-run --user -p Delegate=yes jerboad ...`. The daemon moves itself
-  into the child cgroup `daemon` the first time a VM asks for a limit, as
-  cgroup v2 requires. Without delegation the run fails and says which
-  controllers are missing; it never starts the VM without its limits.
+  `systemd-run --user -p Delegate=yes jerboad ...`. When its cgroup is
+  delegated, the daemon moves itself into the child cgroup `daemon` as it
+  starts, before it launches any VM, as cgroup v2 requires: the delegated
+  cgroup then holds only `daemon` and the `vm-<id>` cgroups. A daemon without
+  a delegated cgroup starts as usual and runs VMs; only a run with a limit
+  fails, saying which controllers are missing. It never starts the VM
+  without its limits.
 - `--attach` requests an opt-in framed `VM.Attach` stream: console bytes remain
   separate from a terminal result, so a failed VM makes the CLI exit nonzero.
   Older daemons still send raw console bytes and cannot report terminal status
@@ -964,9 +977,9 @@ key. Keys of the `[daemon]` table may be given without `daemon.`
 
 | Key | Value |
 |---|---|
-| `daemon.endpoint` | The daemon the CLI dials: `unix:///path/to.sock`, a bare socket path, or `tcp://host:port`. `JERBOA_HOST` and `--host` override it |
+| `daemon.endpoint` | The daemon the CLI dials: `unix:///absolute/path.sock`, a bare absolute socket path, or `tcp://host:port`. A relative path is refused. `JERBOA_HOST` and `--host` override it |
 | `daemon.token` | The token the CLI authenticates with, and gives a daemon it starts. `JERBOA_AUTH_TOKEN` overrides it. Secret |
-| `daemon.jerboad_path` | macOS and Windows: absolute path of the `jerboad` that `jerboa daemon start` runs (default: the one beside `jerboa`) |
+| `daemon.jerboad_path` | macOS and Windows: absolute path of the `jerboad` that `jerboa daemon start` runs (default: the one beside `jerboa`). The file must exist |
 | `daemon.metrics_addr` | `host:port` for Prometheus metrics, e.g. `127.0.0.1:9090`. An empty host (`:9090`) listens on every interface, where other hosts can try the token |
 | `daemon.ui_addr` | `host:port` for the dashboard, e.g. `127.0.0.1:8080` |
 | `daemon.trace_addr` | OTLP gRPC `host:port` to export traces to, e.g. `localhost:4317` |
@@ -985,7 +998,8 @@ openssl rand -hex 32 | jerboa config set daemon.token -
 The `[daemon]` settings other than `endpoint` reach a daemon that jerboa
 starts (macOS and Windows) the next time it starts it:
 `jerboa daemon restart`. The `--metrics-addr`, `--ui-addr`, `--trace-addr` and
-`--log-format` flags of `jerboa daemon start` write the same keys. A Linux
+`--log-format` flags of `jerboa daemon start` write the same keys, checked as
+`set` checks them. A Linux
 daemon run by systemd takes its own flags instead. Keys earlier versions
 wrote and this one no longer reads (`[daemon] backend`, `[daemon] distro`) are
 ignored.
@@ -1021,11 +1035,15 @@ and the other subcommands say they are not available there.
 | `--log-format text\|json` | Daemon log format |
 
 The four observability settings are persisted: a later `start` or `restart`
-without them keeps the last values. See
+without them keeps the last values. A value is checked as
+`jerboa config set` checks its key before anything is stopped or written, and
+a value already in `config.toml` that the daemon would refuse stops `start`
+and `restart` with the key and how to fix it (`jerboa config unset <key>`). See
 [Observability]({% link observability.md %}).
 
 `jerboa daemon status` prints whether the daemon answers, its endpoint and
-version.
+version. It exits with status 0 when the daemon answers and 1 when it does
+not, on every platform.
 
 `jerboa daemon logs` flag:
 
@@ -1055,7 +1073,7 @@ Spark, saying why.
 | `--spark-bin` | Spark executable (default: `spark` on PATH, else beside `jerboad`) |
 | `--jerboa-kernel` | The Rust kernel (an ELF for the host's architecture) that boots every image (default: `jkernel` beside `jerboad`). Required: the daemon does not start without it (`no kernel to boot: put jkernel beside jerboad or pass --jerboa-kernel PATH`), nor when the file is missing, unreadable, empty or not a regular file |
 | `--burrow` | The `burrow` tool that builds images and formats volumes (default: `burrow` beside `jerboad`, else on PATH). Without it `build` and `volume seed` are refused with that reason |
-| `--spark-security` | A JSON policy with the outbound and DNS permissions of guests, replacing the default (public addresses only). It is checked at startup: a field the daemon does not know, a `version` other than `1`, `listeners` (published ports declare those), more than 64 `egress` rules, or a malformed `egress` or `dns` entry stops it with the reason. See [Using Jerboa on macOS]({% link macos-guide.md %}#restricting-or-widening-outbound-access) |
+| `--spark-security <path>` | Path of a JSON file with the policy of the outbound and DNS permissions of guests, replacing the default (public addresses only); the flag takes the file, not the JSON itself. It is checked at startup: a file that is not one JSON object, a field the daemon does not know, a value of the wrong type, a `version` other than `1`, `listeners` (published ports declare those, so even an empty list is refused), more than 64 `egress` rules, or a malformed `egress` or `dns` entry stops it with the reason. See [Using Jerboa on macOS]({% link macos-guide.md %}#restricting-or-widening-outbound-access) |
 | `--snapshot-dir` | The private snapshot store |
 | `--snapshot-max-count` | Maximum number of stored snapshots (default `16`; `0` disables the limit) |
 | `--snapshot-max-bytes` | Maximum total bytes of stored snapshots (default 32 GiB; `0` disables the limit) |

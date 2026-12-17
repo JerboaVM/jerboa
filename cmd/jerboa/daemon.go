@@ -67,6 +67,54 @@ func (o *daemonOpts) bind(c *cobra.Command) {
 		"daemon log format: text or json; persisted")
 }
 
+// validate checks the flags as `jerboa config set` checks the keys they are
+// stored under, before anything is stopped or written, and returns them as
+// they are stored.
+func (o daemonOpts) validate() (daemonOpts, error) {
+	for _, f := range []struct {
+		flag, key string
+		value     *string
+	}{
+		{"--metrics-addr", "daemon.metrics_addr", &o.metricsAddr},
+		{"--ui-addr", "daemon.ui_addr", &o.uiAddr},
+		{"--trace-addr", "daemon.trace_addr", &o.traceAddr},
+		{"--log-format", "daemon.log_format", &o.logFormat},
+	} {
+		if *f.value == "" {
+			continue
+		}
+		k, err := lookupConfigKey(f.key)
+		if err != nil {
+			return o, err
+		}
+		v, err := k.parse(*f.value)
+		if err != nil {
+			return o, fmt.Errorf("%s: %w", f.flag, err)
+		}
+		*f.value = v
+	}
+	if !nativeLifecycle() {
+		return o, nil
+	}
+	// What the daemon will be started with: the config file, with these
+	// flags over it.
+	cfg, err := config.Load(config.DefaultPath())
+	if err != nil {
+		return o, err
+	}
+	for _, f := range []struct{ value, dst *string }{
+		{&o.metricsAddr, &cfg.Daemon.MetricsAddr},
+		{&o.uiAddr, &cfg.Daemon.UIAddr},
+		{&o.traceAddr, &cfg.Daemon.TraceAddr},
+		{&o.logFormat, &cfg.Daemon.LogFormat},
+	} {
+		if *f.value != "" {
+			*f.dst = *f.value
+		}
+	}
+	return o, checkLaunchConfig(cfg)
+}
+
 func newDaemonStartCmd() *cobra.Command {
 	var o daemonOpts
 	c := &cobra.Command{
@@ -74,7 +122,11 @@ func newDaemonStartCmd() *cobra.Command {
 		Short: "Start the managed jerboad daemon",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return nativeDaemonCommand(cmd, "start", o)
+			opts, err := o.validate()
+			if err != nil {
+				return err
+			}
+			return nativeDaemonCommand(cmd, "start", opts)
 		},
 	}
 	o.bind(c)
@@ -88,7 +140,11 @@ func newDaemonRestartCmd() *cobra.Command {
 		Short: "Restart the managed jerboad daemon",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return nativeDaemonCommand(cmd, "restart", o)
+			opts, err := o.validate()
+			if err != nil {
+				return err
+			}
+			return nativeDaemonCommand(cmd, "restart", opts)
 		},
 	}
 	o.bind(c)
@@ -127,15 +183,17 @@ func newDaemonStatusCmd() *cobra.Command {
 				}
 			}
 			client, err := api.DialWithToken(endpoint, token)
+			// Like systemctl status, the exit status says whether the
+			// daemon answers, for scripts: 0 running, 1 not.
 			if err != nil {
 				fmt.Fprintf(out, "daemon: not running (%s)\n", endpoint)
-				return nil
+				return exitStatus(1)
 			}
 			defer func() { _ = client.Close() }()
 			info, err := client.DaemonInfo(cmd.Context())
 			if err != nil {
 				fmt.Fprintf(out, "daemon: unreachable (%s): %v\n", endpoint, err)
-				return nil
+				return exitStatus(1)
 			}
 			fmt.Fprintf(out, "daemon:   running\nendpoint: %s\nversion:  %s\n", endpoint, info.Version)
 			return nil

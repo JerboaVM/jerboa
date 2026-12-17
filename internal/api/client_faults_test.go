@@ -738,6 +738,8 @@ func TestAuthFaults_HandshakeGoesWrong(t *testing.T) {
 		serve func(conn net.Conn)
 		want  string
 		not   string
+		// network, when set, is the only transport the case holds for.
+		network string
 	}{
 		"closes on connect": {
 			serve: func(net.Conn) {},
@@ -798,14 +800,18 @@ func TestAuthFaults_HandshakeGoesWrong(t *testing.T) {
 			want: "daemon busy",
 			not:  "authentication failed",
 		},
+		// A daemon without a token answers the challenge so. Over a Unix
+		// socket the client goes on without authenticating
+		// (TestDialWithAToken_DaemonWithoutOne); over TCP it refuses.
 		"does not know the challenge method": {
 			serve: func(conn net.Conn) {
 				answer(conn, func(api.Request) api.Response {
 					return api.Response{Error: &api.RPCError{Code: -32601, Message: "method not found"}}
 				})
 			},
-			want: "authentication failed: method not found",
-			not:  "update jerboad",
+			network: "tcp",
+			want:    "takes no token",
+			not:     "update jerboad",
 		},
 		"answers hello with a result of the wrong type": {
 			serve: func(conn net.Conn) {
@@ -866,6 +872,10 @@ func TestAuthFaults_HandshakeGoesWrong(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			requests := make(chan string, 16)
+			network := network
+			if tc.network != "" {
+				network = tc.network
+			}
 			endpoint, _ := fakeDaemonOn(t, network, func(conn net.Conn) {
 				tapped, seen := tap(conn)
 				tc.serve(tapped)

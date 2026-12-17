@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -51,6 +50,10 @@ func main() {
 		os.Exit(1)
 	}
 }
+
+// enterDaemonCgroup moves the daemon into its cgroup leaf; tests, which serve
+// from the test binary, replace it so the test process is never moved.
+var enterDaemonCgroup = vm.EnterDaemonCgroup
 
 func newRootCmd() *cobra.Command {
 	var (
@@ -127,10 +130,11 @@ func newRootCmd() *cobra.Command {
 			if fcSecurityPath != "" {
 				data, err := os.ReadFile(fcSecurityPath)
 				if err != nil {
-					return fmt.Errorf("read the Spark security policy: %w", err)
-				}
-				if !json.Valid(data) {
-					return fmt.Errorf("the Spark security policy must be valid JSON")
+					hint := ""
+					if strings.HasPrefix(strings.TrimSpace(fcSecurityPath), "{") {
+						hint = " (the flag takes the path of a policy file, not the policy itself)"
+					}
+					return fmt.Errorf("jerboad: --spark-security %s: read the policy file: %w%s", fcSecurityPath, err, hint)
 				}
 				if err := vm.ValidateSecurityPolicy(data); err != nil {
 					return fmt.Errorf("jerboad: --spark-security %s: %w", fcSecurityPath, err)
@@ -179,7 +183,7 @@ func newRootCmd() *cobra.Command {
 	root.Flags().StringVar(&sparkBin, "spark-bin", hypervisorpkg.DefaultBin,
 		"Spark executable (default: spark on the PATH, else beside jerboad)")
 	root.Flags().StringVar(&fcSecurityPath, "spark-security", "",
-		"Spark security policy JSON: the outbound and DNS permissions of guests, replacing the default (public addresses only)")
+		"path of a JSON file with the Spark security policy: the outbound and DNS permissions of guests, replacing the default (public addresses only)")
 	root.Flags().StringVar(&jerboaKernel, "jerboa-kernel", "",
 		"the Rust kernel every VM boots (default: "+jerboaKernelName+" beside jerboad)")
 	root.Flags().StringVar(&signingDir, "signing-dir", "",
@@ -302,6 +306,9 @@ func serve(ctx context.Context, endpoint, authToken, obsToken, storePath, vmStor
 	if err := checkKernel(jerboaKernel); err != nil {
 		return err
 	}
+	// Before anything is launched: a Spark started from the daemon's own
+	// cgroup would keep it from ever creating per-VM cgroups (Linux only).
+	enterDaemonCgroup()
 
 	vmStore, err := newVMStore(vmStoreType, vmsDir())
 	if err != nil {

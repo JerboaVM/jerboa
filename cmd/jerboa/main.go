@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -21,11 +22,22 @@ func main() {
 	// capabilities, when the CLI was given any.
 	childproc.HandleReexec()
 	if err := newRootCmd().Execute(); err != nil {
+		// A command that already said what happened only sets the status.
+		var status exitStatus
+		if errors.As(err, &status) {
+			os.Exit(int(status))
+		}
 		// Errors carry text from the daemon, registries and project files.
 		fmt.Fprintln(os.Stderr, "Error:", sanitizeTerminal(err.Error()))
 		os.Exit(1)
 	}
 }
+
+// exitStatus ends the CLI with that status and no message: the command has
+// already printed its answer (daemon status: not running).
+type exitStatus int
+
+func (e exitStatus) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
 
 func newRootCmd() *cobra.Command {
 	var (

@@ -7,6 +7,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -524,4 +526,26 @@ func TestFaults_SnapshotStoreOptionSurvivesAnUnusableDirectory(t *testing.T) {
 	opt := snapshotStoreOption(filepath.Join(blocked, "store"), snapshot.Limits{MaxCount: 1})
 	require.NotNil(t, opt)
 	require.NotPanics(t, func() { opt(vm.NewFirecrackerManager("firecracker-that-does-not-exist", "")) })
+}
+
+// The daemon enters its cgroup leaf once, as it starts and before it serves
+// anything that could launch Spark (a Spark born in the daemon's own cgroup
+// turns it "domain threaded", and per-VM cgroups become impossible).
+func TestFaults_ServeEntersTheDaemonCgroupFirst(t *testing.T) {
+	d := newDaemon(t)
+	sock := strings.TrimPrefix(d.endpoint, "unix://")
+	// Written by the daemon's goroutine, read here: atomics, since the
+	// socket the test dials gives no happens-before edge.
+	var calls atomic.Int32
+	var serving atomic.Bool
+	prev := enterDaemonCgroup
+	enterDaemonCgroup = func() {
+		calls.Add(1)
+		_, err := os.Stat(sock)
+		serving.Store(err == nil)
+	}
+	t.Cleanup(func() { enterDaemonCgroup = prev })
+	d.start()
+	require.Equal(t, int32(1), calls.Load())
+	require.False(t, serving.Load(), "the daemon must enter its leaf before it listens")
 }

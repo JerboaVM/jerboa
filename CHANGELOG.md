@@ -353,6 +353,39 @@ upgraded in place: their history is in the git history of this file.
   a store with no volumes beside it now fails the migration with that path
   instead of creating an empty directory.
 
+- **`--cpu-shares` and `--memory-max` work after a VM with published ports
+  (Linux).** The daemon enters its `daemon` cgroup as it starts, before it
+  launches any VM, instead of when the first VM asks for a limit: a VM
+  started before that left the service's cgroup unable to hold per-VM
+  cgroups, and every limit failed with `operation not supported` until the
+  daemon restarted. A daemon without a delegated cgroup starts as before.
+- **A token in the environment no longer locks the CLI out of a daemon on a
+  Unix socket.** With `JERBOA_AUTH_TOKEN` (or `daemon.token`) set, a daemon
+  serving a Unix socket without a token failed every command with
+  `method not found: Auth.Challenge`; the CLI now uses it, since the socket's
+  permissions decide who may, when the socket's directory is the user's (or
+  root's) and closed to others. A tokenless daemon on TCP, or on a socket in
+  a shared directory such as `/tmp`, is refused with a message that says what
+  to do.
+- **`jerboa daemon start` and `restart` check their flags as `config set`
+  does.** `--log-format yaml` (or a malformed `--metrics-addr`, `--ui-addr`,
+  `--trace-addr`) is refused before the daemon is stopped or `config.toml`
+  is written, and a value already in `config.toml` that the daemon would
+  refuse is named, with how to fix it, instead of a daemon that never starts.
+- **`jerboa config set` refuses a relative `daemon.endpoint`** (`bogus`) and a
+  `daemon.jerboad_path` that does not exist.
+- **`jerboa daemon status` exits with status 1 when the daemon does not
+  answer**, on every platform.
+- **macOS: a daemon started with another `HOME` is found under either
+  spelling of it** (`/tmp/x` and `/private/tmp/x`), and gets a private
+  `TMPDIR` of its own instead of the user's.
+- **`jerboad --spark-security` errors speak of the policy file.** A field of
+  the wrong type is named as the file spells it (`egress[0].port must be a
+  whole number from 0 to 65535`), a file that is not JSON gets the same
+  `jerboad: --spark-security <path>:` prefix as every other error, an inline
+  JSON value is pointed at the file it should be, and `"listeners": []` is
+  refused like any other `listeners`. The help says the flag takes a path.
+
 ## [0.1.1] - 2026-12-13
 
 ### Added
