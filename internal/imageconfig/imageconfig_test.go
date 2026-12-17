@@ -141,12 +141,13 @@ func TestLooksSecret(t *testing.T) {
 		{"CREDENTIALS", true}, {"GCP_CREDENTIAL", true}, {"DB_CREDS", true},
 		{"BASIC_AUTH", true}, {"AUTH", true}, {"PROXY_AUTH_HEADER", true}, {"HTTP_AUTHORIZATION", true},
 		{"AUTH_KEY", true}, {"AUTH_TOKEN", true}, {"PUBLIC_KEY_PASSWORD", true},
+		{"MYSECRETVALUE", true}, {"DBPASSWORDHASH", true}, {"TOKENVALUE", true}, {"GITHUBTOKENS", true},
 		// Not credentials: the parts are compared whole.
 		{"PORT", false}, {"NGINX_PORT", false}, {"PWD", false}, {"OLDPWD", false}, {"PATH", false}, {"HOME", false},
 		{"LANG", false}, {"POSTGRES_USER", false}, {"KEYBOARD_LAYOUT", false}, {"MONKEY", false},
 		{"AUTH_URL", false}, {"AUTH_MODE", false}, {"AUTHORIZATION_SERVER", false}, {"OAUTH_ISSUER", false},
 		{"PUBLIC_KEY", false}, {"SSH_PUBLIC_KEY", false}, {"publicKey", false}, {"PRIVATE_NETWORK", false},
-		{"TOKENIZER", false}, {"TOKENIZER_PATH", false}, {"SECRETARY", false}, {"PASSWORDLESS", false},
+		{"TOKENIZER", false}, {"TOKENIZER_PATH", false}, {"HF_TOKENIZERS", false}, {"SECRETARY", false}, {"PASSWORDLESS", false},
 		{"PASSPORT", false}, {"PASSTHROUGH", false}, {"COMPASS", false},
 		// Where a credential is, not the credential.
 		{"POSTGRES_PASSWORD_FILE", false}, {"SSH_KEY_PATH", false}, {"CREDENTIALS_FILE", false}, {"SECRETS_DIR", false},

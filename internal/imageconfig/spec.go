@@ -371,6 +371,16 @@ var secretSuffixes = []string{
 	"APIKEY", "APIKEYS", "PRIVATEKEY", "SECRETKEY", "ACCESSKEY", "AUTHKEY",
 }
 
+// secretInfixes say a credential anywhere inside a part, as words run
+// together, except in notSecretWords.
+var secretInfixes = []string{"PASSWORD", "PASSWD", "PASSPHRASE", "SECRET", "TOKEN", "CREDENTIAL", "APIKEY", "PRIVATEKEY"}
+
+// notSecretWords are ordinary words that contain a secretInfix.
+var notSecretWords = []string{
+	"TOKENIZER", "TOKENIZERS", "TOKENIZE", "TOKENIZED", "TOKENIZATION", "DETOKENIZER",
+	"SECRETARY", "SECRETARIES", "SECRETARIAT", "PASSWORDLESS",
+}
+
 // secretParts are short words that say a credential only as a whole part:
 // DB_PASS, DB_PWD, DB_PW, SSH_KEY. KEY is a credential unless PUBLIC comes
 // before it (PUBLIC_KEY, publicKey).
@@ -391,9 +401,11 @@ var pathParts = []string{"FILE", "PATH", "DIR"}
 // stripeApiKey...), whether or not an image declares it secret: what Jerboa
 // shows of a run's environment hides its value. The name is split into parts
 // at '_', '-', '.' and camelCase boundaries and the parts are compared whole,
-// not searched for: AUTH_URL, PUBLIC_KEY, PRIVATE_NETWORK, TOKENIZER,
-// SECRETARY and PASSWORDLESS are not credentials. A doubtful name (KEY, PW,
-// ACCESS_KEY_ID) is hidden.
+// not searched for: AUTH_URL, PUBLIC_KEY and PRIVATE_NETWORK are not
+// credentials. A part with a credential word run into others
+// (MYSECRETVALUE) is hidden unless it is an ordinary word (TOKENIZER,
+// SECRETARY, PASSWORDLESS). A doubtful name (KEY, PW, ACCESS_KEY_ID) is
+// hidden.
 func LooksSecret(name string) bool {
 	parts := nameParts(name)
 	if len(parts) == 0 {
@@ -410,6 +422,16 @@ func LooksSecret(name string) bool {
 		for _, w := range secretSuffixes {
 			if strings.HasSuffix(p, w) {
 				return true
+			}
+		}
+		// Words run together (MYSECRETVALUE, DBPASSWORDHASH) are hidden
+		// too, unless the word is a known one that only contains a
+		// credential word.
+		if !slices.Contains(notSecretWords, p) {
+			for _, w := range secretInfixes {
+				if strings.Contains(p, w) {
+					return true
+				}
 			}
 		}
 		if slices.Contains(secretParts, p) {

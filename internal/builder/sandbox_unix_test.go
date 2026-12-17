@@ -170,12 +170,25 @@ func TestSandboxHidesTheAccountsCredentialsUnderAnotherHOME(t *testing.T) {
 	accountHome = func() string { return account }
 	t.Cleanup(func() { accountHome = saved })
 
-	st := Step{Dir: work, Env: append(os.Environ(), "JERBOA_SANDBOX_HELPER=read", "TARGET="+secret)}
-	cmd, done, err := Sandbox{}.Command(context.Background(), st, os.Args[0], "-test.run=^TestSandboxHelper$", "-test.count=1")
-	require.NoError(t, err)
-	defer done()
-	out, err := cmd.CombinedOutput()
+	read := func(target string) (string, error) {
+		st := Step{Dir: work, Env: append(os.Environ(), "JERBOA_SANDBOX_HELPER=read", "TARGET="+target)}
+		cmd, done, err := Sandbox{}.Command(context.Background(), st, os.Args[0], "-test.run=^TestSandboxHelper$", "-test.count=1")
+		require.NoError(t, err)
+		defer done()
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	// A file of the account's home that is not a credential store reads: the
+	// confined helper works, and only the store is hidden.
+	netrc := filepath.Join(account, ".netrc")
+	require.NoError(t, os.WriteFile(netrc, []byte("x"), 0o600))
+	out, err := read(netrc)
+	require.NoError(t, err, out)
+
+	out, err = read(secret)
 	require.Error(t, err, "reading the account's credential store: %s", out)
+	require.Contains(t, out, secret, "the helper failed on the read, not before it")
+	require.Regexp(t, `operation not permitted|permission denied|no such file or directory|not a directory`, out)
 }
 
 func TestSeatbeltProfileKeepsThePolicyReadOnly(t *testing.T) {

@@ -349,10 +349,13 @@ words are compared whole:
   `STRING` or `DATA` (`BASIC_AUTH`, `HTTP_AUTHORIZATION`), but not
   `AUTH_URL` or `AUTHORIZATION_SERVER`.
 
-A name ending in `_FILE`, `_PATH` or `_DIR` (`POSTGRES_PASSWORD_FILE`) holds
-where a credential is, and is shown. Words that only contain one of these
-(`TOKENIZER`, `SECRETARY`, `PASSWORDLESS`, `PRIVATE_NETWORK`) are shown. A
-doubtful name such as `AWS_ACCESS_KEY_ID` is hidden. To hide any other
+A word with `PASSWORD`, `PASSWD`, `PASSPHRASE`, `SECRET`, `TOKEN`,
+`CREDENTIAL`, `APIKEY` or `PRIVATEKEY` run into others (`MYSECRETVALUE`) is
+hidden too, except ordinary words such as `TOKENIZER`, `SECRETARY` and
+`PASSWORDLESS`. A name ending in `_FILE`, `_PATH` or `_DIR`
+(`POSTGRES_PASSWORD_FILE`) holds where a credential is, and is shown, as are
+`PRIVATE_NETWORK` and `AUTH_URL`. A doubtful name such as
+`AWS_ACCESS_KEY_ID` is hidden. To hide any other
 variable, declare it a secret in the image.
 
 ## Configuration Templates

@@ -173,7 +173,8 @@ upgraded in place: their history is in the git history of this file.
   `HTTP_AUTHORIZATION` are hidden, while `PUBLIC_KEY`, `AUTH_URL`,
   `PRIVATE_NETWORK`, `TOKENIZER`, `SECRETARY`, `PASSWORDLESS` and names
   ending in `_FILE`, `_PATH` or `_DIR` are shown. A doubtful name such as
-  `AWS_ACCESS_KEY_ID` is still hidden (see build concepts).
+  `AWS_ACCESS_KEY_ID` or `MYSECRETVALUE` is still hidden (see build
+  concepts).
 - **A `copy_from` artifact of a multi-stage build is the file its stage
   produced.** When a compiled stage that a later stage copies from ends, the
   build checks that its output is a regular file and copies it to a private
