@@ -23,7 +23,8 @@ type fcHostPolicy struct {
 	Version int                `json:"version"`
 	Mode    string             `json:"mode,omitempty"`
 	Egress  []nativeFCListener `json:"egress,omitempty"`
-	// Listeners is only read to refuse it, whatever it holds (even []): a
+	// Listeners is only read to refuse it, whatever it holds (even []; null
+	// is absent): a
 	// VM's listeners come from its published ports.
 	Listeners json.RawMessage `json:"listeners,omitempty"`
 	DNS       *fcResolver     `json:"dns,omitempty"`
@@ -172,7 +173,9 @@ func checkSecurityPolicy(p fcHostPolicy) error {
 	if p.Mode != "" && p.Mode != "hardened" {
 		return fmt.Errorf("the Spark security policy: mode %q is not supported (want hardened, or leave it out)", p.Mode)
 	}
-	if p.Listeners != nil {
+	// Present with any value but null, which reads as absent (as it did
+	// before the field was kept raw).
+	if p.Listeners != nil && !bytes.Equal(bytes.TrimSpace(p.Listeners), []byte("null")) {
 		return fmt.Errorf("the Spark security policy: listeners are not accepted; a VM's listeners come from its published ports (-p)")
 	}
 	if len(p.Egress) > maxPolicyEgress {

@@ -27,6 +27,9 @@ func TestValidateSecurityPolicy(t *testing.T) {
 		require.ErrorContains(t, ValidateSecurityPolicy([]byte(content)), want, content)
 	}
 	require.NoError(t, ValidateSecurityPolicy([]byte(tooManyEgress(maxPolicyEgress))))
+	// listeners is refused whatever it holds, but null is no listeners.
+	require.ErrorContains(t, ValidateSecurityPolicy([]byte(`{"version": 1, "listeners": []}`)), "listeners are not accepted")
+	require.NoError(t, ValidateSecurityPolicy([]byte(`{"version": 1, "listeners": null}`)))
 }
 
 // Startup accepts exactly what the first VM on a network accepts.
