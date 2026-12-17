@@ -58,12 +58,12 @@ func TestNativeNiceStaysWithinWhatAnUnprivilegedProcessMaySet(t *testing.T) {
 	}{
 		{10000, 0, 0}, {100, 0, 10}, {1, 0, 19},
 		{10000, 5, 5}, {2048, 5, 7}, {1, 5, 19},
-		{10000, 19, 19}, {10000, -3, 0},
+		{10000, 19, 19}, {10000, -3, -3}, {1, -3, 19}, {100, -20, 0},
 	}
 	for _, c := range cases {
 		require.Equal(t, c.want, nativeNice(c.weight, c.base), "weight %d base %d", c.weight, c.base)
 	}
-	for _, base := range []int{0, 5, 10, 18} {
+	for _, base := range []int{-20, -3, 0, 5, 10, 18} {
 		prev := 20
 		for w := uint64(1); w <= 10000; w++ {
 			n := nativeNice(w, base)

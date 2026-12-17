@@ -42,9 +42,9 @@ func nativeNice(weight uint64, base int) int {
 	if base >= 19 {
 		return 19
 	}
-	if base < 0 {
-		base = 0
-	}
+	// A daemon started with more priority (a negative nice, by root) keeps
+	// it for weight 10000, so base is used as it is.
+	base = max(base, -20)
 	if weight >= 10000 {
 		return base
 	}
