@@ -143,13 +143,15 @@ func DialWithToken(endpoint, token string) (*Client, error) {
 			return c, nil
 		}
 		if errors.Is(err, errDaemonTakesNoToken) {
-			if network == "unix" {
+			if network == "unix" && socketDirPrivate(address) {
 				// A token only guards a TCP endpoint, which any local
 				// process can reach. Who may use a Unix socket is decided
 				// by its file permissions, and a daemon serving one
 				// without a token admits every client that can open it:
 				// a token in the environment for another daemon must not
-				// lock the user out of this one.
+				// lock the user out of this one. Only where no other user
+				// could have bound the socket (not /tmp): there, the
+				// token is still what proves the daemon is the user's.
 				if derr := conn.SetDeadline(time.Time{}); derr != nil {
 					_ = conn.Close()
 					return nil, fmt.Errorf("clear handshake deadline: %w", derr)
@@ -158,8 +160,12 @@ func DialWithToken(endpoint, token string) (*Client, error) {
 				return c, nil
 			}
 			_ = conn.Close()
-			return nil, fmt.Errorf("the daemon at %s takes no token, and this client has one (JERBOA_AUTH_TOKEN or daemon.token): "+
-				"start the daemon with the same token (--auth-token-file), or unset the client's token to use it without authentication", endpoint)
+			where := ""
+			if network == "unix" {
+				where = " and its socket is in a directory other users can write to"
+			}
+			return nil, fmt.Errorf("the daemon at %s takes no token%s, and this client has one (JERBOA_AUTH_TOKEN or daemon.token): "+
+				"start the daemon with the same token (--auth-token-file), or unset the client's token to use it without authentication", endpoint, where)
 		}
 		_ = conn.Close()
 		// A busy daemon has every handshake slot of this peer taken, often

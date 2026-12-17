@@ -53,6 +53,17 @@ func TestDialWithAToken_DaemonWithoutOne(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "test", ver)
 	})
+	// A socket in a directory other users can write to (/tmp) may have been
+	// bound by one of them: there the token still decides.
+	t.Run("unix socket in a shared directory", func(t *testing.T) {
+		dir, err := os.MkdirTemp("/tmp", "jnt")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		require.NoError(t, os.Chmod(dir, 0o1777))
+		endpoint := startNoTokenServer(t, "unix://"+filepath.Join(dir, "d.sock"))
+		_, err = api.DialWithToken(endpoint, "a-token-for-another-daemon")
+		require.ErrorContains(t, err, "takes no token and its socket is in a directory other users can write to")
+	})
 	t.Run("tcp", func(t *testing.T) {
 		endpoint := startNoTokenServer(t, "tcp://127.0.0.1:0")
 		_, err := api.DialWithToken(endpoint, "a-token-for-another-daemon")

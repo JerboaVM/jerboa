@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -533,15 +534,18 @@ func TestFaults_SnapshotStoreOptionSurvivesAnUnusableDirectory(t *testing.T) {
 func TestFaults_ServeEntersTheDaemonCgroupFirst(t *testing.T) {
 	d := newDaemon(t)
 	sock := strings.TrimPrefix(d.endpoint, "unix://")
-	calls, serving := 0, false
+	// Written by the daemon's goroutine, read here: atomics, since the
+	// socket the test dials gives no happens-before edge.
+	var calls atomic.Int32
+	var serving atomic.Bool
 	prev := enterDaemonCgroup
 	enterDaemonCgroup = func() {
-		calls++
+		calls.Add(1)
 		_, err := os.Stat(sock)
-		serving = err == nil
+		serving.Store(err == nil)
 	}
 	t.Cleanup(func() { enterDaemonCgroup = prev })
 	d.start()
-	require.Equal(t, 1, calls)
-	require.False(t, serving, "the daemon must enter its leaf before it listens")
+	require.Equal(t, int32(1), calls.Load())
+	require.False(t, serving.Load(), "the daemon must enter its leaf before it listens")
 }

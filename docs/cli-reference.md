@@ -53,7 +53,10 @@ Authentication token resolution:
 
 A daemon that serves a Unix socket without a token admits every client that
 can open the socket, whose permissions decide who may use it: a client that
-has a token (for another daemon, say) uses it without authenticating. A
+has a token (for another daemon, say) uses it without authenticating, as long
+as the socket's directory belongs to you or to root and no one else may write
+to it. In a shared directory such as `/tmp`, where another user could have
+bound the socket first, the client refuses instead. A
 daemon on a TCP endpoint without a token (`--insecure`) is refused by a client
 that has one, which says so: the token is what proves the endpoint is your
 daemon. Unset the token, or give the daemon the same one.

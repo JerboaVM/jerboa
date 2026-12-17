@@ -360,8 +360,10 @@ upgraded in place: their history is in the git history of this file.
   Unix socket.** With `JERBOA_AUTH_TOKEN` (or `daemon.token`) set, a daemon
   serving a Unix socket without a token failed every command with
   `method not found: Auth.Challenge`; the CLI now uses it, since the socket's
-  permissions decide who may. A tokenless daemon on TCP is refused with a
-  message that says what to do.
+  permissions decide who may, when the socket's directory is the user's (or
+  root's) and closed to others. A tokenless daemon on TCP, or on a socket in
+  a shared directory such as `/tmp`, is refused with a message that says what
+  to do.
 - **`jerboa daemon start` and `restart` check their flags as `config set`
   does.** `--log-format yaml` (or a malformed `--metrics-addr`, `--ui-addr`,
   `--trace-addr`) is refused before the daemon is stopped or `config.toml`
