@@ -5,12 +5,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -62,8 +65,46 @@ func nativeLabel(home string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("home directory %s: %w", home, err)
 	}
+	// /tmp/x and /private/tmp/x are one home, and one daemon: stop and
+	// status must find the daemon start made, whichever spelling they get.
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = real
+	}
 	sum := sha256.Sum256([]byte(filepath.Clean(abs)))
 	return nativeService + ".home-" + hex.EncodeToString(sum[:6]), nil
+}
+
+// nativeTempDir is the TMPDIR of the daemon of label: none for the account's
+// own daemon, which keeps the one launchd gives it, and a private directory
+// of its own for any other, so a daemon started with another HOME (a test, a
+// sandbox) neither shares the user's VM runtime directory nor sweeps what
+// Spark leaves in the user's TMPDIR. It is short, under /private/tmp rather
+// than in that HOME: the sockets of every VM are made in it, and macOS limits
+// a socket path to 103 bytes.
+func nativeTempDir(label string) string {
+	suffix, ok := strings.CutPrefix(label, nativeService+".")
+	if !ok || suffix == "" {
+		return ""
+	}
+	return filepath.Join("/private/tmp", fmt.Sprintf("jerboa-%d-%s", os.Getuid(), suffix))
+}
+
+// ensurePrivateTempDir makes dir, or takes it if it is already this user's
+// directory and closed to others: anything else (another owner, a symbolic
+// link, open permissions) could have been planted by another local user.
+func ensurePrivateTempDir(dir string) error {
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("make the daemon's temporary directory: %w", err)
+	}
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return fmt.Errorf("daemon temporary directory: %w", err)
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !fi.IsDir() || !ok || int(st.Uid) != os.Getuid() || fi.Mode().Perm()&0o077 != 0 {
+		return fmt.Errorf("daemon temporary directory %s is not a private directory of this user; remove it and try again", dir)
+	}
+	return nil
 }
 
 // launchdJob is what the plist of the managed daemon says.
@@ -77,6 +118,8 @@ type launchdJob struct {
 	token    string
 	obsToken string
 	log      string
+	// tmpDir, when set, is the job's TMPDIR.
+	tmpDir string
 }
 
 // plist renders the launchd job. HOME is set explicitly: launchd starts jobs
@@ -87,6 +130,9 @@ func (j launchdJob) plist() string {
 	obsEnv := ""
 	if j.obsToken != "" {
 		obsEnv = "<key>JERBOA_OBSERVABILITY_TOKEN</key><string>" + xmlText(j.obsToken) + "</string>"
+	}
+	if j.tmpDir != "" {
+		obsEnv += "<key>TMPDIR</key><string>" + xmlText(j.tmpDir+"/") + "</string>"
 	}
 	return `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>
  <key>Label</key><string>` + xmlText(j.label) + `</string>
@@ -135,6 +181,16 @@ func nativeDaemonCommand(cmd *cobra.Command, action string, opts daemonOpts) err
 			}
 		}
 		if action == "stop" {
+			// What the stopped daemon and its VMs left in their own
+			// temporary directory goes with them; it is only removed when
+			// it is the private directory start made.
+			if tmp := nativeTempDir(label); tmp != "" {
+				if _, err := os.Lstat(tmp); err == nil && ensurePrivateTempDir(tmp) == nil {
+					if err := os.RemoveAll(tmp); err != nil {
+						fmt.Fprintf(cmd.ErrOrStderr(), "warning: remove %s: %v\n", tmp, err)
+					}
+				}
+			}
 			return nil
 		}
 	}
@@ -204,9 +260,16 @@ func nativeDaemonCommand(cmd *cobra.Command, action string, opts daemonOpts) err
 		return err
 	}
 	log := filepath.Join(dir, "jerboad.log")
+	tmpDir := nativeTempDir(label)
+	if tmpDir != "" {
+		if err := ensurePrivateTempDir(tmpDir); err != nil {
+			return err
+		}
+	}
 	plist := launchdJob{
 		label: label, bin: bin, endpoint: endpoint, home: home,
 		args: sparkArgs + observabilityArgs, token: token, obsToken: cfg.Daemon.ObservabilityToken, log: log,
+		tmpDir: tmpDir,
 	}.plist()
 	plistPath := filepath.Join(dir, label+".plist")
 	if err := os.WriteFile(plistPath, []byte(plist), 0600); err != nil {

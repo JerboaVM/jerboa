@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -38,12 +39,7 @@ var configKeys = []configKey{
 		name:  "daemon.endpoint",
 		help:  "daemon address the CLI dials: unix:///path/to.sock or tcp://host:port (JERBOA_HOST and --host override it)",
 		field: func(c *config.Config) *string { return &c.Daemon.Endpoint },
-		parse: func(v string) (string, error) {
-			if err := api.ValidateEndpoint(v); err != nil {
-				return "", fmt.Errorf("daemon.endpoint: %w", err)
-			}
-			return v, nil
-		},
+		parse: parseConfigEndpoint,
 	},
 	{
 		name:   "daemon.token",
@@ -54,15 +50,10 @@ var configKeys = []configKey{
 		launch: true,
 	},
 	{
-		name:  "daemon.jerboad_path",
-		help:  "macOS and Windows: absolute path of the jerboad that `jerboa daemon start` runs (default: the one beside jerboa)",
-		field: func(c *config.Config) *string { return &c.Daemon.JerboadPath },
-		parse: func(v string) (string, error) {
-			if !filepath.IsAbs(v) {
-				return "", fmt.Errorf("daemon.jerboad_path must be an absolute path, got %q", v)
-			}
-			return filepath.Clean(v), nil
-		},
+		name:   "daemon.jerboad_path",
+		help:   "macOS and Windows: absolute path of the jerboad that `jerboa daemon start` runs (default: the one beside jerboa)",
+		field:  func(c *config.Config) *string { return &c.Daemon.JerboadPath },
+		parse:  parseJerboadPath,
 		launch: true,
 	},
 	{
@@ -150,6 +141,60 @@ func parseSecret(name string) func(string) (string, error) {
 		}
 		return v, nil
 	}
+}
+
+// parseConfigEndpoint accepts what the CLI can dial from any directory: a
+// tcp:// host:port, or a Unix socket given by an absolute path (with or
+// without unix://). A relative path would name a different socket in every
+// working directory, and is almost always a typo.
+func parseConfigEndpoint(v string) (string, error) {
+	if err := api.ValidateEndpoint(v); err != nil {
+		return "", fmt.Errorf("daemon.endpoint: %w", err)
+	}
+	if strings.HasPrefix(v, "tcp://") {
+		return v, nil
+	}
+	if p := strings.TrimPrefix(v, "unix://"); !filepath.IsAbs(p) {
+		return "", fmt.Errorf("daemon.endpoint must be unix:///absolute/path.sock or tcp://host:port, got %q", v)
+	}
+	return v, nil
+}
+
+// parseJerboadPath accepts the absolute path of an existing file: a path to
+// nothing would only fail later, at the next `jerboa daemon start`.
+func parseJerboadPath(v string) (string, error) {
+	if !filepath.IsAbs(v) {
+		return "", fmt.Errorf("daemon.jerboad_path must be an absolute path, got %q", v)
+	}
+	v = filepath.Clean(v)
+	st, err := os.Stat(v)
+	if err != nil {
+		return "", fmt.Errorf("daemon.jerboad_path: %w", err)
+	}
+	if !st.Mode().IsRegular() {
+		return "", fmt.Errorf("daemon.jerboad_path: %s is not a regular file", v)
+	}
+	return v, nil
+}
+
+// checkLaunchConfig validates the launch settings a config file holds, as
+// `jerboa config set` would have: one written by hand, or by an older jerboa,
+// must not start a daemon that exits at once.
+func checkLaunchConfig(cfg *config.Config) error {
+	for _, k := range configKeys {
+		if !k.launch || k.parse == nil || k.secret {
+			continue
+		}
+		v := *k.field(cfg)
+		if v == "" {
+			continue
+		}
+		if _, err := k.parse(v); err != nil {
+			return fmt.Errorf("%s: %w (fix it with jerboa config set %s VALUE, or jerboa config unset %s)",
+				config.DefaultPath(), err, k.name, k.name)
+		}
+	}
+	return nil
 }
 
 func parseHostPort(name string) func(string) (string, error) {

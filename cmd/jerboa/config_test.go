@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -19,7 +20,6 @@ func TestConfigSetGetRoundTrip(t *testing.T) {
 		{"endpoint", "/run/jerboad.sock", "/run/jerboad.sock", "/run/jerboad.sock"},
 		{"daemon.trace_addr", "localhost:4317", "localhost:4317", "localhost:4317"},
 		{"LOG_FORMAT", "JSON", "json", "json"},
-		{"daemon.jerboad_path", "/opt/jerboa/bin/../bin/jerboad", "/opt/jerboa/bin/jerboad", "/opt/jerboa/bin/jerboad"},
 	} {
 		t.Run(tc.key+"="+tc.value, func(t *testing.T) {
 			if runtime.GOOS == "windows" && strings.HasPrefix(tc.value, "/") {
@@ -47,6 +47,27 @@ func TestConfigSetGetRoundTrip(t *testing.T) {
 	}
 }
 
+// daemon.jerboad_path is stored clean, and must name a file that exists.
+func TestConfigSetJerboadPath(t *testing.T) {
+	home := fdIsolate(t)
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "jerboad")
+	require.NoError(t, os.WriteFile(bin, []byte("x"), 0o700))
+	res := fdExec(t, "", "config", "set", "daemon.jerboad_path", filepath.Join(dir, "sub", "..", "jerboad"))
+	require.NoError(t, res.err)
+	cfg, err := config.Load(lfConfigPath(home))
+	require.NoError(t, err)
+	assert.Equal(t, bin, cfg.Daemon.JerboadPath)
+
+	for _, bad := range []string{filepath.Join(dir, "missing"), dir} {
+		home := fdIsolate(t)
+		res := fdExec(t, "", "config", "set", "daemon.jerboad_path", bad)
+		fdRequireCleanFailure(t, res)
+		_, err := os.Stat(lfConfigPath(home))
+		require.ErrorIs(t, err, os.ErrNotExist, "a refused value was written")
+	}
+}
+
 // A value the daemon or the client could not use is refused before anything
 // is written.
 func TestConfigSetRefusesInvalidValues(t *testing.T) {
@@ -54,6 +75,8 @@ func TestConfigSetRefusesInvalidValues(t *testing.T) {
 		{"daemon.endpoint", "http://host:80"},
 		{"daemon.endpoint", "tcp://host"},
 		{"daemon.endpoint", "unix://"},
+		{"daemon.endpoint", "bogus"},
+		{"daemon.endpoint", "unix://relative/d.sock"},
 		{"daemon.metrics_addr", "9090"},
 		{"daemon.metrics_addr", ":0"},
 		{"daemon.ui_addr", "127.0.0.1:http"},

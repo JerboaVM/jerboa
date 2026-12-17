@@ -86,6 +86,50 @@ func TestNativeLabelSeparatesOtherHomes(t *testing.T) {
 	third, err := nativeLabel(t.TempDir())
 	require.NoError(t, err)
 	require.NotEqual(t, label, third)
+
+	// Another home reached through a symbolic link (/tmp is /private/tmp)
+	// is the same daemon as the home itself.
+	otherLink := filepath.Join(t.TempDir(), "other-link")
+	require.NoError(t, os.Symlink(other, otherLink))
+	viaLink, err := nativeLabel(otherLink)
+	require.NoError(t, err)
+	require.Equal(t, label, viaLink)
+	tmpHome, err := os.MkdirTemp("/tmp", "jlabel")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(tmpHome) })
+	a, err := nativeLabel(tmpHome)
+	require.NoError(t, err)
+	b, err := nativeLabel("/private" + tmpHome)
+	require.NoError(t, err)
+	require.Equal(t, a, b, "/tmp/x and /private/tmp/x are one home")
+}
+
+// The account's daemon keeps launchd's TMPDIR; any other gets a private
+// directory of its own, short enough for the sockets made in it.
+func TestNativeTempDir(t *testing.T) {
+	require.Empty(t, nativeTempDir(nativeService))
+	label := nativeService + ".home-0123456789ab"
+	dir := nativeTempDir(label)
+	require.True(t, strings.HasPrefix(dir, "/private/tmp/jerboa-"), dir)
+	require.True(t, strings.HasSuffix(dir, "-home-0123456789ab"), dir)
+	// <dir>/jerboa-run-<uid>/fc-<id>.sock and what Spark makes beside it.
+	require.Less(t, len(dir+"/jerboa-run-4294967295/fc-0123456789ab.sock_4294967295"), 104)
+
+	require.NoError(t, ensurePrivateTempDir(dir))
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	fi, err := os.Stat(dir)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o700), fi.Mode().Perm())
+	require.NoError(t, ensurePrivateTempDir(dir), "a second start reuses it")
+
+	require.NoError(t, os.Chmod(dir, 0o777))
+	require.ErrorContains(t, ensurePrivateTempDir(dir), "not a private directory")
+	require.NoError(t, os.Chmod(dir, 0o700))
+
+	planted := nativeTempDir(nativeService + ".home-planted00000")
+	require.NoError(t, os.Symlink(t.TempDir(), planted))
+	t.Cleanup(func() { _ = os.Remove(planted) })
+	require.ErrorContains(t, ensurePrivateTempDir(planted), "not a private directory")
 }
 
 // plistDoc is the part of a launchd plist the tests read.
@@ -149,9 +193,16 @@ func TestNativeLaunchdPlistPinsTheEnvironment(t *testing.T) {
 	require.Equal(t, "obs<token>", env["JERBOA_OBSERVABILITY_TOKEN"])
 	require.Contains(t, env, "PATH")
 
+	require.NotContains(t, env, "TMPDIR", "without a tmpDir the job keeps launchd's TMPDIR")
+
 	job.obsToken = ""
 	_, _, env = parsePlist(t, job.plist())
 	require.NotContains(t, env, "JERBOA_OBSERVABILITY_TOKEN")
+
+	job.tmpDir = "/private/tmp/jerboa-501-home-0123456789ab"
+	data = job.plist()
+	_, _, env = parsePlist(t, data)
+	require.Equal(t, job.tmpDir+"/", env["TMPDIR"])
 
 	// launchd itself must accept it.
 	if plutil, err := exec.LookPath("plutil"); err == nil {
