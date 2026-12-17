@@ -254,7 +254,7 @@ flags (sudo systemctl edit jerboad) and its own token (/etc/jerboa/daemon.env).`
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "%s = %s\n", key.name, key.display(stored))
-			if hint := launchHint(key, runtime.GOOS); hint != "" {
+			if hint := launchHint(key, runtime.GOOS, true); hint != "" {
 				fmt.Fprintln(cmd.ErrOrStderr(), hint)
 			}
 			return nil
@@ -265,13 +265,17 @@ flags (sudo systemctl edit jerboad) and its own token (/etc/jerboa/daemon.env).`
 // launchHint says when a changed setting reaches the daemon. On macOS and
 // Windows jerboa starts the daemon and hands it the [daemon] settings; on
 // Linux the daemon is a systemd service that jerboa never starts, so only
-// the CLI's own use of a setting applies.
-func launchHint(key configKey, goos string) string {
+// the CLI's own use of a setting applies. set is false for config unset.
+func launchHint(key configKey, goos string, set bool) string {
 	if !key.launch {
 		return ""
 	}
 	if goos != "linux" {
 		return "Applies the next time jerboa starts the daemon: jerboa daemon restart"
+	}
+	if key.name == "daemon.token" && !set {
+		return "The CLI no longer sends a token from the config file. The jerboad service keeps its own token " +
+			"(/etc/jerboa/daemon.env): give the CLI that one with JERBOA_AUTH_TOKEN or jerboa config set daemon.token -."
 	}
 	if key.name == "daemon.token" {
 		return "The CLI authenticates with it from now on. The jerboad service keeps its own token " +
@@ -331,7 +335,7 @@ func newConfigUnsetCmd() *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "%s unset\n", key.name)
-			if hint := launchHint(key, runtime.GOOS); hint != "" {
+			if hint := launchHint(key, runtime.GOOS, false); hint != "" {
 				fmt.Fprintln(cmd.ErrOrStderr(), hint)
 			}
 			return nil
