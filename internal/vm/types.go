@@ -397,7 +397,10 @@ type VM struct {
 }
 
 // Done returns a channel that is closed when the VM reaches StateStopped.
+// A restart or snapshot restore renews it under mu: read it there.
 func (v *VM) Done() <-chan struct{} {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
 	return v.done
 }
 

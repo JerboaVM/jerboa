@@ -20,7 +20,7 @@ func TestClientAttachTerminalStatus(t *testing.T) {
 		err  string
 	}{
 		{name: "clean"},
-		{name: "guest failure", err: "HVF guest exit: Exited, code 1"},
+		{name: "guest failure", err: "guest exit: Exited, code 1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ln, err := net.Listen("tcp", "127.0.0.1:0")

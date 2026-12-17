@@ -1,7 +1,9 @@
 package main
 
 import (
+	"io"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -61,4 +63,22 @@ func TestVMStatsResponse_Fields(t *testing.T) {
 	require.Equal(t, "running", s.State)
 	require.InDelta(t, 12.5, s.CPUPct, 1e-9)
 	require.Equal(t, int64(268435456), s.MemBytes)
+}
+
+// An interval under a second is refused before the daemon is asked, not
+// quietly replaced by another.
+func TestStatsCmd_WatchIntervalTooShort(t *testing.T) {
+	for _, iv := range []string{"0s", "-5s", "500ms", "nope"} {
+		cmd := newStatsCmd(ptrStr("/nonexistent/jerboa.sock"), ptrStr("table"))
+		cmd.SetArgs([]string{"-w", "-i", iv, "vm1"})
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		err := cmd.Execute()
+		require.Error(t, err, iv)
+		require.Contains(t, err.Error(), "interval", iv)
+		require.NotContains(t, err.Error(), "connect to daemon", iv)
+	}
+	d, err := parseStatsInterval("1s")
+	require.NoError(t, err)
+	require.Equal(t, time.Second, d)
 }

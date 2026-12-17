@@ -375,3 +375,77 @@ func TestFaults_ProbeTargetPrefersTheGuestAddress(t *testing.T) {
 		})
 	}
 }
+
+// dialTo is a VM dialer that reaches addr whatever the probe asks for, as
+// Spark's user-mode network reaches a published port.
+func dialTo(addr string) func(context.Context, string, string) (net.Conn, error) {
+	return func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, addr)
+	}
+}
+
+// acceptThen listens on loopback and does what to each connection it takes.
+func acceptThen(t *testing.T, what func(net.Conn)) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go what(c)
+		}
+	}()
+	return ln.Addr().String()
+}
+
+// Spark's forwarder accepts the host side of a published port and closes it
+// at once when the guest does not listen: that is a closed port, not a
+// healthy one. A guest that keeps the connection, or greets and leaves, is.
+func TestFaults_HealthTCPThroughAForwarder(t *testing.T) {
+	cases := []struct {
+		name string
+		conn func(net.Conn)
+		want HealthStatus
+	}{
+		{"accepted then closed at once", func(c net.Conn) { _ = c.Close() }, HealthUnhealthy},
+		{"accepted then reset at once", func(c net.Conn) {
+			_ = c.(*net.TCPConn).SetLinger(0)
+			_ = c.Close()
+		}, HealthUnhealthy},
+		{"kept open", func(c net.Conn) { time.Sleep(5 * time.Second); _ = c.Close() }, HealthHealthy},
+		{"greets and closes", func(c net.Conn) { _, _ = c.Write([]byte("220 hello\r\n")); _ = c.Close() }, HealthHealthy},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			v := startingVM()
+			v.healthDial = dialTo(acceptThen(t, tc.conn))
+			NewHealthChecker().probe(newProbe(v, "tcp", "10.0.2.15:5432", 1))
+			assert.Equal(t, tc.want, v.GetHealthStatus())
+		})
+	}
+}
+
+// Through the VM's dialer too, a redirect is the answer (healthy) and is not
+// followed, as the doc says.
+func TestFaults_HealthHTTPRedirectThroughTheGuestDialer(t *testing.T) {
+	var followed atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/redirect", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/status/500", http.StatusFound)
+	})
+	mux.HandleFunc("/status/500", func(w http.ResponseWriter, _ *http.Request) {
+		followed.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	v := startingVM()
+	v.healthDial = dialTo(srv.Listener.Addr().String())
+	NewHealthChecker().probe(newProbe(v, "http", "http://10.0.2.15:8080/redirect", 1))
+	assert.Equal(t, HealthHealthy, v.GetHealthStatus())
+	assert.Zero(t, followed.Load(), "the probe followed the redirect")
+}

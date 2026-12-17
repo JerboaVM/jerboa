@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -441,7 +440,7 @@ func TestFaults_ControlCallsOnVMsThatAreNotRunning(t *testing.T) {
 		func(id string) error { return mgr.Start(ctx, id) },
 		func(id string) error { return mgr.Stop(ctx, id) },
 		func(id string) error { return mgr.Kill(ctx, id) },
-		func(id string) error { return mgr.Signal(ctx, id, syscall.SIGTERM) },
+		func(id string) error { return mgr.Signal(ctx, id, SigTERM) },
 		func(id string) error { return mgr.Remove(ctx, id) },
 	} {
 		require.Error(t, call("no-such-vm"))
@@ -450,8 +449,8 @@ func TestFaults_ControlCallsOnVMsThatAreNotRunning(t *testing.T) {
 	v, err := mgr.Create(ctx, faultCfg(t))
 	require.NoError(t, err)
 	// Never started: there is no process to signal or stop.
-	require.Error(t, mgr.Signal(ctx, v.ID, syscall.SIGTERM))
-	require.Error(t, mgr.Signal(ctx, v.ID, syscall.SIGKILL))
+	require.Error(t, mgr.Signal(ctx, v.ID, SigTERM))
+	require.Error(t, mgr.Signal(ctx, v.ID, SigKILL))
 	require.ErrorIs(t, mgr.Stop(ctx, v.ID), ErrInvalidTransition)
 	require.ErrorIs(t, mgr.Kill(ctx, v.ID), ErrInvalidTransition)
 	assert.Equal(t, StateCreated, v.GetState())
@@ -467,9 +466,10 @@ func TestFaults_SignalAfterTheProcessIsGone(t *testing.T) {
 	waitDone(t, v)
 	requireReaped(t, vmPID(v))
 	// The pid may already belong to someone else: signaling a finished
-	// process must be a no-op, never an error and never a signal sent.
-	require.NoError(t, mgr.Signal(context.Background(), v.ID, syscall.SIGKILL))
-	require.NoError(t, mgr.Signal(context.Background(), v.ID, syscall.SIGTERM))
+	// process must never send a signal. It is an error for the caller, who
+	// asked to signal a program that is no longer there.
+	require.ErrorIs(t, mgr.Signal(context.Background(), v.ID, SigKILL), ErrNotRunning)
+	require.ErrorIs(t, mgr.Signal(context.Background(), v.ID, SigTERM), ErrNotRunning)
 }
 
 func TestFaults_CrashLoopIsBoundedByMaxRetries(t *testing.T) {
@@ -485,12 +485,13 @@ func TestFaults_CrashLoopIsBoundedByMaxRetries(t *testing.T) {
 	begin := time.Now()
 	require.NoError(t, mgr.Start(context.Background(), v.ID))
 
-	// One retry: the replacement takes over the registry entry and, when it
-	// crashes too, the loop ends.
+	// One retry, of the same VM under the same ID (as a container keeps its
+	// ID across restarts) and, when it crashes too, the loop ends.
 	require.Eventually(t, func() bool {
 		vms := store.List()
-		return spawns.n.Load() == 2 && len(vms) == 1 && vms[0].ID != v.ID && vms[0].GetState() == StateStopped
+		return spawns.n.Load() == 2 && len(vms) == 1 && vms[0].GetRestartCount() == 1 && vms[0].GetState() == StateStopped
 	}, 30*time.Second, 10*time.Millisecond)
+	assert.Equal(t, v.ID, store.List()[0].ID, "a restart must keep the VM's ID")
 	assert.GreaterOrEqual(t, time.Since(begin), time.Second, "the first retry must wait out its backoff")
 	last := store.List()[0]
 	assert.Equal(t, 1, last.GetRestartCount())
@@ -704,4 +705,31 @@ func readJSONFile(t *testing.T, path string, into any) {
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(data, into))
+}
+
+// A restart whose start fails before the VM reaches starting (its kernel
+// went away) leaves the VM stopped, not created with nothing to run it.
+func TestFaults_RestartThatFailsBeforeLaunchLeavesTheVMStopped(t *testing.T) {
+	spawns := always("exit:3")
+	store := NewMemoryStore()
+	sink := &countingSink{}
+	mgr := newFakeSparkManager(t, spawns.cmd, WithFCStore(store), WithFCMetrics(sink))
+	cfg := faultCfg(t)
+	cfg.Restart = RestartConfig{Policy: RestartAlways}
+	v, err := mgr.Create(context.Background(), cfg)
+	require.NoError(t, err)
+	require.NoError(t, mgr.Start(context.Background(), v.ID))
+	waitDone(t, v)
+	// Before the restart's backoff (1 s) runs out.
+	require.NoError(t, os.Remove(mgr.kernelImage))
+
+	require.Eventually(t, func() bool { return sink.errs.Load() == 1 }, 30*time.Second, 10*time.Millisecond,
+		"the failed restart was not reported")
+	assert.Equal(t, StateStopped, v.GetState())
+	select {
+	case <-v.Done():
+	default:
+		t.Fatal("a VM left stopped must have its done channel closed")
+	}
+	assert.Equal(t, int32(1), spawns.n.Load(), "nothing was launched for the failed restart")
 }

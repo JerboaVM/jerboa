@@ -25,7 +25,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/AitorConS/jerboa/internal/api"
@@ -1704,27 +1703,10 @@ func portMapsToSpec(pms []vm.PortMap) []api.PortMapSpec {
 	return out
 }
 
-// parseSig converts a signal name ("SIGTERM", "15") to an os.Signal. Names
-// and numbers are the host's: SIGUSR1 is 10 on Linux and 30 on macOS, where
-// 10 is SIGBUS.
-func parseSig(s string) (syscall.Signal, error) {
-	sigMap := map[string]syscall.Signal{
-		"SIGTERM": syscall.SIGTERM,
-		"SIGINT":  syscall.SIGINT,
-		"SIGKILL": syscall.SIGKILL,
-		"SIGHUP":  syscall.SIGHUP,
-		"SIGQUIT": syscall.SIGQUIT,
-		"SIGUSR1": sigUSR1,
-		"SIGUSR2": sigUSR2,
-	}
-	if sig, ok := sigMap[s]; ok {
-		return sig, nil
-	}
-	var n int
-	if _, err := fmt.Sscanf(s, "%d", &n); err != nil {
-		return 0, fmt.Errorf("unknown signal %q", s)
-	}
-	return syscall.Signal(n), nil
+// parseSig reads a signal for the program in a VM: a name ("SIGHUP") or a
+// Linux signal number, which is what the guest uses on every host.
+func parseSig(s string) (vm.GuestSignal, error) {
+	return vm.ParseGuestSignal(s)
 }
 
 func (s *Server) handleAttach(ctx context.Context, params json.RawMessage, conn net.Conn, reqID int64) {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"time"
 
 	"github.com/AitorConS/jerboa/internal/snapshot"
 )
@@ -131,6 +132,44 @@ func (m *FirecrackerManager) claimExact(v *VM, op string) (func(), error) {
 		return nil, fmt.Errorf("%w: %s", ErrVMBusy, opSnapshotRestore)
 	}
 	return release, nil
+}
+
+// beginRestart readies a stopped VM to be started again by its restart
+// policy: it becomes created, with what belongs to one run renewed as
+// beginRestore does. The caller holds the VM's restart claim.
+func (v *VM) beginRestart() error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.State != StateStopped {
+		return fmt.Errorf("%w %s → %s", ErrInvalidTransition, v.State, StateCreated)
+	}
+	v.State = StateCreated
+	v.done = make(chan struct{})
+	v.attachSession = nil
+	v.explicitStop = false
+	v.DaemonRecovered = false
+	v.proc = nil
+	v.pid = 0
+	v.StoppedAt = nil
+	slog.Info("vm state transition", "vm_id", v.ID, "from", StateStopped, "to", StateCreated)
+	return nil
+}
+
+// abandonRestart returns a VM beginRestart made created to stopped, when its
+// start failed before the VM reached starting. False when the start got
+// further: the start's own failure path stopped it already.
+func (v *VM) abandonRestart() bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.State != StateCreated {
+		return false
+	}
+	v.State = StateStopped
+	now := time.Now()
+	v.StoppedAt = &now
+	close(v.done)
+	slog.Info("vm state transition", "vm_id", v.ID, "from", StateCreated, "to", StateStopped)
+	return true
 }
 
 // beginRestore moves a stopped VM to restoring, renewing the done channel the

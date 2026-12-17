@@ -119,12 +119,12 @@ Key flags:
 | `-d, --detach` | Detached mode, default `true` |
 | `--network` | Managed network name, or `none` for no network (Linux): image ports are then not published, with a notice. On Linux, a VM that publishes ports without `--network` joins the [`default` network](#the-default-network), and `--network default` works before that network exists |
 | `--ip` | Static guest IP, requires `--network`; omitted, the daemon allocates one from the network's subnet |
-| `--health-check` | `tcp:PORT` or `http:PORT:/path`. Probed every 10 s with a 3 s timeout; 3 failures in a row mark the VM unhealthy. An HTTP probe is healthy on any 2xx or 3xx status and does not follow redirects: a redirect is the answer |
-| `--restart` | `never`, `on-failure`, `always[:max-retries]` |
+| `--health-check` | `tcp:PORT` or `http:PORT:/path`. Probed every 10 s with a 3 s timeout; 3 failures in a row mark the VM unhealthy. An HTTP probe is healthy on any 2xx or 3xx status and does not follow redirects: a redirect is the answer. A TCP probe of a VM on the user-mode network (no `--network`) goes through the published port, whose host side accepts on its own: the port counts as open when the connection then stays open for 0.3 s or the guest sends something, and as closed when it is closed or reset first |
+| `--restart` | `never`, `on-failure`, `always[:max-retries]`. The VM restarts as itself: same ID, name and console log |
 | `--pull` | When to pull the image from its registry: `missing` (default; only when the daemon does not store it), `always` (pull the tag again first) or `never` (run only a stored image) |
 | `--verify` | Signature verification mode: `off`, `warn`, `enforce`. An image signed with `jerboa sign` is checked against that signature; any other image pulled from a registry is checked against its Sigstore signatures as `jerboa pull --verify` checks them (the policy's rule, the remembered signer, else the registry's record of the publisher), which needs the registry to be reachable. `enforce` refuses an image that passes neither, and pulls a missing image only if it is signed; `warn` runs it with a warning. See [`jerboa verify`](#jerboa-verify-image) |
 | `--cpu-shares` | CPU weight of the VM's Spark process, 1-10000 (0 and larger values are refused). Linux: a cgroup v2 `cpu.weight`; macOS: process priority; Windows: refused |
-| `--memory-max` | Memory limit of the VM's Spark process. Linux: a cgroup v2 `memory.max`; macOS: the VM is stopped when its resident memory exceeds it (checked every 100 ms); Windows: refused |
+| `--memory-max` | Memory limit of the VM's Spark process. Linux: a cgroup v2 `memory.max`; macOS: the VM is stopped when the resident memory of its Spark processes, the guest's memory included, exceeds it (checked every 100 ms); Windows: refused |
 | `--emulate-x86` | Refused: Spark has no x86 emulation (`x86 emulation is not available`). An image runs only on a host of its own architecture |
 | `--disk-iops` | Boot-disk IOPS throttle |
 | `--disk-bps` | Boot-disk throughput throttle |
@@ -183,6 +183,11 @@ of the cause and the fix is printed after the logs. The same detection runs on
 `jerboa run --attach` output. See
 [Troubleshooting]({% link troubleshooting.md %}) for the full catalogue.
 
+The console is kept by the daemon that started the VM. A VM that keeps
+running while the daemon restarts is taken over by the new daemon, but its
+console output, from before the restart and after it, is not available:
+`jerboa logs` says so instead. Stop and run the VM again to see its console.
+
 ### `jerboa inspect <id>`
 
 Return full VM detail as JSON.
@@ -201,7 +206,7 @@ predate it; read again a moment later.
 Flags:
 
 - `-w, --watch`: refresh continuously
-- `-i, --interval`: refresh interval with `--watch` (default `2s`)
+- `-i, --interval`: refresh interval with `--watch` (default `2s`, at least `1s`)
 
 ### `jerboa stop <id>...`
 
@@ -231,14 +236,28 @@ stop the others and fails the command.
 
 ### `jerboa exec <id>`
 
-Send a signal through the daemon.
+Send a signal to the program in a running VM, through the daemon.
 
 Flag:
 
 - `--signal`, default `SIGTERM`
 
-The signal is a name (`SIGTERM`, `SIGINT`, `SIGKILL`, `SIGHUP`, `SIGQUIT`,
-`SIGUSR1`, `SIGUSR2`) or a number as the daemon's host numbers it.
+What happens depends on the signal:
+
+| Signal | Effect |
+|---|---|
+| `SIGTERM`, `SIGINT` | The VM stops in order, as with `jerboa stop`: the program gets `SIGTERM` and a grace period |
+| `SIGKILL` | The VM is killed at once, as with `jerboa kill` |
+| any other (`SIGHUP`, `SIGUSR1`, `SIGUSR2`, `SIGQUIT`, …) | Passed to the program; the VM keeps running whatever the program does with it |
+
+The signal is a name, with or without `SIG` and in any case (`SIGHUP`, `hup`),
+or a number from 1 to 64 as Linux numbers it. The program in the VM sees Linux
+numbers on every host, so `10` is `SIGUSR1` on macOS and Windows too. Any other
+number, and a VM that is not running, is an error.
+
+A signal is passed on only to a kernel that takes it (every Rust kernel image
+does). If the program has not started yet, or exits before the signal arrives,
+the signal is lost; the VMM logs it.
 
 ---
 

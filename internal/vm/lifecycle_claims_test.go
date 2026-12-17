@@ -6,7 +6,6 @@ import (
 	"context"
 	"io"
 	"strings"
-	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -85,8 +84,8 @@ func TestFirecrackerControlRefusedDuringSnapshot(t *testing.T) {
 	require.ErrorIs(t, m.Remove(context.Background(), v.ID), ErrVMBusy)
 	require.ErrorIs(t, m.Stop(context.Background(), v.ID), ErrVMBusy)
 	require.ErrorIs(t, m.Kill(context.Background(), v.ID), ErrVMBusy)
-	require.ErrorIs(t, m.Signal(context.Background(), v.ID, syscall.SIGKILL), ErrVMBusy)
-	require.ErrorIs(t, m.Signal(context.Background(), v.ID, syscall.SIGTERM), ErrVMBusy)
+	require.ErrorIs(t, m.Signal(context.Background(), v.ID, SigKILL), ErrVMBusy)
+	require.ErrorIs(t, m.Signal(context.Background(), v.ID, SigTERM), ErrVMBusy)
 	require.ErrorIs(t, m.Start(context.Background(), v.ID), ErrVMBusy)
 	m.claims.release(v.ID, opSnapshotRestore)
 	require.NoError(t, m.Stop(context.Background(), v.ID), "stopped VM stop stays a no-op")

@@ -5,7 +5,6 @@ package apiserver
 import (
 	"io/fs"
 	"path/filepath"
-	"syscall"
 
 	"golang.org/x/sys/windows"
 )
@@ -33,10 +32,3 @@ func statfsSpace(dir string) (total, free int64) {
 	}
 	return int64(size), int64(avail) //nolint:gosec // disk sizes fit in int64
 }
-
-// Windows has no user signals: these are the Linux numbers, which Spark
-// passes to the guest's program as they are.
-const (
-	sigUSR1 = syscall.Signal(10)
-	sigUSR2 = syscall.Signal(12)
-)

@@ -19,6 +19,13 @@ func newStatsCmd(socketPath *string, outputFmt *string) *cobra.Command {
 		Short: "Show resource usage for a VM",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			var dur time.Duration
+			if watch {
+				var err error
+				if dur, err = parseStatsInterval(interval); err != nil {
+					return err
+				}
+			}
 			client, err := api.Dial(*socketPath)
 			if err != nil {
 				return fmt.Errorf("stats: connect to daemon: %w", err)
@@ -30,13 +37,6 @@ func newStatsCmd(socketPath *string, outputFmt *string) *cobra.Command {
 			}()
 
 			if watch {
-				dur, err := time.ParseDuration(interval)
-				if err != nil {
-					return fmt.Errorf("stats: invalid interval %q: %w", interval, err)
-				}
-				if dur < time.Second {
-					dur = time.Second
-				}
 				return runStatsWatch(cmd, client, args[0], *outputFmt, dur)
 			}
 
@@ -65,8 +65,25 @@ func newStatsCmd(socketPath *string, outputFmt *string) *cobra.Command {
 	}
 
 	cmd.Flags().BoolVarP(&watch, "watch", "w", false, "continuously watch stats")
-	cmd.Flags().StringVarP(&interval, "interval", "i", "2s", "watch interval (e.g. 2s, 5s)")
+	cmd.Flags().StringVarP(&interval, "interval", "i", "2s", "watch interval, at least 1s (e.g. 2s, 5s)")
 	return cmd
+}
+
+// minStatsInterval is the shortest refresh: CPU is measured over the
+// interval, and a shorter one only redraws the same numbers.
+const minStatsInterval = time.Second
+
+// parseStatsInterval reads --interval, refusing what is shorter than
+// minStatsInterval instead of quietly using something else.
+func parseStatsInterval(s string) (time.Duration, error) {
+	dur, err := time.ParseDuration(s)
+	if err != nil {
+		return 0, fmt.Errorf("stats: invalid interval %q: use a duration such as 2s or 1m", s)
+	}
+	if dur < minStatsInterval {
+		return 0, fmt.Errorf("stats: interval %s is too short: the minimum is %s", s, minStatsInterval)
+	}
+	return dur, nil
 }
 
 func runStatsWatch(cmd *cobra.Command, client *api.Client, id, outputFmt string, interval time.Duration) error {

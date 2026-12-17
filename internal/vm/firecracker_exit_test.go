@@ -11,7 +11,7 @@ import (
 func TestRecordFCExitAfterGuestOutput(t *testing.T) {
 	var log, attached bytes.Buffer
 	log.WriteString("fio: Starting 4 threads\n")
-	recordFCExit(&log, &attached, errors.New("HVF guest exit: RSS_LIMIT_EXCEEDED"))
+	recordFCExit(&log, &attached, errors.New("guest exit: RSS_LIMIT_EXCEEDED"))
 	require.Contains(t, log.String(), "fio: Starting 4 threads")
 	require.Contains(t, log.String(), "RSS_LIMIT_EXCEEDED")
 	require.Contains(t, attached.String(), "RSS_LIMIT_EXCEEDED")

@@ -15,10 +15,13 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -69,6 +72,23 @@ func main() {
 	mux.HandleFunc("/resolve", handleResolve)
 	mux.HandleFunc("/dnsflood", handleDNSFlood)
 	mux.HandleFunc("/fetch", handleFetch)
+	// /signals lists the signals the program has received, by number, in
+	// the order they came: what `jerboa exec --signal` passed on.
+	got := watchSignals()
+	mux.HandleFunc("/signals", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, got())
+	})
+	// /mem?mb=N allocates N MiB and keeps it, every page touched: guest
+	// memory the host sees in use.
+	mux.HandleFunc("/mem", handleMem)
+	// /redirect sends the client to a page that fails: a health check that
+	// follows redirects would see the failure.
+	mux.HandleFunc("/redirect", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/fail", http.StatusFound)
+	})
+	mux.HandleFunc("/fail", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	})
 	mux.HandleFunc("/exit", func(w http.ResponseWriter, r *http.Request) {
 		n, _ := strconv.Atoi(r.URL.Query().Get("code"))
 		fmt.Fprintln(w, "bye")
@@ -325,4 +345,50 @@ func handleDNSFlood(w http.ResponseWriter, r *http.Request) {
 		<-done
 	}
 	writeJSON(w, map[string]any{"answered": answered.Load(), "failed": failed.Load()})
+}
+
+// watchSignals records the signals a running program may be sent without
+// it ending, and returns what has been received so far.
+func watchSignals() func() []int {
+	var mu sync.Mutex
+	got := []int{}
+	ch := make(chan os.Signal, 16)
+	signal.Notify(ch, syscall.SIGHUP, syscall.SIGUSR1, syscall.SIGUSR2, syscall.SIGWINCH)
+	go func() {
+		for sig := range ch {
+			n := int(sig.(syscall.Signal))
+			fmt.Printf("PROBE_SIGNAL %d\n", n)
+			mu.Lock()
+			got = append(got, n)
+			mu.Unlock()
+		}
+	}()
+	return func() []int {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]int(nil), got...)
+	}
+}
+
+var (
+	heldMu sync.Mutex
+	held   [][]byte
+)
+
+func handleMem(w http.ResponseWriter, r *http.Request) {
+	mb, err := strconv.Atoi(r.URL.Query().Get("mb"))
+	if err != nil || mb < 1 || mb > 4096 {
+		http.Error(w, "mb must be 1-4096", http.StatusBadRequest)
+		return
+	}
+	heldMu.Lock()
+	defer heldMu.Unlock()
+	for i := 0; i < mb; i++ {
+		b := make([]byte, 1<<20)
+		for j := 0; j < len(b); j += 4096 {
+			b[j] = 1
+		}
+		held = append(held, b)
+	}
+	fmt.Fprintf(w, "holding %d MiB\n", len(held))
 }

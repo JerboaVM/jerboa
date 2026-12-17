@@ -82,31 +82,62 @@ func TestManager_Kill_NoProcess(t *testing.T) {
 	require.NoError(t, v.transition(StateStopped))
 }
 
+// A signal other than KILL, TERM or INT is passed to the program through
+// the VMM's API, named after the resolved ID, and the VM keeps running.
 func TestManager_Signal(t *testing.T) {
 	mgr := fakeManager(t, true)
+	var gotPath string
+	var got GuestSignal
+	mgr.signalAPI = func(_ context.Context, path string, sig GuestSignal) error {
+		gotPath, got = path, sig
+		return nil
+	}
 	v, err := mgr.Create(context.Background(), faultCfg(t))
 	require.NoError(t, err)
 	require.NoError(t, mgr.Start(context.Background(), v.ID))
-	err = mgr.Signal(context.Background(), v.ID, syscall.Signal(10))
+	require.NoError(t, mgr.Signal(context.Background(), v.ID[:8], SigHUP))
+	require.Equal(t, SigHUP, got)
+	require.Equal(t, mgr.shutdownPath(v.ID), gotPath)
+	require.Equal(t, StateRunning, v.GetState(), "a passed-on signal must not stop the VM")
+	require.NoError(t, mgr.Stop(context.Background(), v.ID))
+	<-v.Done()
+}
+
+// A signal the VMM refuses (no guest to take it) is an error for the caller.
+func TestManager_Signal_RefusedByVMM(t *testing.T) {
+	mgr := fakeManager(t, true)
+	mgr.signalAPI = func(context.Context, string, GuestSignal) error {
+		return errors.New("HVF /actions: HTTP 409")
+	}
+	v, err := mgr.Create(context.Background(), faultCfg(t))
 	require.NoError(t, err)
+	require.NoError(t, mgr.Start(context.Background(), v.ID))
+	err = mgr.Signal(context.Background(), v.ID, SigUSR1)
+	require.ErrorContains(t, err, "send SIGUSR1")
+	require.Equal(t, StateRunning, v.GetState())
 	require.NoError(t, mgr.Stop(context.Background(), v.ID))
 	<-v.Done()
 }
 
 func TestManager_Signal_NotFound(t *testing.T) {
 	mgr := fakeManager(t, false)
-	err := mgr.Signal(context.Background(), "nonexistent", syscall.SIGTERM)
+	err := mgr.Signal(context.Background(), "nonexistent", SigTERM)
 	require.Error(t, err)
 }
 
-func TestManager_Signal_NoProcess(t *testing.T) {
+// A VM that is not running has no program to signal: every signal is an
+// error, and nothing reaches the VMM.
+func TestManager_Signal_NotRunning(t *testing.T) {
 	mgr := fakeManager(t, false)
+	mgr.signalAPI = func(context.Context, string, GuestSignal) error {
+		t.Fatal("no signal may reach the VMM of a VM that is not running")
+		return nil
+	}
 	v, err := mgr.Create(context.Background(), faultCfg(t))
 	require.NoError(t, err)
-	// Spark is stopped through its API, so a signal to a VM that never
-	// started is a stop of a VM that is not running.
-	err = mgr.Signal(context.Background(), v.ID, syscall.SIGTERM)
-	require.ErrorIs(t, err, ErrInvalidTransition)
+	for _, sig := range []GuestSignal{SigTERM, SigKILL, SigHUP} {
+		require.ErrorIs(t, mgr.Signal(context.Background(), v.ID, sig), ErrNotRunning)
+	}
 }
 
 func TestManager_Stop_NotFound(t *testing.T) {
@@ -186,16 +217,16 @@ func TestMockManager_Kill_NotFound(t *testing.T) {
 
 func TestMockManager_Signal(t *testing.T) {
 	m := NewMockManager()
-	err := m.Signal(context.Background(), "any", syscall.SIGTERM)
+	err := m.Signal(context.Background(), "any", SigTERM)
 	require.NoError(t, err)
 }
 
 func TestMockManager_Signal_CustomFn(t *testing.T) {
 	m := NewMockManager()
-	m.SignalFn = func(_ context.Context, _ string, _ os.Signal) error {
+	m.SignalFn = func(_ context.Context, _ string, _ GuestSignal) error {
 		return errors.New("signal failed")
 	}
-	err := m.Signal(context.Background(), "vm1", syscall.SIGTERM)
+	err := m.Signal(context.Background(), "vm1", SigTERM)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "signal failed")
 }
@@ -341,4 +372,26 @@ func TestOsProcess_Kill_NilProcess(t *testing.T) {
 func TestOsProcess_Signal_NilProcess(t *testing.T) {
 	o := &osProcess{p: nil}
 	require.Panics(t, func() { _ = o.signal(syscall.SIGTERM) })
+}
+
+// A stopped VM shows no health: the last answer of its probe is not current.
+func TestManager_StoppedVMHasNoHealth(t *testing.T) {
+	for _, explicit := range []bool{true, false} {
+		mgr := newFakeSparkManager(t, fakeVMM("block"))
+		v, err := mgr.Create(context.Background(), faultCfg(t))
+		require.NoError(t, err)
+		require.NoError(t, mgr.Start(context.Background(), v.ID))
+		v.SetHealthStatus(HealthHealthy)
+		if explicit {
+			require.NoError(t, mgr.Stop(context.Background(), v.ID))
+		} else {
+			v.mu.RLock()
+			proc := v.proc
+			v.mu.RUnlock()
+			require.NoError(t, proc.kill()) // the VMM crashes
+		}
+		<-v.Done()
+		require.Eventually(t, func() bool { return v.GetHealthStatus() == "" }, 5*time.Second, 10*time.Millisecond,
+			"explicit stop %v: health %q", explicit, v.GetHealthStatus())
+	}
 }
