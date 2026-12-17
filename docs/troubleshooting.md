@@ -546,7 +546,7 @@ caller owns.
 **Fix**: build or pull the image and run it by name
 (`jerboa build . --name app`, then `jerboa run app:latest`).
 
-### `spark boot failed: ... Address already in use` / `publish ports: listen on published tcp address ...`
+### `host port ... is already in use by another VM or program` / `publish ports: listen on published tcp address ...`
 
 A port given with `-p` (or an image's `[run] ports`) is already taken on the
 host, by another VM or another program. The VM does not start. A VM on a
@@ -554,7 +554,8 @@ named network has its ports opened by the daemon, which fails with
 `publish ports: listen on published tcp address 0.0.0.0:8080: ...`; a VM
 with its own network on macOS and Windows has them opened by Spark, which
 does not start the guest until it has every one, so the daemon reports
-`spark boot failed: ... Address already in use`.
+`the guest did not boot: host port 127.0.0.1:8080/tcp is already in use by
+another VM or program`.
 
 **Fix**: publish another host port (`-p 8081:80`), or stop what holds it
 (`jerboa ps`, then `jerboa stop`; `ss -ltnp` on Linux, `lsof -iTCP:8080
