@@ -380,7 +380,7 @@ func (s *Store) PlanRemove(ref string) (Removal, error) {
 
 func (s *Store) planRemove(refs map[string]string, ref string) (Removal, error) {
 	sha, ok := refs[ref]
-	if !ok && !strings.Contains(ref, ":") {
+	if !ok && !hasTag(ref) {
 		// Bare name without tag → try :latest (mirrors Resolve behavior).
 		sha, ok = refs[ref+":latest"]
 		if ok {
@@ -412,6 +412,12 @@ func (s *Store) planRemove(refs map[string]string, ref string) (Removal, error) 
 		}
 	}
 	return r, nil
+}
+
+// hasTag reports whether ref names a tag: a ':' after its last '/'. The
+// ':' of a registry's port (registry.example.com:8443/a/b) is not one.
+func hasTag(ref string) bool {
+	return strings.LastIndex(ref, ":") > strings.LastIndex(ref, "/")
 }
 
 // Remove removes the ref from the index. Deletes the image dir if no refs remain.
@@ -471,7 +477,7 @@ func (s *Store) resolveRefName(ref string) (string, string, error) {
 		return sha, ref, nil
 	}
 	// Bare name without tag → try :latest.
-	if !strings.Contains(ref, ":") {
+	if !hasTag(ref) {
 		if sha, ok := refs[ref+":latest"]; ok {
 			return sha, ref + ":latest", nil
 		}

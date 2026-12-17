@@ -63,6 +63,31 @@ func TestImageRemoveRefusesOnlyWhatAVMUses(t *testing.T) {
 	require.Error(t, e2.rmi("app:v2"), "the last tag takes the disk the VM runs")
 }
 
+// A VM run by name records the disk's digest as its reference and the name
+// apart (ImageName), as handleRun does: removing that name is refused while
+// another tag keeps the disk, and another tag can still go.
+func TestImageRemoveRefusesTheTagAVMWasRunBy(t *testing.T) {
+	e := newFaultEnv(t)
+	m := putRemoveTestImage(t, e, "jerboa/nginx", "1.31.8", "nginx disk")
+	_, err := e.imgs.Tag("jerboa/nginx:1.31.8", "ngx", "t")
+	require.NoError(t, err)
+	_, err = e.mgr.Create(context.Background(), vm.Config{ImagePath: "/tmp/a.img", ImageRef: m.DiskDigest, ImageName: "ngx:t", Memory: "128M", Name: "tagged"})
+	require.NoError(t, err)
+	require.ErrorContains(t, e.rmi("ngx:t"), "in use by VM tagged")
+	require.NoError(t, e.rmi("jerboa/nginx:1.31.8"), "a tag the VM was not run by, of a disk another tag keeps")
+
+	// A bare name is the :latest the VM was run by.
+	e2 := newFaultEnv(t)
+	m2 := putRemoveTestImage(t, e2, "app", "latest", "app disk")
+	_, err = e2.imgs.Tag("app:latest", "app", "v2")
+	require.NoError(t, err)
+	_, err = e2.mgr.Create(context.Background(), vm.Config{ImagePath: "/tmp/a.img", ImageRef: m2.DiskDigest, ImageName: "app", Memory: "128M", Name: "web"})
+	require.NoError(t, err)
+	require.ErrorContains(t, e2.rmi("app:latest"), "in use by VM web")
+	require.ErrorContains(t, e2.rmi("app"), "in use by VM web")
+	require.NoError(t, e2.rmi("app:v2"))
+}
+
 // A digest prefix that names more than one image says so, not "not found".
 func TestImageRemoveAmbiguousPrefix(t *testing.T) {
 	e := newFaultEnv(t)
