@@ -215,21 +215,31 @@ func TestFaults_SparkSecurityPolicy(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 		return path
 	}
-	requireRefused(t, validate(t, append(sock, "--spark-security", filepath.Join(t.TempDir(), "absent.json"))...),
-		"read the Spark security policy")
+	absent := filepath.Join(t.TempDir(), "absent.json")
+	requireRefused(t, validate(t, append(sock, "--spark-security", absent)...),
+		"jerboad: --spark-security "+absent+": read the policy file")
+	// The flag takes a path, not the policy itself.
+	requireRefused(t, validate(t, append(sock, "--spark-security", `{"version": 1}`)...), "takes the path of a policy file")
 	for name, content := range map[string]string{
 		"empty":     "",
 		"truncated": `{"egress": [{"cidr": "0.0.0.0/0"`,
 		"yaml":      "egress:\n  - cidr: 0.0.0.0/0\n",
 		"binary":    "\x00\x01\xff",
-		"two docs":  `{} {}`,
+		"notjson":   "notjson",
 	} {
 		t.Run(name, func(t *testing.T) {
 			// A policy that does not parse must not fall back to the default
 			// one, which is more permissive than what the operator intended.
-			requireRefused(t, validate(t, append(sock, "--spark-security", policy(content))...), "must be valid JSON")
+			// The error names the flag and the file, like every other one.
+			path := policy(content)
+			err := validate(t, append(sock, "--spark-security", path)...)
+			requireRefused(t, err, "jerboad: --spark-security "+path+": ")
+			assert.Contains(t, err.Error(), "not valid JSON")
 		})
 	}
+	t.Run("two docs", func(t *testing.T) {
+		requireRefused(t, validate(t, append(sock, "--spark-security", policy(`{} {}`))...), "more than one JSON value")
+	})
 	// Valid JSON that does not say what the operator meant: a misspelled or
 	// unknown field would be dropped and guests would run under another
 	// policy, so it stops startup with the field named.
@@ -240,9 +250,21 @@ func TestFaults_SparkSecurityPolicy(t *testing.T) {
 		"mode":           {`{"version": 1, "mode": "open"}`, `mode "open" is not supported`},
 		"bad egress":     {`{"version": 1, "egress": [{"protocol": "icmp", "address": "203.0.113.10", "port": 1}]}`, "egress[0]"},
 		"bad dns":        {`{"version": 1, "dns": {"address": "dns.example", "port": 53}}`, "dns must name one IPv4 address"},
+		// Types are named as the file spells them, without the daemon's Go
+		// names (fcHostPolicy, uint16, []vm.nativeFCListener).
+		"negative port":  {`{"version": 1, "egress": [{"protocol": "tcp", "address": "203.0.113.10", "port": -1}]}`, "egress[0].port must be a whole number from 0 to 65535, got number -1"},
+		"egress object":  {`{"version": 1, "egress": {"protocol": "tcp"}}`, "egress must be a list, got object"},
+		"version string": {`{"version": "1"}`, "version must be a whole number, got string"},
+		"not an object":  {`[1, 2]`, "the policy must be a JSON object, got array"},
+		// listeners come from published ports, even an empty list.
+		"empty listeners": {`{"version": 1, "listeners": []}`, "listeners are not accepted"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			requireRefused(t, validate(t, append(sock, "--spark-security", policy(c.content))...), c.want)
+			err := validate(t, append(sock, "--spark-security", policy(c.content))...)
+			requireRefused(t, err, c.want)
+			for _, goName := range []string{"fcHostPolicy", "uint16", "nativeFCListener", "vm."} {
+				assert.NotContains(t, err.Error(), goName)
+			}
 		})
 	}
 	for name, content := range map[string]string{
