@@ -52,6 +52,10 @@ func main() {
 	}
 }
 
+// enterDaemonCgroup moves the daemon into its cgroup leaf; tests, which serve
+// from the test binary, replace it so the test process is never moved.
+var enterDaemonCgroup = vm.EnterDaemonCgroup
+
 func newRootCmd() *cobra.Command {
 	var (
 		hostFlag       string
@@ -302,6 +306,9 @@ func serve(ctx context.Context, endpoint, authToken, obsToken, storePath, vmStor
 	if err := checkKernel(jerboaKernel); err != nil {
 		return err
 	}
+	// Before anything is launched: a Spark started from the daemon's own
+	// cgroup would keep it from ever creating per-VM cgroups (Linux only).
+	enterDaemonCgroup()
 
 	vmStore, err := newVMStore(vmStoreType, vmsDir())
 	if err != nil {

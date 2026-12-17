@@ -30,7 +30,11 @@ import (
 //
 // cgroup v2 lets a cgroup either hold processes or enable controllers for its
 // children, not both, so the daemon moves into the leaf before it enables cpu
-// and memory in <root>/cgroup.subtree_control.
+// and memory in <root>/cgroup.subtree_control. It does so as it starts
+// (EnterDaemonCgroup), before it launches any Spark: Spark's sandbox enables
+// the cpu and pids controllers in the cgroup it is born in, and when that is
+// <root> while the daemon still lives there, <root> turns "domain threaded",
+// <root>/daemon "domain invalid", and no process can ever move into it again.
 const (
 	cgroupDaemonLeaf = "daemon"
 	cgroupVMPrefix   = "vm-"
@@ -152,20 +156,78 @@ func parseProcSelfCgroup(data []byte) (string, error) {
 	return "", errors.New("no cgroup v2 entry (0::) in /proc/self/cgroup; the host uses cgroup v1 only")
 }
 
+// EnterDaemonCgroup moves jerboad into the daemon leaf of its delegated
+// cgroup. jerboad calls it once at start, before it launches any process. A
+// daemon with no delegated cgroup (cgroup v1, the top-level cgroup, or one it
+// may not write) stays where it is and runs as before: only VMs that ask for
+// limits need the tree, and they fail with what to do about it.
+func EnterDaemonCgroup() { hostCgroups.enterLeaf(os.Getpid()) }
+
+// enterLeaf moves pid, the daemon itself, into <root>/daemon. Only the daemon
+// moves: other processes that share its cgroup (a shell, when it was started
+// from one) are left alone until a VM asks for limits, as before.
+func (t *cgroupTree) enterLeaf(pid int) {
+	if !t.available() {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	own, err := t.own()
+	if err != nil {
+		slog.Debug("cgroup: daemon stays in its cgroup", "err", err)
+		return
+	}
+	root, err := t.root()
+	if err != nil {
+		slog.Debug("cgroup: daemon stays in its cgroup", "err", err)
+		return
+	}
+	leaf := filepath.Join(root, cgroupDaemonLeaf)
+	if filepath.Join(t.mount, filepath.FromSlash(own)) == leaf {
+		return
+	}
+	created := true
+	if err := os.Mkdir(leaf, 0o755); err != nil {
+		if !errors.Is(err, os.ErrExist) {
+			// Not delegated: the usual case for a daemon run from a login
+			// shell. Limits say what to do when a VM asks for them.
+			slog.Debug("cgroup: daemon stays in its cgroup", "cgroup", root, "err", err)
+			return
+		}
+		created = false
+	}
+	if err := t.movePID(leaf, strconv.Itoa(pid)); err != nil {
+		slog.Warn("cgroup: cannot move the daemon into its leaf; VMs with --cpu-shares or --memory-max may fail to start",
+			"cgroup", leaf, "err", err)
+		if created {
+			if rmErr := t.rmdir(leaf); rmErr != nil {
+				slog.Debug("cgroup: remove unused daemon leaf", "cgroup", leaf, "err", rmErr)
+			}
+		}
+		return
+	}
+	slog.Info("cgroup: daemon moved into its leaf", "cgroup", leaf)
+}
+
 func (t *cgroupTree) available() bool {
 	_, err := os.Stat(filepath.Join(t.mount, "cgroup.controllers"))
 	return err == nil
+}
+
+// own returns the daemon's own cgroup v2 path, relative to the mount.
+func (t *cgroupTree) own() (string, error) {
+	data, err := os.ReadFile(t.selfCgroup)
+	if err != nil {
+		return "", fmt.Errorf("read own cgroup: %w", err)
+	}
+	return parseProcSelfCgroup(data)
 }
 
 // root returns the absolute directory of the delegated subtree. A daemon that
 // was started from inside an earlier daemon's leaf (a restart within the same
 // scope) uses that leaf's parent, so the tree does not nest on every restart.
 func (t *cgroupTree) root() (string, error) {
-	data, err := os.ReadFile(t.selfCgroup)
-	if err != nil {
-		return "", fmt.Errorf("read own cgroup: %w", err)
-	}
-	rel, err := parseProcSelfCgroup(data)
+	rel, err := t.own()
 	if err != nil {
 		return "", err
 	}
@@ -217,14 +279,17 @@ func (t *cgroupTree) prepare(controllers []string) (string, error) {
 		return "", notDelegated(root, missing, fmt.Errorf("available: %q", strings.TrimSpace(string(have))))
 	}
 	if !t.leafReady {
-		if err := t.moveIntoLeaf(root); err != nil {
+		moved, err := t.moveIntoLeaf(root)
+		if err != nil {
 			if isPermission(err) {
 				return "", notDelegated(root, controllers, err)
 			}
 			return "", err
 		}
 		t.leafReady = true
-		slog.Info("cgroup: daemon moved into its leaf", "cgroup", filepath.Join(root, cgroupDaemonLeaf))
+		if moved > 0 {
+			slog.Info("cgroup: processes moved into the daemon leaf", "cgroup", filepath.Join(root, cgroupDaemonLeaf), "count", moved)
+		}
 	}
 	enable := make([]string, len(controllers))
 	for i, c := range controllers {
@@ -239,26 +304,31 @@ func (t *cgroupTree) prepare(controllers []string) (string, error) {
 	return root, nil
 }
 
-func (t *cgroupTree) moveIntoLeaf(root string) error {
+// moveIntoLeaf moves every process of root into the daemon leaf and returns
+// how many it moved: none when the daemon entered the leaf as it started and
+// nothing else shares its cgroup.
+func (t *cgroupTree) moveIntoLeaf(root string) (int, error) {
 	leaf := filepath.Join(root, cgroupDaemonLeaf)
 	if err := os.Mkdir(leaf, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
-		return fmt.Errorf("create daemon cgroup %s: %w", leaf, err)
+		return 0, fmt.Errorf("create daemon cgroup %s: %w", leaf, err)
 	}
+	moved := 0
 	for range cgroupMoveAttempts {
 		pids, err := readCgroupProcs(root)
 		if err != nil {
-			return err
+			return moved, err
 		}
 		if len(pids) == 0 {
-			return nil
+			return moved, nil
 		}
 		for _, pid := range pids {
 			if err := t.movePID(leaf, pid); err != nil {
-				return err
+				return moved, err
 			}
+			moved++
 		}
 	}
-	return fmt.Errorf("move processes of %s into %s: processes keep appearing", root, leaf)
+	return moved, fmt.Errorf("move processes of %s into %s: processes keep appearing", root, leaf)
 }
 
 func readCgroupProcs(dir string) ([]string, error) {
@@ -414,8 +484,7 @@ func (t *cgroupTree) removeDir(dir string) error {
 // supervisor): nothing would ever stop them otherwise. A cgroup that still
 // holds processes but whose VM the store does not know is left alone with a
 // warning, and an empty one is removed. It only reads the tree and removes VM
-// cgroups: the daemon moves into its leaf the first time a VM asks for
-// limits.
+// cgroups: the daemon moved into its leaf as it started.
 func (t *cgroupTree) restore(known map[string]*VM) {
 	if !t.available() {
 		return

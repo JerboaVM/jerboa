@@ -732,6 +732,16 @@ memory`, or start a daemon by hand under
 `systemd-run --user -p Delegate=yes jerboad ...`. Or run without
 `--cpu-shares` and `--memory-max`.
 
+### `apply resource limits: move pid ... into .../daemon: ... operation not supported` (Linux)
+
+Daemons before 0.1.2 moved into their `daemon` cgroup only when the first
+VM asked for a limit. A VM started before that (one with a published port,
+for example) left the service's cgroup unable to hold child cgroups, and
+every limit failed until the daemon restarted.
+
+**Fix**: upgrade, and restart the service once (`sudo systemctl restart
+jerboad`). The daemon now enters its `daemon` cgroup as it starts.
+
 ### `host CPU weight and memory limits are not supported on Windows`
 
 `--cpu-shares` and `--memory-max` have no counterpart for Spark on Windows.

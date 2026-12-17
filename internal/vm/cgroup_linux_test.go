@@ -482,3 +482,64 @@ func TestCgroupPrepareLimits_StartsCommandInCgroup(t *testing.T) {
 	require.Equal(t, f.dir("/svc/vm-abc"), dir)
 	require.Equal(t, f.dir("/svc/vm-abc"), v.cgroupMgr.path)
 }
+
+// The daemon moves itself, and only itself, into its leaf as it starts. A
+// Spark it launches afterwards is born in the leaf, so whatever Spark's
+// sandbox does to the cgroup it is born in never reaches <root>, and the
+// first VM that asks for limits still gets them.
+func TestCgroupEnterLeaf_MovesOnlyTheDaemonAtStart(t *testing.T) {
+	svc := "/system.slice/jerboad.service"
+	f := newFakeCgroups(t, svc, "cpu memory pids", "100", "555")
+	f.tree.enterLeaf(100)
+	require.Equal(t, []string{"100"}, strings.Fields(f.read(t, svc+"/daemon", "cgroup.procs")))
+	require.Equal(t, []string{"555"}, strings.Fields(f.read(t, svc, "cgroup.procs")), "other processes are not moved at start")
+	require.Empty(t, f.read(t, svc, "cgroup.subtree_control"), "no controller is enabled before a VM asks")
+
+	// A restarted daemon that finds itself in the leaf does nothing.
+	require.NoError(t, os.WriteFile(f.tree.selfCgroup, []byte("0::"+svc+"/daemon\n"), 0o644))
+	f.tree.enterLeaf(100)
+	require.NoDirExists(t, f.dir(svc+"/daemon/daemon"))
+
+	_, err := f.apply("abc", 4242, CgroupLimit{MemoryMax: 200 << 20, CPUShares: 50})
+	require.NoError(t, err)
+	require.Equal(t, "209715200", f.read(t, svc+"/vm-abc", "memory.max"))
+	require.Equal(t, "50", f.read(t, svc+"/vm-abc", "cpu.weight"))
+	require.Empty(t, f.read(t, svc, "cgroup.procs"))
+	require.ElementsMatch(t, []string{"100", "555"}, strings.Fields(f.read(t, svc+"/daemon", "cgroup.procs")))
+}
+
+// Without a delegated cgroup the daemon starts as it always did: nothing is
+// created or moved, and nothing fails.
+func TestCgroupEnterLeaf_WithoutDelegationLeavesTheDaemonAlone(t *testing.T) {
+	t.Run("top-level cgroup", func(t *testing.T) {
+		f := newFakeCgroups(t, "/svc", "cpu memory", "100")
+		require.NoError(t, os.WriteFile(f.tree.selfCgroup, []byte("0::/\n"), 0o644))
+		f.tree.enterLeaf(100)
+		require.NoDirExists(t, f.dir("/daemon"))
+	})
+	t.Run("cgroup v1", func(t *testing.T) {
+		f := newFakeCgroups(t, "/svc", "cpu memory", "100")
+		require.NoError(t, os.WriteFile(f.tree.selfCgroup, []byte("4:memory:/svc\n"), 0o644))
+		f.tree.enterLeaf(100)
+		require.NoDirExists(t, f.dir("/svc/daemon"))
+	})
+	t.Run("not writable", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root ignores directory permissions")
+		}
+		f := newFakeCgroups(t, "/user.slice/user-1000.slice/session-3.scope", "pids", "100")
+		dir := f.dir("/user.slice/user-1000.slice/session-3.scope")
+		require.NoError(t, os.Chmod(dir, 0o555))
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+		f.tree.enterLeaf(100)
+		require.NoDirExists(t, filepath.Join(dir, "daemon"))
+		require.Equal(t, "100", f.read(t, "/user.slice/user-1000.slice/session-3.scope", "cgroup.procs"))
+	})
+	t.Run("move refused", func(t *testing.T) {
+		f := newFakeCgroups(t, "/svc", "cpu memory", "100")
+		f.failWrite["cgroup.procs"] = syscall.EOPNOTSUPP
+		f.tree.enterLeaf(100)
+		require.NoDirExists(t, f.dir("/svc/daemon"), "a leaf the daemon could not enter is removed")
+		require.Equal(t, "100", f.read(t, "/svc", "cgroup.procs"))
+	})
+}

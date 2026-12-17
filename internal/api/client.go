@@ -142,6 +142,25 @@ func DialWithToken(endpoint, token string) (*Client, error) {
 		if err == nil {
 			return c, nil
 		}
+		if errors.Is(err, errDaemonTakesNoToken) {
+			if network == "unix" {
+				// A token only guards a TCP endpoint, which any local
+				// process can reach. Who may use a Unix socket is decided
+				// by its file permissions, and a daemon serving one
+				// without a token admits every client that can open it:
+				// a token in the environment for another daemon must not
+				// lock the user out of this one.
+				if derr := conn.SetDeadline(time.Time{}); derr != nil {
+					_ = conn.Close()
+					return nil, fmt.Errorf("clear handshake deadline: %w", derr)
+				}
+				c.token = ""
+				return c, nil
+			}
+			_ = conn.Close()
+			return nil, fmt.Errorf("the daemon at %s takes no token, and this client has one (JERBOA_AUTH_TOKEN or daemon.token): "+
+				"start the daemon with the same token (--auth-token-file), or unset the client's token to use it without authentication", endpoint)
+		}
 		_ = conn.Close()
 		// A busy daemon has every handshake slot of this peer taken, often
 		// by connections that are about to finish or time out; on Windows
@@ -182,6 +201,11 @@ func sendAuth(enc *json.Encoder, dec *json.Decoder, token string) error {
 		var rpcErr *authError
 		if errors.As(err, &rpcErr) && rpcErr.code == authRequiredCode {
 			return fmt.Errorf("%w (a daemon this old does not support challenge authentication; update jerboad)", err)
+		}
+		// A daemon without a token has no handshake: it answers the
+		// challenge as the unknown method it is, and serves the connection.
+		if errors.As(err, &rpcErr) && rpcErr.code == methodNotFoundCode {
+			return errDaemonTakesNoToken
 		}
 		return err
 	}
@@ -234,6 +258,14 @@ func authCall(enc *json.Encoder, dec *json.Decoder, id int64, method string, par
 // authRequiredCode is the daemon's answer to a call made before
 // authentication, or to a failed proof.
 const authRequiredCode = -32001
+
+// methodNotFoundCode is the JSON-RPC answer to a method the daemon does not
+// serve; a daemon without a token gives it to Auth.Challenge.
+const methodNotFoundCode = -32601
+
+// errDaemonTakesNoToken is a handshake answered by a daemon that runs
+// without a token.
+var errDaemonTakesNoToken = errors.New("the daemon takes no token")
 
 // authError is the daemon's refusal of a handshake call.
 type authError struct {

@@ -51,6 +51,13 @@ Authentication token resolution:
 1. `JERBOA_AUTH_TOKEN`
 2. `[daemon] token` in `~/.jerboa/config.toml`
 
+A daemon that serves a Unix socket without a token admits every client that
+can open the socket, whose permissions decide who may use it: a client that
+has a token (for another daemon, say) uses it without authenticating. A
+daemon on a TCP endpoint without a token (`--insecure`) is refused by a client
+that has one, which says so: the token is what proves the endpoint is your
+daemon. Unset the token, or give the daemon the same one.
+
 `JERBOA_RELEASE_BASE` replaces the release origin (`https://releases.jerboa.dev`)
 that `jerboa version` reads, for a mirror or a staging
 origin. Manifests from it must still carry the release signature.
@@ -137,10 +144,13 @@ Notes:
   `vm-<id>` below the cgroup `jerboad` runs in, which must be delegated to it
   with the controllers asked for: the service `install.sh` writes has
   `Delegate=cpu memory`, and a daemon started by hand can run under
-  `systemd-run --user -p Delegate=yes jerboad ...`. The daemon moves itself
-  into the child cgroup `daemon` the first time a VM asks for a limit, as
-  cgroup v2 requires. Without delegation the run fails and says which
-  controllers are missing; it never starts the VM without its limits.
+  `systemd-run --user -p Delegate=yes jerboad ...`. When its cgroup is
+  delegated, the daemon moves itself into the child cgroup `daemon` as it
+  starts, before it launches any VM, as cgroup v2 requires: the delegated
+  cgroup then holds only `daemon` and the `vm-<id>` cgroups. A daemon without
+  a delegated cgroup starts as usual and runs VMs; only a run with a limit
+  fails, saying which controllers are missing. It never starts the VM
+  without its limits.
 - `--attach` requests an opt-in framed `VM.Attach` stream: console bytes remain
   separate from a terminal result, so a failed VM makes the CLI exit nonzero.
   Older daemons still send raw console bytes and cannot report terminal status
