@@ -211,7 +211,10 @@ including what the guest printed while no daemon ran), a line saying when it
 took the VM over, and what the guest prints afterwards. A VM that ended while
 no daemon ran shows what it printed last. VMs started by Jerboa 0.1.2 or
 earlier sent their console to the daemon that started them: after a restart
-`jerboa logs` says their console is not available.
+`jerboa logs` says their console is not available. The daemon keeps that file
+small (it empties it past 8 MiB once read); while no daemon runs, nothing
+does, so a guest that prints without pause makes it grow until the daemon is
+started again.
 
 When the program ends because the VM was stopped (`jerboa stop`, with or
 without `--force`), the console ends with `[jerboa] stopped on request`. The

@@ -32,7 +32,10 @@ func consolePath(id string) string {
 // read all of it and it holds more than consoleFileMax bytes, the daemon
 // empties it, and the VMM's next write starts it again. What the daemon read
 // is in the VM's log, which keeps the last vmLogMaxBytes. A daemon that
-// takes a VM over reads at most the last vmLogMaxBytes of the file.
+// takes a VM over reads at most the last vmLogMaxBytes of the file. While no
+// daemon runs nothing empties the file: a guest that prints without pause
+// grows it until a daemon starts again. Only the VMM could bound it itself
+// (a limit on the size of the files it writes would bound its disks too).
 // Variables so tests can shorten them.
 var (
 	consoleFileMax  int64 = 8 << 20
