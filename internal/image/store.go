@@ -564,8 +564,8 @@ func (s *Store) SetRecipe(ref, digest string) error {
 	return nil
 }
 
-// ErrNoSBOM reports that an image has no stored SBOM: it was pulled, or
-// built before images recorded one.
+// ErrNoSBOM reports that an image has no stored SBOM: it was pulled
+// unsigned, or pulled or built before images kept one.
 var ErrNoSBOM = errors.New("image has no SBOM")
 
 // ErrNotFound is the error for a reference the store holds no image for.

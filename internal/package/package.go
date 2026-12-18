@@ -183,14 +183,14 @@ func (s *Store) Download(pkg Package) error {
 
 	archivePath := filepath.Join(dir, "files.tar.gz")
 	if _, err := os.Stat(archivePath); err == nil {
-		slog.Info("package already downloaded", "name", pkg.Name, "version", pkg.Version)
+		slog.Debug("package already downloaded", "name", pkg.Name, "version", pkg.Version)
 		return nil
 	}
 	if err := pkg.checkSource(); err != nil {
 		return err
 	}
 
-	slog.Info("downloading package", "name", pkg.Name, "version", pkg.Version)
+	slog.Debug("downloading package", "name", pkg.Name, "version", pkg.Version)
 
 	// A package archive can be hundreds of MiB (e.g. a language runtime), so it
 	// is streamed with no total deadline; the stall watchdog aborts only a dead
@@ -217,7 +217,7 @@ func (s *Store) Download(pkg Package) error {
 		return fmt.Errorf("package download: %w", err)
 	}
 
-	slog.Info("package downloaded", "name", pkg.Name, "version", pkg.Version, "size_mb", fmt.Sprintf("%.1f", float64(size)/(1<<20)))
+	slog.Debug("package downloaded", "name", pkg.Name, "version", pkg.Version, "size_mb", fmt.Sprintf("%.1f", float64(size)/(1<<20)))
 	return nil
 }
 
@@ -760,7 +760,7 @@ func (s *Store) CreateFromFiles(name, version string, files []File, description,
 		return fmt.Errorf("pkg create meta: %w", err)
 	}
 
-	slog.Info("package created", "name", name, "version", version, "sha256", sha, "content_digest", content, "size", size)
+	slog.Debug("package created", "name", name, "version", version, "sha256", sha, "content_digest", content, "size", size)
 	return nil
 }
 
@@ -948,7 +948,7 @@ func (s *Store) Push(name, version string, indexURL string) error {
 		return fmt.Errorf("pkg push: HTTP %d: %s", resp.StatusCode, errorBodyText(respBody))
 	}
 
-	slog.Info("package pushed", "name", name, "version", version, "url", indexURL)
+	slog.Debug("package pushed", "name", name, "version", version, "url", indexURL)
 	return nil
 }
 
@@ -997,7 +997,7 @@ func InspectDockerImage(image string) (*DockerImageConfig, error) {
 	out, err := dockerInspectConfig(image)
 	if err != nil {
 		// The image may simply not be pulled yet; docker inspect does not pull.
-		if pullErr := exec.Command("docker", "pull", image).Run(); pullErr != nil { //nolint:noctx // interactive CLI call
+		if pullErr := runDocker("pull", image); pullErr != nil {
 			return nil, fmt.Errorf("docker inspect %s: %w (docker pull also failed: %w)", image, err, pullErr)
 		}
 		out, err = dockerInspectConfig(image)

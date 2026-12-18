@@ -105,3 +105,30 @@ func TestImageRemoveAmbiguousPrefix(t *testing.T) {
 	require.ErrorContains(t, err, "more than one image")
 	require.NotContains(t, err.Error(), "not found")
 }
+
+// rmi checks that no VM uses the image and removes it in one step: a run
+// that holds resourceMu (as handleRun does while it resolves the image and
+// registers its VM) finishes first, and rmi then refuses.
+func TestImageRemoveWaitsForARunInProgress(t *testing.T) {
+	e := newFaultEnv(t)
+	putRemoveTestImage(t, e, "app", "v1", "app disk")
+
+	e.s.resourceMu.Lock()
+	done := make(chan error, 1)
+	go func() { done <- e.rmi("app:v1") }()
+	// rmi must not finish while the run holds the lock. Without the lock it
+	// would remove the image the run is about to register a VM on.
+	select {
+	case err := <-done:
+		e.s.resourceMu.Unlock()
+		t.Fatalf("rmi finished while a run was in progress: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	_, err := e.mgr.Create(context.Background(), vm.Config{ImagePath: "/tmp/a.img", ImageRef: "app:v1", Memory: "128M", Name: "web"})
+	e.s.resourceMu.Unlock()
+	require.NoError(t, err)
+
+	require.ErrorContains(t, <-done, "in use by VM web")
+	_, _, err = e.imgs.Resolve("app:v1")
+	require.NoError(t, err, "the image the VM runs is still there")
+}
