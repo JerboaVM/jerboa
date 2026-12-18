@@ -173,11 +173,34 @@ func TestValidateVMName(t *testing.T) {
 	require.EqualError(t, ValidateVMName("my vm"), `invalid name "my vm": use letters, digits and _.- , starting with a letter or digit`)
 }
 
+// A name given now must be lowercase; one stored before is still valid.
+func TestValidateNewImageName(t *testing.T) {
+	require.NoError(t, ValidateLocalImageName("MyImage", "latest"))
+	for _, bad := range []string{"MyImage", "acme/Web", "LOCALHOST:5000/a/b"} {
+		err := ValidateNewImageName(bad, "latest")
+		require.ErrorContains(t, err, "use lowercase letters", bad)
+	}
+	require.ErrorContains(t, ValidateNewImageName("MyImage", "latest"), "(myimage)")
+	require.NoError(t, ValidateNewImageName("my-image", "V1"), "a tag may hold capitals")
+	require.Error(t, ValidateNewImageName("web", "bad tag"))
+}
+
 func TestValidateLocalImageName(t *testing.T) {
 	for _, ok := range [][2]string{{"web", "latest"}, {"aitorcons/web", "v1.2"}, {"localhost:5000/a/b", ""}, {"pkg-load", "1_0"}} {
 		require.NoError(t, ValidateLocalImageName(ok[0], ok[1]), ok)
 	}
 	for _, bad := range [][2]string{{"Bad Tag", "latest"}, {"", "latest"}, {"web\t", "latest"}, {"a@b", "latest"}, {"web", "bad tag"}, {"web", "-x"}, {"web", strings.Repeat("t", 129)}} {
 		require.Error(t, ValidateLocalImageName(bad[0], bad[1]), bad)
+	}
+}
+
+func TestCheckEnvName(t *testing.T) {
+	for _, ok := range []string{"A", "_x", "DB_PASSWORD", "a1"} {
+		require.NoError(t, CheckEnvName(ok), ok)
+	}
+	for _, bad := range []string{"", "1A", "api-key", "A B", "A=B", "é"} {
+		err := CheckEnvName(bad)
+		require.ErrorContains(t, err, "is not valid: use letters, digits and _", bad)
+		require.NotContains(t, err.Error(), "Env[", "no internal field names")
 	}
 }

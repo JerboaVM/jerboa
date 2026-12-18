@@ -218,7 +218,7 @@ func localName(target string) (string, string, error) {
 	if i := strings.LastIndex(target, ":"); i > 0 {
 		name, tag = target[:i], target[i+1:]
 	}
-	if err := naming.ValidateLocalImageName(name, tag); err != nil {
+	if err := naming.ValidateNewImageName(name, tag); err != nil {
 		return "", "", err
 	}
 	return name, tag, nil

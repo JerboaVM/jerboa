@@ -332,6 +332,13 @@ func TestNativeSparkUnsupportedConfigs(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) { cfg := base; change(&cfg); require.Error(t, m.validateFCPlatform(cfg)) })
 	}
+	// The bounds are said in the terms of jerboa run, without the VMM's name.
+	cfg := base
+	cfg.CPUs = 9
+	err := m.validateFCPlatform(cfg)
+	require.ErrorContains(t, err, "a VM on this host takes 1-")
+	require.ErrorContains(t, err, "(--cpus, --memory)")
+	require.NotContains(t, err.Error(), "Spark")
 }
 
 // Opt-in integration test for the Jerboa fixture described in docs/macos-spark.md.

@@ -918,12 +918,12 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 		if p.IPAddress == "" {
 			ip, aerr := s.netStore.AllocateIP(p.NetworkName)
 			if aerr != nil {
-				return nil, &api.RPCError{Code: -32000, Message: "allocate ip: " + aerr.Error()}
+				return nil, &api.RPCError{Code: -32000, Message: aerr.Error()}
 			}
 			p.IPAddress = ip.String()
 			assignedIP = p.IPAddress
 		} else if rerr := s.netStore.ReserveIP(p.NetworkName, p.IPAddress); rerr != nil {
-			return nil, &api.RPCError{Code: -32000, Message: "reserve ip: " + rerr.Error()}
+			return nil, &api.RPCError{Code: -32000, Message: rerr.Error()}
 		} else {
 			assignedIP = p.IPAddress
 		}

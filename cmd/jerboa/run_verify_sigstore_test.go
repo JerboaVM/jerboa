@@ -171,6 +171,19 @@ func TestRunVerifyChecksSigstoreSignaturesOfPulledImages(t *testing.T) {
 		fdRequireCleanFailure(t, res, "the daemon holds recipe")
 		assert.Zero(t, d.count("VM.Run"))
 	})
+	t.Run("a registry that does not answer is named", func(t *testing.T) {
+		// A pulled image tagged here under a registry that is not running
+		// (jerboa tag ... localhost:5000/...): its signatures are looked up
+		// there, and the error says so instead of a bare dial error.
+		moved := signed
+		ref, err := naming.ParseImageReference("127.0.0.1:1/alice/web:v1")
+		require.NoError(t, err)
+		moved.ref = ref
+		d := storedDaemon(t, moved, signed.disk)
+		res := fdRun(t, d.endpoint, "run", "--pull", "never", "--verify", "enforce", ref.String())
+		fdRequireCleanFailure(t, res, "verify", "the registry 127.0.0.1:1 did not answer", "jerboa sign")
+		assert.Zero(t, d.count("VM.Run"))
+	})
 	t.Run("a local image without a recipe has no signature", func(t *testing.T) {
 		d := fdNew(t).
 			on("Image.Get", fdOK(api.ImageManifestResult{Name: "alice/web", Tag: "local", DiskDigest: signed.disk})).

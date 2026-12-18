@@ -74,8 +74,12 @@ func (s *Server) resolveTemplates(ctx context.Context, disk string, env []string
 	if err != nil {
 		return nil, &api.RPCError{Code: -32000, Message: err.Error()}
 	}
+	// An image that declares no variables at all is configured through its
+	// program's environment only: every variable of the run is meant for it,
+	// and there is nothing to warn about. Only an image that does declare
+	// some has a variable that may have been meant for its configuration.
 	var notices []string
-	if read {
+	if read && img != nil {
 		notices = undeclaredEnvNotices(img, env)
 	}
 	if img == nil {
@@ -111,10 +115,8 @@ func undeclaredEnvNotices(img *imageconfig.Image, env []string) []string {
 			continue
 		}
 		seen[k] = true
-		if img != nil {
-			if _, declared := img.Spec.Vars[k]; declared {
-				continue
-			}
+		if _, declared := img.Spec.Vars[k]; declared {
+			continue
 		}
 		names = append(names, k)
 	}
@@ -122,12 +124,9 @@ func undeclaredEnvNotices(img *imageconfig.Image, env []string) []string {
 		return nil
 	}
 	list := strings.Join(names, ", ")
-	reach, them, they := "reach", "them", "they"
+	reach, they := "reach", "they"
 	if len(names) == 1 {
-		reach, them, they = "reaches", "it", "it"
-	}
-	if img == nil {
-		return []string{fmt.Sprintf("the image declares no configuration variables ([templates] or [init]), so %s %s only the program's environment: no configuration file or database is set from %s", list, reach, them)}
+		reach, they = "reaches", "it"
 	}
 	return []string{fmt.Sprintf("the image does not declare %s: %s %s only the program's environment, not the image's configuration files or database initialization", list, they, reach)}
 }

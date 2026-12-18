@@ -334,8 +334,9 @@ A variable the image does not declare (as a template variable, a secret or
 one its `[init]` reads) is still passed to the program, as Docker passes
 the environment, and `jerboa run` and `jerboa compose up` print a notice
 naming it: it configures nothing in the image unless the program reads it
-from its environment. An image with no `[templates]` and no `[init]` says
-so in the notice. `jerboa inspect` hides the value of every variable whose
+from its environment. An image with no `[templates]` and no `[init]` is
+configured through its environment only, and its runs print no notice.
+`jerboa inspect` hides the value of every variable whose
 name says it is a credential, declared or not. The name is split into words
 at `_`, `-`, `.` and camelCase (`dbPassword` is `DB` and `PASSWORD`) and the
 words are compared whole:

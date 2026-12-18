@@ -99,6 +99,14 @@ func newRunCmd(socketPath *string) *cobra.Command {
 				return fmt.Errorf("run: --cpu-shares %d is out of range: want 1-%d", cpuShares, maxCPUShares)
 			}
 
+			// Refused here, before the daemon is asked for anything.
+			var restartSpec api.RestartSpec
+			if restart != "" {
+				if restartSpec, err = parseRestartPolicy(restart); err != nil {
+					return fmt.Errorf("run: %w", err)
+				}
+			}
+
 			env, err := buildEnv(envs, envFile)
 			if err != nil {
 				return fmt.Errorf("run: %w", err)
@@ -221,11 +229,7 @@ func newRunCmd(socketPath *string) *cobra.Command {
 				params.HealthCheck = &hc
 			}
 			if restart != "" {
-				rp, err := parseRestartPolicy(restart)
-				if err != nil {
-					return fmt.Errorf("run: %w", err)
-				}
-				params.Restart = &rp
+				params.Restart = &restartSpec
 			}
 			params.PortMaps = portMaps
 
@@ -321,7 +325,7 @@ func newRunCmd(socketPath *string) *cobra.Command {
 	cmd.Flags().StringVar(&network, "network", "", "network name to attach (managed by 'jerboa network'), or \"none\" for no network; on Linux a VM that publishes ports without one joins the \"default\" network, created on first use")
 	cmd.Flags().BoolVar(&emulateX86, "emulate-x86", false, "emulate an x86 image (not available: Spark runs only guests of the host's architecture)")
 	cmd.Flags().StringVar(&healthCheck, "health-check", "", "health check: tcp:PORT or http:PORT:/path")
-	cmd.Flags().StringVar(&restart, "restart", "", "restart policy: never, on-failure, always[:max-retries]")
+	cmd.Flags().StringVar(&restart, "restart", "", "restart policy: never, on-failure[:max-retries] or always[:max-retries]")
 	cmd.Flags().StringVar(&verify, "verify", "off", "image signature verification: off, warn, enforce (a jerboa sign signature, else the Sigstore signatures of a pulled image, checked as jerboa pull --verify checks them)")
 	cmd.Flags().StringVar(&pullPolicy, "pull", pullMissing, "pull the image from its registry: missing (when it is not stored here), always, or never")
 	cmd.Flags().Uint64Var(&cpuShares, "cpu-shares", 0, "CPU weight (1-10000; Linux cgroup, macOS scheduler priority)")
@@ -415,6 +419,9 @@ func buildEnv(envFlags []string, envFile string) ([]string, error) {
 			}
 			return nil, fmt.Errorf("env-file %s line %d: variable name %q contains whitespace (want KEY=VALUE)%s", envFile, n, key, hint)
 		}
+		if err := naming.CheckEnvName(key); err != nil {
+			return nil, fmt.Errorf("env-file %s line %d: %w", envFile, n, err)
+		}
 		result = append(result, line)
 	}
 	if err := scanner.Err(); err != nil {
@@ -423,20 +430,25 @@ func buildEnv(envFlags []string, envFile string) ([]string, error) {
 	return checkEnvUTF8(mergeEnv(fromHostEnv(append(result, envFlags...))))
 }
 
-// checkEnvUTF8 refuses a variable that is not valid UTF-8 before it is sent:
+// checkEnvUTF8 refuses a variable whose name a VM cannot take, or that is
+// not valid UTF-8, before it is sent:
 // the request to the daemon is JSON, which would replace the invalid bytes
 // with U+FFFD and start the VM with a value the user never gave. The error
 // names the variable, never the value: it may be a secret.
 func checkEnvUTF8(env []string) ([]string, error) {
 	for _, kv := range env {
-		if utf8.ValidString(kv) {
-			continue
-		}
 		key, _, _ := strings.Cut(kv, "=")
 		if !utf8.ValidString(key) {
 			return nil, fmt.Errorf("an environment variable name is not valid UTF-8 (%q)", strings.ToValidUTF8(key, "?"))
 		}
-		return nil, fmt.Errorf("environment variable %s: its value is not valid UTF-8", key)
+		// The daemon refuses the name too; here it is refused before
+		// anything is asked of it.
+		if err := naming.CheckEnvName(key); err != nil {
+			return nil, err
+		}
+		if !utf8.ValidString(kv) {
+			return nil, fmt.Errorf("environment variable %s: its value is not valid UTF-8", key)
+		}
 	}
 	return env, nil
 }
@@ -611,9 +623,38 @@ func verifyPulledSignature(cmd *cobra.Command, endpoint, imageRef, digest string
 		return fmt.Errorf("the recipe of %s names disk %s, not %s", imageRef, r.DiskDigest, digest)
 	}
 	if _, err := signingStore().VerifyStored(cmd.Context(), ref, m.Recipe); err != nil {
+		if unreachable(err) {
+			// Most often a name given here (jerboa tag) that points at a
+			// registry that is not running: the signatures are looked up
+			// where the name points, not where the image came from.
+			return fmt.Errorf("the registry %s did not answer, so the signatures of %s cannot be checked: "+
+				"they are looked up at the registry its name points to; run it by the name it was pulled as, "+
+				"or sign it here with jerboa sign (%v)", ref.Registry, imageRef, rootCause(err))
+		}
 		return err
 	}
 	return nil
+}
+
+// unreachable reports whether err is a failure to reach a server at all
+// (refused, no route, a name that does not resolve, a dial timeout), not an
+// answer from it.
+func unreachable(err error) bool {
+	var op *net.OpError
+	var dns *net.DNSError
+	return errors.As(err, &op) || errors.As(err, &dns)
+}
+
+// rootCause is the innermost error of a chain: "connection refused" rather
+// than every layer that wrapped it.
+func rootCause(err error) error {
+	for {
+		next := errors.Unwrap(err)
+		if next == nil {
+			return err
+		}
+		err = next
+	}
 }
 
 // parseByteSize parses a binary byte size such as "512M", "1G", "10MB" or

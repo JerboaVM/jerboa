@@ -157,7 +157,7 @@ func (s *Server) checkRestoreNetwork(v *vm.VM) error {
 	// The reservation belongs to the VM, not to the restore: a stopped VM
 	// normally still holds it. Re-reserve if it was released.
 	if err := s.netStore.ReserveIP(c.NetworkName, c.IPAddress); err != nil && !errors.Is(err, network.ErrIPAlreadyAllocated) {
-		return fmt.Errorf("reserve ip: %w", err)
+		return err // ReserveIP names the step
 	}
 	return nil
 }

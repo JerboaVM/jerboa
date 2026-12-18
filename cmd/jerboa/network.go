@@ -100,21 +100,23 @@ func newNetworkInspectCmd(socketPath *string) *cobra.Command {
 
 func newNetworkRemoveCmd(socketPath *string) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:     "rm <name>",
-		Short:   "Remove a network",
-		Args:    cobra.ExactArgs(1),
+		Use:     "rm <name>...",
+		Short:   "Remove one or more networks",
+		Args:    cobra.MinimumNArgs(1),
 		Aliases: []string{"remove"},
-		RunE: func(_ *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := api.Dial(*socketPath)
 			if err != nil {
 				return fmt.Errorf("network rm: connect to daemon: %w", err)
 			}
 			defer client.Close()
-			if err := client.NetworkRemove(context.Background(), args[0]); err != nil {
-				return fmt.Errorf("network rm: %w", err)
-			}
-			fmt.Println("removed", args[0])
-			return nil
+			return eachNamed(cmd, "network rm", "networks", args, func(name string) error {
+				if err := client.NetworkRemove(cmd.Context(), name); err != nil {
+					return err
+				}
+				fmt.Fprintln(cmd.OutOrStdout(), "removed", termField(name))
+				return nil
+			})
 		},
 	}
 	return cmd

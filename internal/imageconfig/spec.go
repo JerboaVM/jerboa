@@ -20,9 +20,11 @@ package imageconfig
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path"
 	"regexp"
+	"regexp/syntax"
 	"slices"
 	"sort"
 	"strconv"
@@ -254,10 +256,21 @@ func ValidateName(name string) error {
 // compilePattern compiles a variable's pattern, anchored: it matches the
 // whole value. RE2 runs in time linear in the value, whatever the pattern,
 // which comes from an image.
+//
+// The pattern is first compiled as the author wrote it, so that an error
+// quotes their pattern, not the anchored one; and so that a pattern which is
+// only valid once wrapped ("a)|(b") is refused rather than read as another.
 func compilePattern(p string) (*regexp.Regexp, error) {
+	if _, err := regexp.Compile(p); err != nil {
+		var syn *syntax.Error
+		if errors.As(err, &syn) {
+			return nil, fmt.Errorf("%s does not compile: %s in %s", quotePattern(p), syn.Code, quotePattern(syn.Expr))
+		}
+		return nil, fmt.Errorf("%s does not compile: %w", quotePattern(p), err)
+	}
 	re, err := regexp.Compile(`^(?:` + p + `)$`)
 	if err != nil {
-		return nil, fmt.Errorf("compile: %w", err)
+		return nil, fmt.Errorf("%s does not compile: %w", quotePattern(p), err)
 	}
 	return re, nil
 }

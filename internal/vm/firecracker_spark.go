@@ -127,6 +127,23 @@ func describeVMMFault(raw json.RawMessage) string {
 	return fault.Message
 }
 
+// guestExitError says how a guest that did not exit cleanly ended, in the
+// user's terms: the program's exit code, or the VM's failure and its reason.
+func guestExitError(state string, code int, lastError json.RawMessage) error {
+	reason := describeVMMFault(lastError)
+	known := reason != "no reason given"
+	switch {
+	case state == "Exited" && known:
+		return fmt.Errorf("the program exited with code %d: %s", code, reason)
+	case state == "Exited":
+		return fmt.Errorf("the program exited with code %d", code)
+	case code >= 0:
+		return fmt.Errorf("the VM failed (exit code %d): %s", code, reason)
+	default:
+		return fmt.Errorf("the VM failed: %s", reason)
+	}
+}
+
 // nativeFCShutdown requests the fork's guest-visible VirtIO power button and
 // asks its supervisor to terminate a non-cooperative VMM after a bounded grace
 // period. The outer manager retains its own kill fallback as a second bound.
@@ -394,7 +411,7 @@ func waitFCProcess(cmd *exec.Cmd, exit *fcExit, socket string, countVMMs func(in
 				if s.ExitCode != nil {
 					code = *s.ExitCode
 				}
-				guestErr = fmt.Errorf("guest exit: %s, code %d (%s)", s.State, code, describeVMMFault(s.LastError))
+				guestErr = guestExitError(s.State, code, s.LastError)
 			}
 			// The guest is gone; the supervisor is not. Quit lets it remove its
 			// socket and workspace, which Windows cannot ask of it with a
@@ -535,7 +552,7 @@ func (m *FirecrackerManager) validateFCPlatform(cfg Config) error {
 	// The bounds are the VMM's, not Jerboa's: a newer VMM raises them alone.
 	caps := m.fcCapabilities()
 	if cfg.CPUs > caps.MaxVCPUs || mem < caps.MemoryMiB[0] || mem > caps.MemoryMiB[1] {
-		return fmt.Errorf("a Spark VM needs 1-%d CPUs and %d-%d MiB RAM", caps.MaxVCPUs, caps.MemoryMiB[0], caps.MemoryMiB[1])
+		return fmt.Errorf("a VM on this host takes 1-%d CPUs and %d-%d MiB of memory (--cpus, --memory)", caps.MaxVCPUs, caps.MemoryMiB[0], caps.MemoryMiB[1])
 	}
 	if len(cfg.Volumes) > caps.MaxDrives-1 {
 		return fmt.Errorf("a Spark VM supports at most %d volumes plus the root disk", caps.MaxDrives-1)

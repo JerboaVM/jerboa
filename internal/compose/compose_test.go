@@ -291,7 +291,7 @@ volumes:
     size: badsize
 `)
 	_, err := compose.Parse(data)
-	require.ErrorContains(t, err, "invalid size")
+	require.EqualError(t, err, `compose: volume "data": invalid size "badsize"`, "the size is named once")
 }
 
 func TestParse_InvalidVolumeSpec(t *testing.T) {
