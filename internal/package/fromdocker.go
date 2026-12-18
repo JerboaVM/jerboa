@@ -671,7 +671,7 @@ func runDocker(args ...string) error {
 	if err != nil {
 		text := strings.TrimSpace(string(out))
 		if text == "" {
-			return err
+			return fmt.Errorf("docker %s: %w", args[0], err)
 		}
 		return fmt.Errorf("%w: %s%s", err, text, dockerDaemonHint(text))
 	}
