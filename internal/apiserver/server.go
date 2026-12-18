@@ -593,7 +593,7 @@ func (s *Server) dispatch(ctx context.Context, req *api.Request, conn net.Conn, 
 	case "VM.Inspect":
 		return s.handleInspect(req.Params)
 	case "VM.Attach":
-		s.handleAttach(ctx, req.Params, conn, req.ID)
+		s.handleAttach(ctx, req.Params, conn, dec, req.ID)
 		return attachHandled, nil
 	case "Daemon.Shutdown":
 		return s.handleDaemonShutdown()
@@ -1730,7 +1730,7 @@ func parseSig(s string) (vm.GuestSignal, error) {
 	return vm.ParseGuestSignal(s)
 }
 
-func (s *Server) handleAttach(ctx context.Context, params json.RawMessage, conn net.Conn, reqID int64) {
+func (s *Server) handleAttach(ctx context.Context, params json.RawMessage, conn net.Conn, dec *json.Decoder, reqID int64) {
 	var p api.AttachParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: "invalid params: " + err.Error()})
@@ -1755,9 +1755,35 @@ func (s *Server) handleAttach(ctx context.Context, params json.RawMessage, conn 
 	if p.Framed {
 		resp.Result = json.RawMessage(`{"framed":true}`)
 	}
+	// The client says nothing more after its request: the connection
+	// ending is how a client that went away (Ctrl-C, a kill, a closed pipe)
+	// is noticed even while the guest prints nothing.
+	left := sync.OnceFunc(func() {
+		if p.StopOnLeave {
+			s.attachClientLeft(ctx, v, session)
+		}
+	})
+	ended := make(chan struct{})
+	defer close(ended)
 	if err := json.NewEncoder(conn).Encode(resp); err != nil {
+		left()
 		return
 	}
+	var rest io.Reader = conn
+	if dec != nil {
+		rest = io.MultiReader(dec.Buffered(), conn)
+	}
+	go func() {
+		// Anything a client sends is ignored; only the end matters. Once
+		// this handler has returned, the connection is closed by the
+		// server itself, which is not a client leaving.
+		_, _ = io.Copy(io.Discard, rest)
+		select {
+		case <-ended:
+		default:
+			left()
+		}
+	}()
 
 	var output io.Writer = conn
 	var frames io.WriteCloser
@@ -1770,6 +1796,7 @@ func (s *Server) handleAttach(ctx context.Context, params json.RawMessage, conn 
 		n, readErr := reader.Read(buf)
 		if n > 0 {
 			if _, writeErr := output.Write(buf[:n]); writeErr != nil {
+				left()
 				return
 			}
 		}
@@ -1793,6 +1820,37 @@ func (s *Server) handleAttach(ctx context.Context, params json.RawMessage, conn 
 		default:
 		}
 	}
+}
+
+// attachClientLeft handles the owner of a VM, the attach of a run --attach
+// --rm (AttachParams.StopOnLeave), that went away before its VM ended. The
+// VM belongs to that client, as a foreground container does: it is stopped
+// (the guest is asked to power down, and killed after the usual grace), and
+// --rm then removes it once this attach has finished. A VM without --rm goes
+// on running, and so does any VM a client that only watches it (jerboa's
+// agent, an older CLI) leaves. A daemon that is shutting down closes the
+// connection itself, which is not a client leaving. It reports whether it
+// stops the VM.
+func (s *Server) attachClientLeft(ctx context.Context, v *vm.VM, session *vm.AttachSession) bool {
+	if ctx.Err() != nil || !v.Cfg.AutoRemove {
+		return false
+	}
+	select {
+	case <-session.Done:
+		return false
+	default:
+	}
+	slog.Info("the attached client of a run --rm VM went away: stopping the VM", "vm_id", v.ID)
+	go func() {
+		if err := s.mgr.Stop(ctx, v.ID); err != nil {
+			slog.Warn("stop vm whose attached client went away", "vm_id", v.ID, "err", err)
+			return
+		}
+		if s.collectors != nil {
+			s.collectors.VMStopsTotal.Inc()
+		}
+	}()
+	return true
 }
 
 // portsJoinDefaultNetwork is whether a VM that publishes ports without naming
