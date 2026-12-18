@@ -32,16 +32,24 @@ func consolePath(id string) string {
 // read all of it and it holds more than consoleFileMax bytes, the daemon
 // empties it, and the VMM's next write starts it again. What the daemon read
 // is in the VM's log, which keeps the last vmLogMaxBytes. A daemon that
-// takes a VM over reads at most the last vmLogMaxBytes of the file. While no
-// daemon runs nothing empties the file: a guest that prints without pause
-// grows it until a daemon starts again. Only the VMM could bound it itself
-// (a limit on the size of the files it writes would bound its disks too).
+// takes a VM over reads at most the last vmLogMaxBytes of the file.
+//
+// While no daemon runs, Spark 0.3.1 and later bound the file themselves
+// (16 MiB by default): when it is past the bound and nobody holds a lock on
+// it, Spark rewrites it as a line "spark: console: dropped the oldest N
+// bytes" followed by its last quarter. The daemon holds a shared lock on
+// its own handle while it follows the file (shareConsole), so Spark leaves
+// alone a file someone reads. Spark 0.3.0 does not bound it: a guest that
+// prints without pause while no daemon runs grows it until a daemon starts
+// again. Spark does not bound it on Windows either.
+//
 // Variables so tests can shorten them.
 var (
 	consoleFileMax  int64 = 8 << 20
 	consolePollMin        = 10 * time.Millisecond
 	consolePollMax        = 100 * time.Millisecond
 	consoleReadSize       = 32 << 10
+	consoleLockWait       = 5 * time.Second
 )
 
 // consoleLaunch is a console file opened for a VMM about to be launched.
@@ -51,10 +59,13 @@ type consoleLaunch struct {
 	r    *os.File // the daemon's handle, read and emptied
 }
 
-// openConsole creates (or empties) the console file of VM id.
+// openConsole creates (or empties) the console file of VM id. The VMM's
+// handle can be read as well as written: confined, Spark cannot open the
+// path again, and reads the tail it keeps, when it bounds the file, through
+// that handle.
 func openConsole(id string) (*consoleLaunch, error) {
 	path := consolePath(id)
-	w, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|os.O_APPEND, 0o600)
+	w, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_TRUNC|os.O_APPEND, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("console file: %w", err)
 	}
@@ -63,6 +74,10 @@ func openConsole(id string) (*consoleLaunch, error) {
 		_ = w.Close()
 		_ = os.Remove(path)
 		return nil, fmt.Errorf("console file: %w", err)
+	}
+	// No VMM has the file yet: nothing else holds a lock on it.
+	if !shareConsole(r, 0) {
+		slog.Debug("vm: console file not locked for reading", "path", path)
 	}
 	return &consoleLaunch{path: path, w: w, r: r}, nil
 }
@@ -124,6 +139,11 @@ func openConsoleTail(id string) (*os.File, int64, bool) {
 		}
 		return nil, 0, false
 	}
+	// Before its size is taken: a Spark that is rewriting the file to bound
+	// it holds it until it is done.
+	if !shareConsole(r, consoleLockWait) {
+		slog.Debug("vm: console file not locked for reading", "vm_id", id, "path", path)
+	}
 	fi, err := r.Stat()
 	if err != nil || !fi.Mode().IsRegular() {
 		_ = r.Close()
@@ -177,8 +197,19 @@ func (t *consoleTail) run() {
 }
 
 // drain copies the file from where it was read to its end, and returns how
-// much it copied.
+// much it copied. A file shorter than what was read of it was rewritten by
+// Spark to bound it, which happens only while the daemon holds no lock on
+// it: it is read again from its start, the line saying what Spark dropped
+// first. A rewrite that leaves the file longer than what was read cannot be
+// told from new output: a part of it is skipped, but nothing is shown twice.
 func (t *consoleTail) drain(buf []byte) int64 {
+	if fi, err := t.f.Stat(); err == nil && fi.Size() < t.offset {
+		if _, err := t.f.Seek(0, io.SeekStart); err != nil {
+			slog.Debug("vm: rewind rewritten console file", "path", t.path, "err", err)
+			return 0
+		}
+		t.offset = 0
+	}
 	var total int64
 	for {
 		n, err := t.f.Read(buf)

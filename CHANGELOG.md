@@ -29,6 +29,12 @@ upgraded in place: their history is in the git history of this file.
   the grace period, and `--rm` then removes the VM. Before, the VM went on
   running until someone stopped it. Without `--rm`, leaving an attach still
   leaves the VM running.
+- **Ready for Spark bounding the console file.** The daemon holds a shared
+  lock on a console file while it follows it, opens the VMM's end so that it
+  can be read too, and reads a file again from its start when Spark has
+  rewritten it. With Spark 0.3.1, a console that grows while no daemon runs
+  is cut to its last 4 MiB past 16 MiB, after a line saying how much was
+  dropped; Spark 0.3.0 keeps working as before.
 
 - **Image names given now must be lowercase**, as registries require:
   `jerboa build --name MyImage` and `jerboa tag web MyImage:latest` are refused
