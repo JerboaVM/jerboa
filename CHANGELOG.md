@@ -21,6 +21,11 @@ upgraded in place: their history is in the git history of this file.
 
 ### Changed
 
+- **Spark 0.3.1.** The release ships Spark 0.3.1 (`spark.lock`), which bounds
+  a VM's console file while no daemon reads it (16 MiB, then its last 4 MiB),
+  no longer prints `link down` when a requested stop closes a VM's network,
+  ends a VM whose network is lost, and removes the temporary directories of
+  VMs that were killed.
 - **`jerboa run --attach --rm` stops its VM when the command goes away.**
   Ctrl-C or SIGTERM now asks the daemon to stop the VM (a second Ctrl-C
   leaves at once), and a command that dies without a word (killed, its

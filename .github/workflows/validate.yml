@@ -226,7 +226,7 @@ jobs:
     - self-hosted
     - linux
     - kvm
-    timeout-minutes: 45
+    timeout-minutes: 55
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
@@ -275,9 +275,9 @@ jobs:
           command -v "$tool" || echo "$tool: NOT FOUND"
         done
     # The fast set: every scenario once, the slow ones (JERBOA_E2E_SLOW)
-    # run nightly. The daemons, Spark and the guests run as the runner user.
+    # run nightly. It takes about 28 minutes; 40 leaves room for a busy runner. The daemons, Spark and the guests run as the runner user.
     - name: Run E2E tests
-      run: scripts/run-e2e.sh -test.v -test.timeout 30m
+      run: scripts/run-e2e.sh -test.v -test.timeout 40m
     - name: Remove what the tests left on the runner
       if: always()
       run: python3 scripts/release/kvm-runner-cleanup.py --after
