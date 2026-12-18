@@ -282,7 +282,10 @@ def main():
         assert 'invalid snapshot name' in cli('snapshot', 'create', 'client', '../escape', ok=False)
         slirp_port = free_port()
         cli('run', 'snapfix:latest', '--name', 'slirp', '-p', f'127.0.0.1:{slirp_port}:8080')
-        assert 'UNSUPPORTED_CAPABILITY' in cli('snapshot', 'create', 'slirp', 'slirp-snap', ok=False)
+        # The CLI refuses it from inspect before the guest is paused; the
+        # daemon refuses it too (UNSUPPORTED_CAPABILITY) for older clients.
+        err = cli('snapshot', 'create', 'slirp', 'slirp-snap', ok=False)
+        assert 'named Jerboa network' in err and 'Capturing' not in err, err
         cli('stop', 'slirp')
         cli('rm', 'slirp')
         record('create_rejects_duplicate_invalid_name_and_slirp')
@@ -315,7 +318,10 @@ def main():
         assert 'requires a stopped VM' in rpc_error('VM.SnapshotRestore', {'id': client, 'name': 'snap1'})
         cli('stop', 'client')
         wait_state('client', 'stopped')
-        assert 'running VM is required' in cli('snapshot', 'create', 'client', 'late', ok=False)
+        # The CLI refuses a stopped VM from inspect; the daemon's own refusal
+        # ('running VM is required') is what older clients see.
+        err = cli('snapshot', 'create', 'client', 'late', ok=False)
+        assert 'a snapshot is taken of a running VM' in err and 'Capturing' not in err, err
         assert 'belongs to VM' in cli('snapshot', 'restore', 'client', 'snap3', ok=False)
         assert 'not found' in cli('snapshot', 'restore', 'client', 'missing', ok=False)
         assert_clean_stopped(client, 'foreign/missing')
