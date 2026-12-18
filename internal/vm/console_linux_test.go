@@ -39,3 +39,26 @@ func TestConsoleFinishWaitsForProcessesThatHoldIt(t *testing.T) {
 	assert.GreaterOrEqual(t, time.Since(begin), 400*time.Millisecond, "finish did not wait for the process holding the console")
 	assert.Contains(t, out.String(), "last words")
 }
+
+// A process that never lets go of the console does not hold the end of the
+// VM for good: finish gives up after consoleReleaseWait.
+func TestConsoleFinishGivesUpOnAProcessThatKeepsIt(t *testing.T) {
+	restore := consoleReleaseWait
+	consoleReleaseWait = 300 * time.Millisecond
+	t.Cleanup(func() { consoleReleaseWait = restore })
+	c, err := openConsole("holdtest0002")
+	require.NoError(t, err)
+	child := exec.Command("sleep", "30")
+	child.Stdout = c.w
+	require.NoError(t, child.Start())
+	t.Cleanup(func() { _ = child.Process.Kill(); _ = child.Wait() })
+	tail := newConsoleTail("holdtest0002", c.r, c.path, 0, &syncBuf{})
+	_ = c.w.Close()
+	go tail.run()
+
+	begin := time.Now()
+	tail.finish()
+	elapsed := time.Since(begin)
+	assert.GreaterOrEqual(t, elapsed, consoleReleaseWait)
+	assert.Less(t, elapsed, 10*time.Second)
+}

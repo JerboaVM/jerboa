@@ -1094,7 +1094,13 @@ func (s *Server) autoRemove(ctx context.Context, v *vm.VM) {
 
 func (s *Server) autoRemoveSession(ctx context.Context, v *vm.VM, session *vm.AttachSession) {
 	if session == nil {
-		<-v.Done()
+		select {
+		case <-v.Done():
+		case <-ctx.Done():
+			// The daemon is stopping: the next one takes the removal over
+			// (resumeAutoRemove).
+			return
+		}
 	} else {
 		<-session.Done
 		// The Run response and Attach request are separate RPCs. Keep a
