@@ -3,7 +3,6 @@
 package main
 
 import (
-	"bytes"
 	"log"
 	"os"
 	"path/filepath"
@@ -16,13 +15,15 @@ import (
 
 // captureLog collects what the standard logger, and through it slog's
 // default handler, prints while the test runs.
-func captureLog(t *testing.T) *bytes.Buffer {
+// The buffer is locked: daemons of other tests (a VM that ends after its
+// test did) log through the same logger while this test reads it.
+func captureLog(t *testing.T) *lockedBuffer {
 	t.Helper()
-	var buf bytes.Buffer
+	buf := &lockedBuffer{}
 	prev, flags := log.Writer(), log.Flags()
-	log.SetOutput(&buf)
+	log.SetOutput(buf)
 	t.Cleanup(func() { log.SetOutput(prev); log.SetFlags(flags) })
-	return &buf
+	return buf
 }
 
 // pkg get and pkg create say what they did in a line of their own; the

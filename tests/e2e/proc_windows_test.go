@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -33,6 +34,10 @@ func killPID(pid int) error {
 	}
 	return nil
 }
+
+// interruptPID would send a process the Ctrl-C of its console: a process
+// started without one of its own cannot be sent it from here.
+func interruptPID(int) error { return errors.ErrUnsupported }
 
 var ntSuspendProcess = windows.NewLazySystemDLL("ntdll.dll").NewProc("NtSuspendProcess")
 

@@ -34,3 +34,6 @@ func processTable() ([]byte, error) {
 // platformEnv is what the daemon and the CLI need besides HOME to keep
 // everything in the test's home.
 func platformEnv(string) []string { return nil }
+
+// interruptPID sends a process the Ctrl-C of its terminal.
+func interruptPID(pid int) error { return syscall.Kill(pid, syscall.SIGINT) }
