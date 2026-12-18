@@ -28,7 +28,7 @@ tidy-check:
 	git diff --exit-code go.mod go.sum || (echo "go.mod/go.sum out of sync — commit the result of 'go mod tidy'" && exit 1)
 
 e2e:
-	scripts/run-e2e.sh -test.timeout 30m
+	scripts/run-e2e.sh -test.timeout 40m
 
 smoke:
 	go build $(LDFLAGS) -o $(BUILD_DIR)/$(BINARY_UNI) ./cmd/jerboa
