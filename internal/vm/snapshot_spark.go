@@ -271,11 +271,17 @@ func (m *FirecrackerManager) launchRestoreSupervisor(ctx context.Context, v *VM,
 	}
 	_ = os.Remove(socket)
 	cmd := m.mkCmd(ctx, m.fcBin, "--api-sock", socket)
-	cmd.Stdout = &v.logBuf
-	cmd.Stderr = &v.logBuf
-	if err := cmd.Start(); err != nil {
+	console, err := openConsole(v.ID)
+	if err != nil {
 		return launch, fmt.Errorf("launch supervisor: %w", err)
 	}
+	cmd.Stdout = console.w
+	cmd.Stderr = console.w
+	if err := cmd.Start(); err != nil {
+		console.abandon()
+		return launch, fmt.Errorf("launch supervisor: %w", err)
+	}
+	console.launched(v, &v.logBuf)
 	launch.cmd = cmd
 	return launch, nil
 }

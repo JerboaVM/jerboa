@@ -123,6 +123,19 @@ overwritten.`,
 				return err
 			}
 			defer client.Close()
+			// As for create: what can be checked before the restore starts
+			// is checked first, so the message below is printed only for a
+			// restore that starts. The daemon checks again.
+			vmInfo, err := client.Inspect(cmd.Context(), args[0])
+			if err != nil {
+				return fmt.Errorf("snapshot restore: %w", err)
+			}
+			if vmInfo.State != "stopped" {
+				return fmt.Errorf("snapshot restore: VM %s is %s; restore is in place and requires a stopped VM (jerboa stop %s first)", args[0], vmInfo.State, args[0])
+			}
+			if _, err := client.SnapshotInspect(cmd.Context(), args[1]); err != nil {
+				return fmt.Errorf("snapshot restore: %w", err)
+			}
 			fmt.Fprintf(cmd.ErrOrStderr(), "Restoring VM %s from snapshot %s...\n", args[0], args[1])
 			info, err := client.SnapshotRestore(context.Background(), args[0], args[1], discard)
 			if err != nil {

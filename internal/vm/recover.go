@@ -23,8 +23,13 @@ func recoverGoroutine(what, vmID string) {
 }
 
 // adoptedConsoleNotice is what `jerboa logs` shows for a VM a restarted
-// daemon took over.
-const adoptedConsoleNotice = "[jerboa] the daemon restarted at %s and took over this running VM; its console output is not available from before then or after (it went to the previous daemon). Stop and run the VM again to see its console.\n"
+// daemon took over, after what its console file kept from before.
+const adoptedConsoleNotice = "[jerboa] the daemon restarted at %s and took over this running VM\n"
+
+// lostConsoleNotice is adoptedConsoleNotice for a VM whose console went
+// through a pipe to the previous daemon (launched by Jerboa 0.1.2 or
+// earlier): it is lost.
+const lostConsoleNotice = "[jerboa] the daemon restarted at %s and took over this running VM; its console output is not available from before then or after (it went to the previous daemon). Stop and run the VM again to see its console.\n"
 
 // adoptPollInterval is how often a re-adopted VM's process is polled for exit.
 const adoptPollInterval = 2 * time.Second
@@ -49,10 +54,14 @@ func recoverVM(s Store, v *VM, pid int) (needsSave bool) {
 		v.pid = pid
 		v.proc = &osProcess{p: p}
 		slog.Info("restore: re-adopted running vm", "vm_id", v.ID, "pid", pid)
-		// The console went to the daemon that started the VMM, through a
-		// pipe that ended with it: say so where the user looks for it,
-		// instead of showing an empty log.
-		_, _ = fmt.Fprintf(&v.logBuf, adoptedConsoleNotice, time.Now().UTC().Format(time.RFC3339))
+		// The VMM goes on writing its console file: follow it. A VMM whose
+		// console went to the daemon that started it, through a pipe that
+		// ended with that daemon, has none: say so where the user looks for
+		// it, instead of showing an empty log.
+		now := time.Now().UTC().Format(time.RFC3339)
+		if !adoptConsole(v, fmt.Sprintf(adoptedConsoleNotice, now)) {
+			_, _ = fmt.Fprintf(&v.logBuf, lostConsoleNotice, now)
+		}
 		go adoptMonitor(s, v)
 		return false
 	}
@@ -65,6 +74,8 @@ func recoverVM(s Store, v *VM, pid int) (needsSave bool) {
 	v.StoppedAt = &now
 	v.DaemonRecovered = true
 	close(v.done)
+	// What the guest printed before its VMM ended, while no daemon ran.
+	recoverConsole(v)
 	removeVMRuntimeFiles(v.ID)
 	return true
 }
@@ -102,6 +113,7 @@ func endUnrecordedSupervisor(id string) {
 // VM's dir.
 func removeVMRuntimeFiles(id string) {
 	_ = os.Remove(nativeFCSocketPath(id))
+	_ = os.Remove(consolePath(id))
 	dirs, _ := filepath.Glob(filepath.Join(os.TempDir(), "jerboa-fc-"+id+"-*"))
 	for _, d := range dirs {
 		_ = os.RemoveAll(d)
@@ -122,9 +134,14 @@ func adoptMonitor(s Store, v *VM) {
 		if processAlive(pid) {
 			continue
 		}
+		v.finishConsole()
 		v.mu.RLock()
 		cleanup := v.hostCleanup
+		stopRequested := v.stopRequested
 		v.mu.RUnlock()
+		if stopRequested {
+			recordStopRequested(&v.logBuf, nil)
+		}
 		if cleanup != nil {
 			cleanup()
 		}

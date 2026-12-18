@@ -87,6 +87,55 @@ func TestDaemonKilledWhileVMsRun(t *testing.T) {
 	e.requireHealthy()
 }
 
+// TestAutoRemoveAfterTheDaemonTookTheVMOver: a run --rm VM outlives a daemon
+// killed under it, and the next daemon removes it when it stops, as the
+// first one would have (N12 of the v0.1.2 report).
+func TestAutoRemoveAfterTheDaemonTookTheVMOver(t *testing.T) {
+	e := newEnv(t)
+	e.buildProbe()
+	netName, _ := e.network()
+	g := e.startGuest(guestOpts{name: "rm", network: netName, args: []string{"--rm"}})
+
+	e.killDaemon()
+	e.startDaemon()
+	requireNoOrphans(e, g.id)
+	if e.vmState(g.id) == "running" {
+		e.ok("stop", g.id)
+	}
+	e.waitGone(g.id, 60*time.Second)
+	e.waitNoVMM(g.id, 15*time.Second)
+}
+
+// TestAdoptedVMKeepsItsConsole: the console of a VM outlives the daemon that
+// started it. After the daemon is killed and started again, `jerboa logs`
+// shows what the guest printed before, the note of the takeover, and what it
+// prints afterwards (F-m11 of the v0.1.2 report).
+func TestAdoptedVMKeepsItsConsole(t *testing.T) {
+	e := newEnv(t)
+	e.buildProbe()
+	netName, _ := e.network()
+	g := e.startGuest(guestOpts{name: "console", network: netName})
+	e.waitLog(g.id, "PROBE_READY", time.Minute)
+
+	e.killDaemon()
+	e.startDaemon()
+	if e.vmState(g.id) != "running" {
+		t.Skipf("the VM was not taken over (state %q)", e.vmState(g.id))
+	}
+	logs := e.logs(g.id)
+	ready := strings.Index(logs, "PROBE_READY")
+	note := strings.Index(logs, "took over this running VM")
+	require.Truef(t, ready >= 0 && note > ready, "the console from before the restart is lost:\n%s", logs)
+	require.NotContains(t, logs, "not available")
+
+	// Printed by the guest after the restart: followed by the new daemon.
+	e.ok("exec", g.id, "--signal", "SIGHUP")
+	e.waitLog(g.id, "PROBE_SIGNAL 1", time.Minute)
+	e.ok("stop", g.id)
+	e.waitState(g.id, "stopped", time.Minute)
+	require.Contains(t, e.logs(g.id), "[jerboa] stopped on request")
+}
+
 // TestDaemonRestartKeepsStoppedVMsAndData restarts the daemon cleanly and
 // checks that what the user created is all still there and usable: the
 // image, the volume with its data, the network and a stopped VM.

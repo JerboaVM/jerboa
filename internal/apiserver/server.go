@@ -186,6 +186,7 @@ func (s *Server) Serve(ctx context.Context) error {
 		// registered VM holds goes back in before any request can take it.
 		s.netStore.ReclaimLeases(leases)
 	}
+	s.resumeAutoRemove(ctx)
 	go func() {
 		<-ctx.Done()
 		if err := s.listener.Close(); err != nil {
@@ -980,6 +981,7 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 		Volumes:        volumeMountsFromSpec(p.Volumes),
 		SharedFolders:  shares,
 		Attach:         p.Attach,
+		AutoRemove:     p.AutoRemove,
 		IPAddress:      p.IPAddress,
 		GatewayIP:      p.GatewayIP,
 		SubnetMask:     p.SubnetMask,
@@ -1068,6 +1070,18 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 	info := toInfo(v)
 	info.Notices = notices
 	return info, nil
+}
+
+// resumeAutoRemove takes over the run --rm of the VMs a previous daemon
+// started: one that stopped while no daemon ran is removed now, and one this
+// daemon took over running is removed once it stops. Nobody attaches to a
+// VM the previous daemon started, so none is waited for.
+func (s *Server) resumeAutoRemove(ctx context.Context) {
+	for _, v := range s.mgr.List() {
+		if v.Cfg.AutoRemove {
+			go s.autoRemoveSession(ctx, v, nil)
+		}
+	}
 }
 
 func (s *Server) autoRemove(ctx context.Context, v *vm.VM) {

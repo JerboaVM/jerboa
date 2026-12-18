@@ -147,6 +147,7 @@ func (v *VM) beginRestart() error {
 	v.done = make(chan struct{})
 	v.attachSession = nil
 	v.explicitStop = false
+	v.stopRequested = false
 	v.DaemonRecovered = false
 	v.proc = nil
 	v.pid = 0
@@ -184,6 +185,7 @@ func (v *VM) beginRestore() error {
 	v.done = make(chan struct{})
 	v.attachSession = nil
 	v.explicitStop = false
+	v.stopRequested = false
 	v.DaemonRecovered = false
 	v.proc = nil
 	v.pid = 0

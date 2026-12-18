@@ -39,6 +39,14 @@ func main() {
 		os.Exit(n)
 	}
 
+	if os.Getenv("PROBE_UNIMPLEMENTED") != "" {
+		// acct(2) is a system call the Jerboa kernel does not implement:
+		// it logs "unimplemented system call", as a program that probes for
+		// an optional call and carries on makes it do.
+		err := syscall.Acct("")
+		fmt.Printf("PROBE_UNIMPLEMENTED %v\n", err)
+	}
+
 	boots := countBoot()
 	valid, tail := readJournal()
 	fmt.Printf("PROBE_JOURNAL valid=%d torn=%d\n", valid, tail)

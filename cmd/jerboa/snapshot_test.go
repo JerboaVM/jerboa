@@ -13,7 +13,10 @@ import (
 // without it the request is the one earlier versions sent, so a daemon
 // refuses a volume that changed.
 func TestSnapshotRestoreDiscardVolumeChanges(t *testing.T) {
-	d := fdNew(t).on("VM.SnapshotRestore", fdOK(api.VMInfo{ID: "vm-1"}))
+	d := fdNew(t).
+		on("VM.Inspect", fdOK(api.VMDetail{ID: "vm-1", State: "stopped"})).
+		on("Snapshot.Inspect", fdOK(api.SnapshotInfo{Name: "snap", VMID: "vm-1"})).
+		on("VM.SnapshotRestore", fdOK(api.VMInfo{ID: "vm-1"}))
 
 	res := fdRun(t, d.endpoint, "snapshot", "restore", "vm-1", "snap")
 	require.NoError(t, res.err)
@@ -93,5 +96,31 @@ func TestSnapshotCreateChecksBeforeCapturing(t *testing.T) {
 		require.NoError(t, res.err)
 		require.Contains(t, res.stderr, "Capturing snapshot snap")
 		require.Contains(t, res.stdout, "created snap (2.0M) from VM vm-1")
+	}
+}
+
+// snapshot restore says it is restoring only once the restore can start: a
+// VM that is not stopped or a snapshot that does not exist is refused first.
+func TestSnapshotRestoreChecksBeforeRestoring(t *testing.T) {
+	notFound := fdFail(-32000, "snapshot snap not found")
+	for _, c := range []struct {
+		name    string
+		state   string
+		inspect fdHandler
+		msg     string
+	}{
+		{"running", "running", fdOK(api.SnapshotInfo{Name: "snap", VMID: "vm-1"}), "VM vm-1 is running; restore is in place and requires a stopped VM"},
+		{"no snapshot", "stopped", notFound, "snapshot snap not found"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d := fdNew(t).
+				on("VM.Inspect", fdOK(api.VMDetail{ID: "vm-1", State: c.state})).
+				on("Snapshot.Inspect", c.inspect).
+				on("VM.SnapshotRestore", fdOK(api.VMInfo{ID: "vm-1"}))
+			res := fdRun(t, d.endpoint, "snapshot", "restore", "vm-1", "snap")
+			fdRequireCleanFailure(t, res, c.msg)
+			require.NotContains(t, res.stderr, "Restoring")
+			require.Zero(t, d.count("VM.SnapshotRestore"))
+		})
 	}
 }

@@ -20,6 +20,13 @@ const Label = "Spark"
 // DefaultBin is the Spark executable looked up when none is named.
 const DefaultBin = "spark"
 
+// StopNotice is the line the daemon adds to a VM's console when its program
+// ended because someone stopped the VM (jerboa stop, jerboa stop --force). A
+// program that does not handle SIGTERM then ends with status 143 (137 after
+// --force): the line tells the CLI that this status is the stop, not a
+// failure of the program.
+const StopNotice = "[jerboa] stopped on request"
+
 // HostProblem is why this host cannot run Spark, or "" when it can: what
 // `jerboa doctor` reports and the daemon refuses to start with.
 func HostProblem() string { return unsupported() }
