@@ -24,7 +24,9 @@ func (g *guest) signals(t *testing.T) []int {
 // TestExecSignalReachesTheProgram sends signals with `jerboa exec`: one the
 // program handles reaches it and leaves the VM running, numbers are the
 // guest's (Linux) on every host, a number that is not a signal is refused,
-// SIGTERM stops the VM, and a stopped VM cannot be signaled.
+// SIGTERM stops the VM, and a stopped VM cannot be signaled. One the program
+// does not handle can end it, and the VM; and a stop of a program that does
+// not handle SIGTERM is not shown as a failure.
 func TestExecSignalReachesTheProgram(t *testing.T) {
 	e := newEnv(t)
 	e.buildProbe()
@@ -51,37 +53,25 @@ func TestExecSignalReachesTheProgram(t *testing.T) {
 	e.waitState(g.id, "stopped", time.Minute)
 	out := e.fails("exec", g.id, "--signal", "SIGHUP")
 	require.Contains(t, out, "not running")
-}
 
-// TestExecSignalTheProgramDoesNotHandleStopsTheVM: a passed-on signal the
-// program does not handle takes the Linux default action, and when that ends
-// the program the VM stops with it (docs/cli-reference.md, exec). The probe
-// is a Go program, which SIGQUIT ends.
-func TestExecSignalTheProgramDoesNotHandleStopsTheVM(t *testing.T) {
-	e := newEnv(t)
-	e.buildProbe()
-	netName, _ := e.network()
-	g := e.startGuest(guestOpts{name: "sigquit", network: netName})
+	// A passed-on signal the program does not handle takes the Linux
+	// default action, and when that ends the program the VM stops with it
+	// (docs/cli-reference.md, exec). The probe is a Go program, which
+	// SIGQUIT ends.
+	quit := e.startGuest(guestOpts{name: "sigquit", network: netName})
+	e.ok("exec", quit.id, "--signal", "SIGQUIT")
+	e.waitState(quit.id, "stopped", time.Minute)
 
-	e.ok("exec", g.id, "--signal", "SIGQUIT")
-	e.waitState(g.id, "stopped", time.Minute)
-}
-
-// TestStopOfAProgramThatDoesNotHandleSIGTERMIsNotAFailure: the probe does not
-// handle SIGTERM, so jerboa stop ends it with status 143. The console says the
-// VM was stopped on request, and `jerboa logs` explains no "unimplemented
-// system call" line the program printed before, as it does for a program
-// that failed (R1 of the v0.1.2 report).
-func TestStopOfAProgramThatDoesNotHandleSIGTERMIsNotAFailure(t *testing.T) {
-	e := newEnv(t)
-	e.buildProbe()
-	netName, _ := e.network()
-	g := e.startGuest(guestOpts{name: "unhandled", network: netName, env: []string{"PROBE_UNIMPLEMENTED=1"}})
-	e.waitLog(g.id, "unimplemented system call", time.Minute)
-
-	e.ok("stop", g.id)
-	e.waitState(g.id, "stopped", time.Minute)
-	res := e.run("logs", g.id)
+	// The probe does not handle SIGTERM either, so jerboa stop ends it with
+	// status 143. The console says the VM was stopped on request, and
+	// `jerboa logs` explains no "unimplemented system call" line the program
+	// printed before, as it does for a program that failed (R1 of the
+	// v0.1.2 report).
+	stopped := e.startGuest(guestOpts{name: "unhandled", network: netName, env: []string{"PROBE_UNIMPLEMENTED=1"}})
+	e.waitLog(stopped.id, "unimplemented system call", time.Minute)
+	e.ok("stop", stopped.id)
+	e.waitState(stopped.id, "stopped", time.Minute)
+	res := e.run("logs", stopped.id)
 	require.Zero(t, res.code, res.all())
 	require.Contains(t, res.stdout, "jk: exit 143", "the probe must end with the stop's SIGTERM")
 	require.Contains(t, res.stdout, "[jerboa] stopped on request")
