@@ -1,10 +1,10 @@
 # Jerboa v0.1.2
 
-This page holds the validation evidence for v0.1.2. The [changelog entry](../../../CHANGELOG.md#012---2026-12-16) lists what changed.
+Validation evidence. The [changelog entry](../../../CHANGELOG.md#012---2026-12-16) says what changes.
 
-Candidate: [49831776946](https://github.com/JerboaVM/jerboa/actions/runs/49831776946).
+Candidate: [50188524268](https://github.com/JerboaVM/jerboa/actions/runs/50188524268).
 
-- Engine: `32b1ffd1f84104df8b3e0db41f4214eccce06255`
+- Engine: `9cd3a76c0e7e7ff572b5e7ca1329b918386993ee`
 - Desktop: `b6e772983d1b1f029da68ed743cc2199aa2b01ae`
 - Spark: 0.3.0, `6eea8e98f22d0ba79441d93b9b81cddabb2ca18f` (`spark.lock`)
 - Rust kernel and burrow: 0.2.0 (`rust-kernel.lock`)
@@ -12,48 +12,30 @@ Candidate: [49831776946](https://github.com/JerboaVM/jerboa/actions/runs/4983177
 
 ## Native Mac
 
-The candidate app ZIP passed `scripts/release/native-macos.sh` on a physical Apple Silicon Mac (M5) running macOS 27.2.1. The run used a checkout of the candidate engine commit, an isolated `HOME`, a daemon of its own and temporary VM state.
+The actual candidate app ZIP passed `scripts/release/native-macos.sh` on a physical Apple Silicon Mac (M5) running macOS 27.2.1, with an isolated daemon and temporary VM state.
 
 App: `jerboa-desktop-0.1.2-macos-arm64.zip`.
 
-SHA-256: `d5251876f68b593517ab1f7cd71bb3e1af9e73bf88d2b7f92bc084e8be688576`. It matches `native_macos_app.sha256` in the candidate's signed inventory.
+SHA-256: `505b12e52d21ee96b36e69da2ee9156ae22654e335771baf7080bf9f584c0d50`. It matches `native_macos_app.sha256` in the candidate's signed inventory.
 
 - [Machine-readable result](native-macos.json)
 - [Test output](native-macos.log)
 
-The script runs these suites:
+The script runs the suites listed in the result: start and stop, networks and Compose, statistics, snapshots (including a VM with volumes), and image configuration and host folders. These are functional checks, not throughput benchmarks.
 
-- start and stop;
-- networks and Compose;
-- statistics;
-- snapshots, including a VM with volumes;
-- the end-to-end scenarios of what a run puts in the VM's files: configuration templates, database initialization failures, `-v DIR:/path:copy` and live shared folders.
+The suites ran from the candidate engine commit plus [#487](https://github.com/JerboaVM/jerboa/pull/487), a test-only change: the snapshot suite expected the daemon's text for two refusals that the CLI of this version makes itself, before pausing the guest (a VM on no Jerboa network, a stopped VM). Without it the suite failed at those two checks; the candidate's binaries are the same in both runs.
 
-The shared-folder scenarios passed on Hypervisor.framework with Spark 0.3.0. They covered both directions of read-write, `:ro`, escapes, snapshot refusal, the folder outliving the VM, and Compose. These are functional checks, not throughput benchmarks.
+An earlier run on this Mac also failed at the first VM start because the temporary directory given to the script had a path longer than the 104 bytes macOS allows for a socket address; with a short temporary directory the candidate passed.
 
 **Not exercised:**
-
 - Jerboa Desktop itself was not opened; only the binaries inside the packaged app were run.
-- The script did not set `JERBOA_E2E_DB=1`, so it did not run the PostgreSQL and MySQL initialization against real servers on the Mac. The Linux nightly ran them.
 
 ## Linux
 
-The candidate ran the validation suites on the KVM runner, with the Spark and Rust kernel that the locks pin:
+The candidate ran the validation suites on the KVM runner: unit, integration and end-to-end, with Spark and the Rust kernel the locks pin.
 
-- unit, integration and end-to-end tests;
-- the upgrade tests, which restore the state v0.1.0 and v0.1.1 left on Linux and macOS (`internal/upgradetest/testdata/v0.1.*`).
-
-The nightly suite on main ([49802335540](https://github.com/JerboaVM/jerboa/actions/runs/49802335540), at `89341a29`) ran PostgreSQL and MySQL initialization against real servers (`JERBOA_E2E_DB=1`).
+Beyond the release suites, three candidates of this version were tested by hand on this Mac (arm64, Hypervisor.framework) and on an Ubuntu 26.04 x86_64 host with KVM: every command and flag of the CLI and the daemon, and every official `jerboa/*` image version with its real client. The fixes those rounds found are in this release; this candidate passed a targeted re-check of them and a general regression pass on both machines.
 
 ## Windows
 
-The candidate packaged the Desktop installer (`jerboa-desktop-setup-0.1.2.exe`) with the native engine and checked every piece it carries: `jerboad.exe`, Spark, `burrow.exe` and the x86_64 Rust kernel.
-
-The Windows Hypervisor Platform end-to-end suite passed on the self-hosted WHP runner ([49857120574](https://github.com/JerboaVM/jerboa/actions/runs/49857120574)) at `7ed1837b`. That commit differs from the candidate's only in `.github/workflows/windows-e2e.yml` and its workflow test (#476), so the engine code is the same. The suite covered:
-
-- attach, Compose and published ports;
-- network isolation and DNS forwarding limits;
-- the daemon or the VMM killed mid-operation, and damaged state files;
-- snapshots with volumes;
-- templates, the database initialization failures and `:copy`;
-- refusal of shared folders, which Spark does not offer on Windows.
+The candidate packaged the Desktop installer with the native engine (`jerboad.exe`, Spark, `burrow.exe` and the x86_64 Rust kernel) and checked every piece it carries. The Windows Hypervisor Platform end-to-end suite passed on the candidate engine commit on main.
