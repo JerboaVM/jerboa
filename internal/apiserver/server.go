@@ -1758,7 +1758,11 @@ func (s *Server) handleAttach(ctx context.Context, params json.RawMessage, conn 
 	// The client says nothing more after its request: the connection
 	// ending is how a client that went away (Ctrl-C, a kill, a closed pipe)
 	// is noticed even while the guest prints nothing.
-	left := sync.OnceFunc(func() { s.attachClientLeft(ctx, v, session) })
+	left := sync.OnceFunc(func() {
+		if p.StopOnLeave {
+			s.attachClientLeft(ctx, v, session)
+		}
+	})
 	ended := make(chan struct{})
 	defer close(ended)
 	if err := json.NewEncoder(conn).Encode(resp); err != nil {
@@ -1818,14 +1822,15 @@ func (s *Server) handleAttach(ctx context.Context, params json.RawMessage, conn 
 	}
 }
 
-// attachClientLeft handles the client of an attach that went away before its
-// VM ended. A VM run with --attach --rm belongs to that client, as a
-// foreground container does: it is stopped (the guest is asked to power
-// down, and killed after the usual grace), and --rm then removes it once
-// this attach has finished. Any other VM goes on running, so a client that
-// only watches it can leave without stopping it. A daemon that is shutting
-// down closes the connection itself, which is not a client leaving. It
-// reports whether it stops the VM.
+// attachClientLeft handles the owner of a VM, the attach of a run --attach
+// --rm (AttachParams.StopOnLeave), that went away before its VM ended. The
+// VM belongs to that client, as a foreground container does: it is stopped
+// (the guest is asked to power down, and killed after the usual grace), and
+// --rm then removes it once this attach has finished. A VM without --rm goes
+// on running, and so does any VM a client that only watches it (jerboa's
+// agent, an older CLI) leaves. A daemon that is shutting down closes the
+// connection itself, which is not a client leaving. It reports whether it
+// stops the VM.
 func (s *Server) attachClientLeft(ctx context.Context, v *vm.VM, session *vm.AttachSession) bool {
 	if ctx.Err() != nil || !v.Cfg.AutoRemove {
 		return false

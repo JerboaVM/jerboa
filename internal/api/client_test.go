@@ -296,3 +296,43 @@ func TestClient_RefusesADaemonThatCannotProveTheToken(t *testing.T) {
 		})
 	}
 }
+
+// Only the owner of a VM, run --attach --rm, asks the daemon to stop it when
+// it goes away; a plain attach (jerboa's agent, any watcher) does not.
+func TestClientAttachOwnedAsksToStopOnLeave(t *testing.T) {
+	for _, owned := range []bool{false, true} {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		got := make(chan api.AttachParams, 1)
+		go func() {
+			conn, acceptErr := ln.Accept()
+			if acceptErr != nil {
+				return
+			}
+			defer conn.Close()
+			var req api.Request
+			if json.NewDecoder(conn).Decode(&req) != nil {
+				return
+			}
+			var p api.AttachParams
+			_ = json.Unmarshal(req.Params, &p)
+			got <- p
+			_ = json.NewEncoder(conn).Encode(api.Response{JSONRPC: "2.0", ID: req.ID, Result: json.RawMessage(`{"framed":true}`)})
+			_ = api.NewFrameWriter(conn).Close()
+			_ = json.NewEncoder(conn).Encode(api.AttachResult{Done: true})
+		}()
+		t.Setenv("JERBOA_AUTH_TOKEN", "")
+		client, err := api.Dial("tcp://" + ln.Addr().String())
+		require.NoError(t, err)
+		attach := client.Attach
+		if owned {
+			attach = client.AttachOwned
+		}
+		require.NoError(t, attach(context.Background(), "vm", &bytes.Buffer{}))
+		p := <-got
+		require.Equal(t, owned, p.StopOnLeave)
+		require.True(t, p.Framed)
+		_ = client.Close()
+		_ = ln.Close()
+	}
+}

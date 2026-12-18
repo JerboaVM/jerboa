@@ -320,7 +320,11 @@ func newRunCmd(socketPath *string) *cobra.Command {
 						endWatch()
 					}()
 				}
-				err := client.Attach(attachCtx, info.ID, collector)
+				attachVM := client.Attach
+				if rm {
+					attachVM = client.AttachOwned
+				}
+				err := attachVM(attachCtx, info.ID, collector)
 				// A program that failed is the case hints are for: they are
 				// printed before the attach error, not instead of it. An
 				// attach that ended otherwise (Ctrl-C, a dropped

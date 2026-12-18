@@ -180,6 +180,11 @@ type VMInfo struct {
 type AttachParams struct {
 	ID     string `json:"id"`
 	Framed bool   `json:"framed,omitempty"`
+	// StopOnLeave is set by the client that owns the VM (run --attach
+	// --rm): if it goes away before the VM ends, the daemon stops the VM.
+	// A daemon that predates it ignores it, and any other attach leaves
+	// the VM running.
+	StopOnLeave bool `json:"stop_on_leave,omitempty"`
 }
 
 type AttachResult struct {

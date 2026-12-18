@@ -169,7 +169,10 @@ Notes:
   and stops the VM itself. The stop asks the guest to power down and kills
   it after the usual grace period; `--rm` then removes it. A command that
   is only stuck (a terminal in scroll lock) has not gone away, and its VM
-  goes on.
+  goes on. Only the command that ran the VM stops it this way: another
+  client that streams the same console (the agent's `/v1/vms/{id}/attach`)
+  can leave without stopping it. An older daemon ignores the request, and
+  there only Ctrl-C (which the CLI turns into a stop) stops the VM.
 - With `--attach` and without `--rm`, Ctrl-C or a dropped connection only
   detaches: the VM goes on running, and `jerboa stop` stops it.
 - `--attach` requests an opt-in framed `VM.Attach` stream: console bytes remain

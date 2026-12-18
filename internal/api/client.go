@@ -501,7 +501,18 @@ func (c *Client) DNSResolveAll(ctx context.Context, name, network string) ([]DNS
 // It blocks until the VM stops or the connection is closed.
 // This method takes over the connection for raw reading; do not use the
 // client for other calls after Attach.
-func (c *Client) Attach(ctx context.Context, id string, out io.Writer) (err error) {
+func (c *Client) Attach(ctx context.Context, id string, out io.Writer) error {
+	return c.attach(ctx, id, out, false)
+}
+
+// AttachOwned is Attach for the client that owns the VM, a run --attach
+// --rm: if this client goes away before the VM ends, the daemon stops the
+// VM (and --rm removes it).
+func (c *Client) AttachOwned(ctx context.Context, id string, out io.Writer) error {
+	return c.attach(ctx, id, out, true)
+}
+
+func (c *Client) attach(ctx context.Context, id string, out io.Writer, stopOnLeave bool) (err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.broken != nil {
@@ -515,7 +526,7 @@ func (c *Client) Attach(ctx context.Context, id string, out io.Writer) (err erro
 	}()
 
 	reqID := c.seq.Add(1)
-	params, _ := json.Marshal(AttachParams{ID: id, Framed: true})
+	params, _ := json.Marshal(AttachParams{ID: id, Framed: true, StopOnLeave: stopOnLeave})
 	req := Request{
 		JSONRPC: "2.0",
 		ID:      reqID,
