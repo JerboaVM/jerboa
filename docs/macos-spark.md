@@ -166,7 +166,8 @@ Console output and VMM diagnostics are available through `jerboa logs`. The
 manager observes guest exit separately from the persistent API supervisor,
 preserving `on-failure` restart behavior. Existing VMs can be adopted after a
 daemon crash; automatic restart policies are not applied to adopted VMs, matching
-Jerboa's existing adoption behavior. Console history is not recovered.
+Jerboa's existing adoption behavior. The console is kept: Spark writes it to
+a file the new daemon goes on following.
 
 ## Network policy and limits
 

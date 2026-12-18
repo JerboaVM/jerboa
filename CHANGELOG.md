@@ -43,6 +43,16 @@ upgraded in place: their history is in the git history of this file.
 - **`jerboa inspect` hides the password of a URL in any variable's value**
   (`DATABASE_URL=postgres://app:****@db/app`), not only the values of
   variables whose name says they are a credential.
+- **A VM's console survives a daemon restart.** Spark writes the console to a
+  file in the daemon's private runtime directory, which the daemon follows. A
+  VM that keeps running while the daemon restarts keeps its `jerboa logs`:
+  what it printed before, and while no daemon ran (up to the last 4 MiB), a
+  line saying when the new daemon took it over, and what it prints
+  afterwards. A VM that ended while no daemon ran shows what it printed last.
+  VMs started by 0.1.2 or earlier still lose their console on a restart.
+- **The console of a stopped VM says so.** When `jerboa stop` (with or
+  without `--force`) ends the program, its console ends with
+  `[jerboa] stopped on request`.
 
 ### Fixed
 
@@ -74,6 +84,20 @@ upgraded in place: their history is in the git history of this file.
   without internal names, and without the same step twice. A wrong number of
   arguments no longer suggests that a flag takes one value when no flag was
   given one.
+- `jerboa logs` and `run --attach` no longer show the "unimplemented system
+  call" hint after `jerboa stop` of a program that does not handle SIGTERM
+  (`jk: exit 143`, or 137 after `--force`): the stop is not a failure.
+- `run --rm` is honoured by a daemon that restarted in between: a VM it takes
+  over is removed when it stops, and one that stopped while no daemon ran is
+  removed when the daemon starts.
+- `snapshot restore` refuses a VM that is not stopped, or a snapshot that does
+  not exist, before printing `Restoring…`.
+- `run --attach` and `logs` no longer print a color sequence split across two
+  reads of the console as text (`red[0m`).
+- `exec --help` and the CLI reference no longer say the VM keeps running
+  whatever the program does with a signal: a signal the program does not
+  handle (SIGHUP, SIGUSR1, SIGUSR2 and most others) ends it, and the VM stops.
+  The example no longer sends SIGUSR1 to a server that it ends.
 
 ## [0.1.2] - 2026-12-16
 

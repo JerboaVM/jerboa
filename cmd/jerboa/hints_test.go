@@ -81,6 +81,19 @@ func TestUnimplementedSyscallHintOnlyForAFailedProgram(t *testing.T) {
 		{"last status counts", probe + "jk: exit 0\nrestarting\njk: exit 3\n", true},
 		{"daemon recorded an error", probe + "[spark error] guest exit: Failed, code -1, error fault\n", true},
 		{"no status", probe, true},
+		// jerboa stop of a program that does not handle SIGTERM: the status
+		// is the stop's signal, not a failure (R1). The same after --force,
+		// or when the VMM was killed before the kernel printed a status.
+		{"stopped, SIGTERM not handled", probe + "jk: exit 143\n[jerboa] stopped on request\n", false},
+		{"stopped with --force", probe + "jk: exit 137\n[jerboa] stopped on request\n", false},
+		{"stopped, no status", probe + "[jerboa] stopped on request\n", false},
+		{"stopped cleanly", probe + "jk: exit 0\n[jerboa] stopped on request\n", false},
+		// A program that failed on its own while being stopped still did.
+		{"stopped, own failure", probe + "jk: exit 3\n[jerboa] stopped on request\n", true},
+		// 143 without the notice is a SIGTERM from somewhere else.
+		{"SIGTERM, not a stop", probe + "jk: exit 143\n", true},
+		// An earlier stop does not excuse a later failure.
+		{"failure after a stop", probe + "jk: exit 143\n[jerboa] stopped on request\njk: exit 143\n", true},
 	} {
 		got := len(scanNanosHints(tc.logs, true)) == 1
 		if got != tc.hint {

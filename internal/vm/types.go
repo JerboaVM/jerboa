@@ -199,6 +199,10 @@ type Config struct {
 	SharedFolders []SharedFolder `json:",omitempty"`
 	// Attach when true, creates a pipe for streaming serial console output.
 	Attach bool
+	// AutoRemove is run --rm: the daemon removes the VM once it stops. It is
+	// kept with the VM so that a daemon that restarts, and takes over the VM
+	// or finds it stopped, still removes it.
+	AutoRemove bool `json:"auto_remove,omitempty"`
 	// IPAddress is the static IP address to assign to the VM. Requires TAP
 	// networking (NetworkName). If empty, no static IP is configured.
 	IPAddress string
@@ -386,7 +390,13 @@ type VM struct {
 	logBuf        safeBuffer
 	logPipeReader io.Reader
 	logPipeWriter *attachPipe
+	console       *consoleTail // the console file the daemon follows, nil when none
 	explicitStop  bool
+	// stopRequested is set by a stop or kill someone asked for, which
+	// explicitStop also covers internal teardowns (a failed start, a
+	// snapshot that could not resume): only the former writes the stop
+	// notice to the console.
+	stopRequested bool
 	attachSession *AttachSession
 	statsProvider func() RuntimeStats
 	hostCleanup   func()

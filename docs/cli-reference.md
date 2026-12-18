@@ -122,7 +122,7 @@ Key flags:
 | `-e, --env` | Repeatable environment variable `KEY=VALUE` (`KEY` alone takes the value of this shell's variable, or is left out when it is not set); also renders the image's [configuration templates]({% link build-concepts.md %}#configuration-templates) and, on a first run, [initializes its database]({% link build-concepts.md %}#database-initialization) (`POSTGRES_PASSWORD`, `MYSQL_ROOT_PASSWORD`, ...). A variable the image does not declare reaches only the program's environment, with a notice when the image declares others (an image with no `[templates]` or `[init]` prints none). A value may hold spaces but not a line break ([environment variables]({% link build-concepts.md %}#environment-variables)) |
 | `--env-file` | Read env vars from a file in Docker's format: one `KEY=VALUE` per line, the value taken literally (quotes included, no `export`, no variable expansion); empty lines and lines starting with `#` are ignored, and a line with only `KEY` takes this shell's value. Explicit `-e` flags override matching keys |
 | `--name` | Human-readable VM name: letters, digits and `_.-`, starting with a letter or digit, at most 64 characters |
-| `--rm` | Auto-remove after stop |
+| `--rm` | Remove the VM once it stops, also when the daemon restarted in between. With `--attach`, a client that goes away (Ctrl-C, killed, its output pipe closed) leaves the VM running: `--rm` removes it when it stops (`jerboa stop`) |
 | `-v, --volume` | Named volume mount `name:path[:ro]`; a host folder shared live, as a bind mount: `./dir:/path[:ro]`; or a host folder copied into a volume of the VM's own, removed with it: `./dir:/path:copy[,ro]` ([host folders]({% link build-concepts.md %}#host-folders)) |
 | `--attach` | Stream serial console and block |
 | `--raw` | With `--attach`, keep terminal control sequences in the console output |
@@ -203,10 +203,24 @@ of the cause and the fix is printed after the logs. The same detection runs on
 `jerboa run --attach` output. See
 [Troubleshooting]({% link troubleshooting.md %}) for the full catalogue.
 
-The console is kept by the daemon that started the VM. A VM that keeps
-running while the daemon restarts is taken over by the new daemon, but its
-console output, from before the restart and after it, is not available:
-`jerboa logs` says so instead. Stop and run the VM again to see its console.
+The daemon keeps the last 4 MiB of each VM's console. Spark writes the
+console to a file in the daemon's private runtime directory, which the daemon
+follows, so a VM that keeps running while the daemon restarts keeps its
+console: the new daemon shows what the file holds (up to the last 4 MiB,
+including what the guest printed while no daemon ran), a line saying when it
+took the VM over, and what the guest prints afterwards. A VM that ended while
+no daemon ran shows what it printed last. VMs started by Jerboa 0.1.2 or
+earlier sent their console to the daemon that started them: after a restart
+`jerboa logs` says their console is not available. The daemon keeps that file
+small (it empties it past 8 MiB once read); while no daemon runs, nothing
+does, so a guest that prints without pause makes it grow until the daemon is
+started again.
+
+When the program ends because the VM was stopped (`jerboa stop`, with or
+without `--force`), the console ends with `[jerboa] stopped on request`. The
+status the program ended with is then the stop's signal (`jk: exit 143` for a
+program that does not handle `SIGTERM`, 137 after `--force`), and no hint is
+shown for it.
 
 ### `jerboa inspect <id>`
 
@@ -268,9 +282,13 @@ What happens depends on the signal:
 |---|---|
 | `SIGTERM`, `SIGINT` | The VM stops in order, as with `jerboa stop`: the program gets `SIGTERM` and a grace period |
 | `SIGKILL` | The VM is killed at once, as with `jerboa stop --force` |
-| any other (`SIGHUP`, `SIGUSR1`, `SIGUSR2`, `SIGQUIT`, …) | Passed to the program; the VM keeps running whatever the program does with it |
+| any other (`SIGHUP`, `SIGUSR1`, `SIGUSR2`, `SIGQUIT`, …) | Passed to the program. The VM keeps running while the program does: a program that does not handle the signal is ended by it, and the VM stops |
 
-What the program does with a signal is up to the program. A program that
+What the program does with a signal is up to the program. A signal it does
+not handle takes the Linux default action: `SIGHUP`, `SIGUSR1`, `SIGUSR2` and
+most others end the program, and the VM stops with it (`jk: exit 138` in the
+logs is 128 + 10, `SIGUSR1`). Redis, for one, only handles `SIGUSR1` in child
+processes, so `SIGUSR1` ends the official Redis image. A program that
 reloads its configuration on `SIGHUP` in a single process can be reloaded
 this way; a server that reloads by restarting worker processes cannot do so
 in a unikernel, which runs one process (nginx, for one, reloads by starting
@@ -278,7 +296,8 @@ new worker processes). Check an image's README before relying on a signal,
 and replace the VM when it does not say the program reloads.
 
 ```bash
-jerboa exec web --signal SIGUSR1
+# a program of your own that reopens its log file on SIGUSR1
+jerboa exec myapp --signal SIGUSR1
 ```
 
 The signal is a name, with or without `SIG` and in any case (`SIGHUP`, `hup`),

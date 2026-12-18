@@ -21,6 +21,7 @@ import (
 
 	"github.com/AitorConS/jerboa/internal/durable"
 	"github.com/AitorConS/jerboa/internal/durable/durabletest"
+	"github.com/AitorConS/jerboa/internal/hypervisor"
 )
 
 // The VM lifecycle when the hypervisor misbehaves: it cannot be launched, it
@@ -732,4 +733,37 @@ func TestFaults_RestartThatFailsBeforeLaunchLeavesTheVMStopped(t *testing.T) {
 		t.Fatal("a VM left stopped must have its done channel closed")
 	}
 	assert.Equal(t, int32(1), spawns.n.Load(), "nothing was launched for the failed restart")
+}
+
+// A stop or kill someone asked for ends the console with the stop notice, so
+// the CLI reads the status the program ended with as the stop and not as a
+// failure (R1). A program that ends by itself gets no notice.
+func TestFaults_RequestedStopIsNotedInTheConsole(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		mode string
+		end  func(*FirecrackerManager, string) error
+	}{
+		{"stop", "block", func(m *FirecrackerManager, id string) error { return m.Stop(context.Background(), id) }},
+		{"kill", "block", func(m *FirecrackerManager, id string) error { return m.Kill(context.Background(), id) }},
+		{"ends by itself", "exit:3", nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			mgr := newFakeSparkManager(t, fakeVMM(c.mode))
+			v, err := mgr.Create(context.Background(), faultCfg(t))
+			require.NoError(t, err)
+			require.NoError(t, mgr.Start(context.Background(), v.ID))
+			if c.end != nil {
+				waitReady(t, v)
+				require.NoError(t, c.end(mgr, v.ID))
+			}
+			waitDone(t, v)
+			logs := string(v.Logs())
+			if c.end == nil {
+				assert.NotContains(t, logs, hypervisor.StopNotice)
+				return
+			}
+			assert.True(t, strings.HasSuffix(logs, hypervisor.StopNotice+"\n"), "console does not end with the stop notice: %q", logs)
+		})
+	}
 }

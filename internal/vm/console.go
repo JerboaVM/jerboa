@@ -1,0 +1,256 @@
+//go:build linux || (darwin && arm64) || (windows && amd64)
+
+package vm
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+// A VM's console goes to a file in the private runtime dir rather than to a
+// pipe to the daemon: the VMM writes it directly, and the daemon follows it
+// into the VM's log (and the attached stream). A pipe ends with the daemon
+// that holds its other end, and what the guest prints after that is lost; the
+// file outlives a daemon that dies or restarts, and the daemon that takes the
+// running VM over goes on following it, starting with what was printed while
+// no daemon ran.
+
+// consolePath is the file the console of VM id is written to while its VMM
+// runs. VM IDs have a fixed length, so it names no other VM's file.
+func consolePath(id string) string {
+	return filepath.Join(runtimeDirPath(), "fc-"+id+"-console.log")
+}
+
+// Bounds of the console file. The VMM appends to it; once the daemon has
+// read all of it and it holds more than consoleFileMax bytes, the daemon
+// empties it, and the VMM's next write starts it again. What the daemon read
+// is in the VM's log, which keeps the last vmLogMaxBytes. A daemon that
+// takes a VM over reads at most the last vmLogMaxBytes of the file. While no
+// daemon runs nothing empties the file: a guest that prints without pause
+// grows it until a daemon starts again. Only the VMM could bound it itself
+// (a limit on the size of the files it writes would bound its disks too).
+// Variables so tests can shorten them.
+var (
+	consoleFileMax  int64 = 8 << 20
+	consolePollMin        = 10 * time.Millisecond
+	consolePollMax        = 100 * time.Millisecond
+	consoleReadSize       = 32 << 10
+)
+
+// consoleLaunch is a console file opened for a VMM about to be launched.
+type consoleLaunch struct {
+	path string
+	w    *os.File // the VMM's stdout and stderr
+	r    *os.File // the daemon's handle, read and emptied
+}
+
+// openConsole creates (or empties) the console file of VM id.
+func openConsole(id string) (*consoleLaunch, error) {
+	path := consolePath(id)
+	w, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|os.O_APPEND, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("console file: %w", err)
+	}
+	r, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		_ = w.Close()
+		_ = os.Remove(path)
+		return nil, fmt.Errorf("console file: %w", err)
+	}
+	return &consoleLaunch{path: path, w: w, r: r}, nil
+}
+
+// abandon closes and removes a console whose VMM was not launched.
+func (c *consoleLaunch) abandon() {
+	_ = c.w.Close()
+	_ = c.r.Close()
+	_ = os.Remove(c.path)
+}
+
+// launched starts following the console of v, whose VMM now holds the file,
+// into out. The daemon's copy of the VMM's handle is closed.
+func (c *consoleLaunch) launched(v *VM, out io.Writer) {
+	_ = c.w.Close()
+	t := newConsoleTail(v.ID, c.r, c.path, 0, out)
+	v.setConsole(t)
+	go t.run()
+}
+
+// adoptConsole follows the console of v, a running VM a previous daemon
+// launched: what its file holds (its last vmLogMaxBytes) is copied into the
+// log at once, then note, then what the VMM goes on writing. False when it
+// has none (a VMM launched by a version that piped its console to the
+// daemon).
+func adoptConsole(v *VM, note string) bool {
+	r, offset, ok := openConsoleTail(v.ID)
+	if !ok {
+		return false
+	}
+	t := newConsoleTail(v.ID, r, consolePath(v.ID), offset, &v.logBuf)
+	t.drain(make([]byte, consoleReadSize))
+	_, _ = io.WriteString(&v.logBuf, note)
+	v.setConsole(t)
+	go t.run()
+	return true
+}
+
+// recoverConsole copies into v's log what is left in the console file of a
+// VM whose VMM ended while no daemon ran, and removes the file.
+func recoverConsole(v *VM) {
+	r, offset, ok := openConsoleTail(v.ID)
+	if !ok {
+		return
+	}
+	t := newConsoleTail(v.ID, r, consolePath(v.ID), offset, &v.logBuf)
+	t.drain(make([]byte, consoleReadSize))
+	t.close()
+}
+
+// openConsoleTail opens VM id's console file for reading from its last
+// vmLogMaxBytes, and returns where that is.
+func openConsoleTail(id string) (*os.File, int64, bool) {
+	path := consolePath(id)
+	r, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			slog.Warn("vm: console file of a VM from before the daemon restarted cannot be read", "vm_id", id, "err", err)
+		}
+		return nil, 0, false
+	}
+	fi, err := r.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		_ = r.Close()
+		slog.Warn("vm: console file of a VM from before the daemon restarted is not a regular file", "vm_id", id, "err", err)
+		return nil, 0, false
+	}
+	offset := max(0, fi.Size()-vmLogMaxBytes.Load())
+	if _, err := r.Seek(offset, io.SeekStart); err != nil {
+		_ = r.Close()
+		return nil, 0, false
+	}
+	return r, offset, true
+}
+
+// consoleTail follows a console file into out until finished.
+type consoleTail struct {
+	vmID   string
+	f      *os.File
+	path   string
+	offset int64 // what has been read of the file
+	out    io.Writer
+	stop   chan struct{}
+	done   chan struct{}
+	once   sync.Once
+}
+
+func newConsoleTail(vmID string, f *os.File, path string, offset int64, out io.Writer) *consoleTail {
+	return &consoleTail{vmID: vmID, f: f, path: path, offset: offset, out: out, stop: make(chan struct{}), done: make(chan struct{})}
+}
+
+func (t *consoleTail) run() {
+	defer close(t.done)
+	defer recoverGoroutine("console tail", t.vmID)
+	buf := make([]byte, consoleReadSize)
+	wait := consolePollMin
+	for {
+		if t.drain(buf) > 0 {
+			wait = consolePollMin
+		} else {
+			wait = min(2*wait, consolePollMax)
+		}
+		t.trim()
+		select {
+		case <-t.stop:
+			// The VMM has exited: everything it wrote is in the file.
+			t.drain(buf)
+			return
+		case <-time.After(wait):
+		}
+	}
+}
+
+// drain copies the file from where it was read to its end, and returns how
+// much it copied.
+func (t *consoleTail) drain(buf []byte) int64 {
+	var total int64
+	for {
+		n, err := t.f.Read(buf)
+		if n > 0 {
+			// The log and the attach pipe never block and never fail.
+			_, _ = t.out.Write(buf[:n])
+			t.offset += int64(n)
+			total += int64(n)
+		}
+		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				slog.Debug("vm: read console file", "path", t.path, "err", err)
+			}
+			return total
+		}
+	}
+}
+
+// trim empties the file once it is all read and holds more than
+// consoleFileMax bytes. What the VMM appends between the check and the
+// truncation is lost: a guest that never pauses its output can lose a
+// little of it at that point, once per consoleFileMax bytes.
+func (t *consoleTail) trim() {
+	if t.offset < consoleFileMax {
+		return
+	}
+	fi, err := t.f.Stat()
+	if err != nil || fi.Size() != t.offset {
+		return
+	}
+	if err := t.f.Truncate(0); err != nil {
+		slog.Debug("vm: empty console file", "path", t.path, "err", err)
+		return
+	}
+	if _, err := t.f.Seek(0, io.SeekStart); err != nil {
+		slog.Debug("vm: rewind console file", "path", t.path, "err", err)
+		return
+	}
+	t.offset = 0
+}
+
+// finish copies what is left once the VMM has exited, and what the processes
+// it started wrote before they let go of the file, then closes and removes
+// the file.
+func (t *consoleTail) finish() {
+	awaitConsoleReleased(t.f)
+	t.once.Do(func() { close(t.stop) })
+	<-t.done
+	t.close()
+}
+
+func (t *consoleTail) close() {
+	_ = t.f.Close()
+	_ = os.Remove(t.path)
+}
+
+// setConsole records the console v's VMM writes to.
+func (v *VM) setConsole(t *consoleTail) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.console = t
+}
+
+// finishConsole copies the rest of the console of v's VMM, which has exited,
+// into its log and the attached stream, and lets the file go. Nothing when
+// the daemon follows no console file for v.
+func (v *VM) finishConsole() {
+	v.mu.Lock()
+	t := v.console
+	v.console = nil
+	v.mu.Unlock()
+	if t != nil {
+		t.finish()
+	}
+}

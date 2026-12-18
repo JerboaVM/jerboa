@@ -388,6 +388,7 @@ func (m *FirecrackerManager) rollbackRestore(v *VM, cmd *exec.Cmd, socket string
 			<-done
 		}
 	}
+	v.finishConsole()
 	if cleanup != nil {
 		cleanup()
 	}
@@ -501,6 +502,11 @@ func (m *FirecrackerManager) recoverRestore(ctx context.Context, op snapshot.Ope
 				v.mu.Unlock()
 				if err := m.store.Save(v); err != nil {
 					return err
+				}
+				// The store, which loaded v as restoring, followed no
+				// console file for it.
+				if !adoptConsole(v, "") {
+					slog.Debug("snapshot recovery: no console file for the restored guest", "vm_id", v.ID)
 				}
 				go adoptMonitor(m.store, v)
 				slog.Info("snapshot recovery: adopted restored guest", "vm_id", v.ID, "pid", pid)

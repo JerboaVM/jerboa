@@ -136,6 +136,6 @@ jerboa run service:latest -p 127.0.0.1:8080:8080 \
   -e MODE=production -v service-data:/data
 ```
 
-Guest root-disk writes remain ephemeral; mounted volume writes persist. Not yet validated: the hardware/macOS matrix beyond the Macs the release suites ran on, sleep/wake, more than four vCPUs, sustained workloads, upgrades, and a signed distribution. Adopted VMs retain the shared Linux implementation’s limitations around historical console capture and restart policies after adoption.
+Guest root-disk writes remain ephemeral; mounted volume writes persist. Not yet validated: the hardware/macOS matrix beyond the Macs the release suites ran on, sleep/wake, more than four vCPUs, sustained workloads, upgrades, and a signed distribution. Adopted VMs keep their console (Spark writes it to a file the new daemon follows) but, as on Linux, automatic restart policies are not applied after adoption.
 
 References: [gvproxy networking](https://github.com/containers/gvisor-tap-vsock), [Apple process accounting](https://github.com/apple-oss-distributions/xnu/blob/main/libsyscall/wrappers/libproc/libproc.h).

@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/AitorConS/jerboa/internal/hypervisor"
 	"github.com/AitorConS/jerboa/internal/snapshot"
 )
 
@@ -270,7 +271,19 @@ func (m *FirecrackerManager) startClaimed(ctx context.Context, id string, v *VM)
 	}
 	cmd := m.mkCmd(ctx, m.fcBin, "--api-sock", sockPath, "--config-file", cfgPath)
 
-	var stdout io.Writer = &v.logBuf
+	console, err := openConsole(id)
+	if err != nil {
+		failStart()
+		_ = os.Remove(rootfs)
+		return fmt.Errorf("start VM %s: %w", id, err)
+	}
+	launched := false
+	defer func() {
+		if !launched {
+			console.abandon()
+		}
+	}()
+	var consoleOut io.Writer = &v.logBuf
 	if v.Cfg.Attach {
 		// Never blocks: the VM is reaped whether or not anyone reads its console.
 		pipe := newAttachPipe()
@@ -278,10 +291,10 @@ func (m *FirecrackerManager) startClaimed(ctx context.Context, id string, v *VM)
 		v.logPipeReader = pipe
 		v.logPipeWriter = pipe
 		v.mu.Unlock()
-		stdout = io.MultiWriter(&v.logBuf, pipe)
+		consoleOut = io.MultiWriter(&v.logBuf, pipe)
 	}
-	cmd.Stdout = stdout
-	cmd.Stderr = &v.logBuf
+	cmd.Stdout = console.w
+	cmd.Stderr = console.w
 
 	limited := v.Cfg.CPUShares > 0 || v.Cfg.MemoryMax > 0
 	if limited {
@@ -304,6 +317,8 @@ func (m *FirecrackerManager) startClaimed(ctx context.Context, id string, v *VM)
 	}
 	configOwned = false
 	hostOwned = false
+	launched = true
+	console.launched(v, consoleOut)
 	exit := watchFCExit(cmd)
 
 	now := time.Now()
@@ -516,7 +531,10 @@ func (m *FirecrackerManager) beginStopping(v *VM) (stopProgress, error) {
 	}
 	_ = m.store.Save(v)
 	m.hchecker.Stop(v.ID)
-	v.SetExplicitStop()
+	v.mu.Lock()
+	v.explicitStop = true
+	v.stopRequested = true
+	v.mu.Unlock()
 	return stopStarted, nil
 }
 
@@ -524,7 +542,8 @@ func (m *FirecrackerManager) beginStopping(v *VM) (stopProgress, error) {
 // SIGTERM and SIGINT stop the VM in order (the guest signals its program,
 // waits for it and settles its disks), with Stop's claim, grace and
 // fallback. Every other signal is passed to the program through the VMM;
-// the VM keeps running whatever the program does with it. A VM that is not
+// the VM keeps running while the program does (a signal the program does
+// not handle can end it, and the VM with it). A VM that is not
 // running has no program to signal, and that is an error.
 func (m *FirecrackerManager) Signal(ctx context.Context, id string, sig GuestSignal) error {
 	v, err := m.store.Resolve(id)
@@ -615,6 +634,18 @@ func recordFCExit(log io.Writer, attached io.Writer, err error) {
 	}
 }
 
+// recordStopRequested ends the console of a VM someone stopped with the stop
+// notice, so the status the program ended with (143 for a program that does
+// not handle SIGTERM) is read as the stop rather than as a failure. The
+// attached stream gets it too, before its writer closes.
+func recordStopRequested(log io.Writer, attached io.Writer) {
+	message := hypervisor.StopNotice + "\n"
+	_, _ = io.WriteString(log, message)
+	if attached != nil {
+		_, _ = io.WriteString(attached, message)
+	}
+}
+
 // fcExit is the VMM process's exit. It is waited for once, when the process
 // starts, so that both the wait for the guest to boot and the monitor see it.
 type fcExit struct {
@@ -634,16 +665,23 @@ func watchFCExit(cmd *exec.Cmd) *fcExit {
 func (m *FirecrackerManager) monitor(v *VM, cmd *exec.Cmd, exit *fcExit, sockPath, cfgPath, vmmLog, rootfs string) {
 	defer recoverGoroutine(vmmName+" monitor", v.ID)
 	exitErr := waitFCProcess(cmd, exit, sockPath, m.countVMMs)
+	// What the VMM wrote before it exited comes before what the daemon
+	// adds about its end.
+	v.finishConsole()
 	failure := exitErr
 	now := time.Now()
 	v.mu.Lock()
 	explicitStop := v.explicitStop
+	stopRequested := v.stopRequested
 	var logWriter io.Writer
 	if v.logPipeWriter != nil {
 		logWriter = v.logPipeWriter
 	}
 	v.mu.Unlock()
-	if !explicitStop {
+	switch {
+	case stopRequested:
+		recordStopRequested(&v.logBuf, logWriter)
+	case !explicitStop:
 		recordFCExit(&v.logBuf, logWriter, exitErr)
 	}
 	v.mu.Lock()

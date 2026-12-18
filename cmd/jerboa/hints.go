@@ -125,20 +125,47 @@ var vmmErrorMarker = "[" + hypervisor.Name + " error]"
 // stopped says it stopped with an error: the last status the kernel printed
 // is not 0, or the daemon recorded an error. With neither (an older kernel,
 // output cut short) it counts as failed, so a hint is shown rather than lost.
+//
+// A program that ended because someone stopped the VM did not fail: the
+// daemon ends that console with the stop notice, and the status is then 0,
+// 143 (the stop's SIGTERM, not handled) or 137 (stop --force), or there is
+// none when the VMM was killed before the kernel printed it.
 func programFailed(logs string) bool {
+	if i := strings.LastIndex(logs, hypervisor.StopNotice); i >= 0 && strings.TrimSpace(logs[i+len(hypervisor.StopNotice):]) == "" {
+		code, ok := lastExitStatus(logs[:i])
+		return ok && code != 0 && code != 128+guestSIGTERM && code != 128+guestSIGKILL
+	}
 	if strings.Contains(logs, vmmErrorMarker) {
 		return true
 	}
-	if i := strings.LastIndex(logs, kernelExitPrefix); i >= 0 {
-		rest := logs[i+len(kernelExitPrefix):]
-		if j := strings.IndexAny(rest, "\r\n"); j >= 0 {
-			rest = rest[:j]
-		}
-		if code, err := strconv.Atoi(strings.TrimSpace(rest)); err == nil {
-			return code != 0
-		}
+	if code, ok := lastExitStatus(logs); ok {
+		return code != 0
 	}
 	return true
+}
+
+// Linux signal numbers, which the guest's exit statuses use whatever the
+// host is.
+const (
+	guestSIGKILL = 9
+	guestSIGTERM = 15
+)
+
+// lastExitStatus returns the last status the kernel printed in logs.
+func lastExitStatus(logs string) (int, bool) {
+	i := strings.LastIndex(logs, kernelExitPrefix)
+	if i < 0 {
+		return 0, false
+	}
+	rest := logs[i+len(kernelExitPrefix):]
+	if j := strings.IndexAny(rest, "\r\n"); j >= 0 {
+		rest = rest[:j]
+	}
+	code, err := strconv.Atoi(strings.TrimSpace(rest))
+	if err != nil {
+		return 0, false
+	}
+	return code, true
 }
 
 // printNanosHints scans logs for known failure signatures and prints an

@@ -53,3 +53,47 @@ func TestGuestOutputRaw(t *testing.T) {
 		t.Fatalf("sanitized write = %d, %v, %q", n, err, b.String())
 	}
 }
+
+// Guest output arrives in chunks that may cut an escape sequence or a UTF-8
+// character in two: the sanitized output is the same as for the whole
+// stream, whatever the cut (no stray "[0m" after a split color reset).
+func TestGuestOutputSplitAcrossWrites(t *testing.T) {
+	const stream = "\x1b[31mred\x1b[0m ok \x1b]0;title\x07é\x1bcdone\n"
+	want := sanitizeTerminal(stream)
+	for cut := 1; cut < len(stream); cut++ {
+		var b bytes.Buffer
+		w := guestOutput(&b, false)
+		for _, part := range []string{stream[:cut], stream[cut:]} {
+			n, err := w.Write([]byte(part))
+			if err != nil || n != len(part) {
+				t.Fatalf("cut %d: write = %d, %v", cut, n, err)
+			}
+		}
+		if b.String() != want {
+			t.Errorf("cut %d: got %q, want %q", cut, b.String(), want)
+		}
+	}
+	// Byte by byte too.
+	var b bytes.Buffer
+	w := guestOutput(&b, false)
+	for i := 0; i < len(stream); i++ {
+		_, _ = w.Write([]byte{stream[i]})
+	}
+	if b.String() != want {
+		t.Errorf("byte by byte: got %q, want %q", b.String(), want)
+	}
+}
+
+// An escape sequence the guest never ends is not held back without bound.
+func TestGuestOutputUnendedEscapeIsBounded(t *testing.T) {
+	var b bytes.Buffer
+	w := guestOutput(&b, false).(*sanitizingWriter)
+	_, _ = w.Write([]byte("\x1b]0;"))
+	chunk := bytes.Repeat([]byte("a"), 1024)
+	for range 8 {
+		_, _ = w.Write(chunk)
+	}
+	if len(w.pending) > maxPendingEscape {
+		t.Fatalf("held back %d bytes", len(w.pending))
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -500,4 +501,42 @@ func TestAutoRemoveFault_RemovalFails(t *testing.T) {
 	e.mgr.RemoveFn = nil
 	require.Len(t, e.mgr.List(), 1)
 	e.requireNoLeak()
+}
+
+// run --rm is kept with the VM, and a daemon that starts over VMs a previous
+// one ran (re-adopted, or found stopped) removes them as that one would have:
+// a stopped one at once, a running one once it stops. Others are left alone
+// (N12 of the v0.1.2 report).
+func TestAutoRemoveSurvivesADaemonRestart(t *testing.T) {
+	e := newFaultEnv(t)
+	info, rpcErr := e.run(api.RunParams{Name: "kept", NetworkName: faultNet, AutoRemove: true})
+	require.Nil(t, rpcErr)
+	v, err := e.mgr.Get(info.ID)
+	require.NoError(t, err)
+	require.True(t, v.Cfg.AutoRemove, "run --rm must be recorded with the VM")
+
+	// What the next daemon finds: VMs the previous one started, with no
+	// removal waiting for them.
+	ctx := context.Background()
+	start := func(name string, rm bool) *vm.VM {
+		v, err := e.mgr.Create(ctx, vm.Config{Name: name, ImagePath: "/images/app.img", AutoRemove: rm})
+		require.NoError(t, err)
+		require.NoError(t, e.mgr.Start(ctx, v.ID))
+		return v
+	}
+	stopped := start("stopped-rm", true)
+	require.NoError(t, e.mgr.Stop(ctx, stopped.ID))
+	running := start("running-rm", true)
+	plain := start("plain", false)
+	require.NoError(t, e.mgr.Stop(ctx, plain.ID))
+
+	e.s.resumeAutoRemove(ctx)
+	gone := func(id string) bool { _, err := e.mgr.Get(id); return err != nil }
+	require.Eventually(t, func() bool { return gone(stopped.ID) }, 10*time.Second, 10*time.Millisecond,
+		"a --rm VM that stopped while no daemon ran must be removed")
+	require.False(t, gone(running.ID), "a running --rm VM is removed only once it stops")
+	require.NoError(t, e.mgr.Stop(ctx, running.ID))
+	require.Eventually(t, func() bool { return gone(running.ID) }, 10*time.Second, 10*time.Millisecond,
+		"a --rm VM taken over running must be removed once it stops")
+	require.False(t, gone(plain.ID), "a VM without --rm must stay")
 }

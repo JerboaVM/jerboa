@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -85,6 +86,46 @@ func TestDaemonKilledWhileVMsRun(t *testing.T) {
 	require.Equal(t, 2, again.status().Boots)
 	e.stopAndRemove(again.id)
 	e.requireHealthy()
+}
+
+// TestAdoptedVMKeepsItsConsoleAndRm: a VM outlives the daemon that started
+// it with its console and its --rm. After the daemon is killed and started
+// again, `jerboa logs` shows what the guest printed before, the note of the
+// takeover, and what it prints afterwards (F-m11 of the v0.1.2 report); and
+// once stopped the VM is removed, as the first daemon would have done (N12).
+func TestAdoptedVMKeepsItsConsoleAndRm(t *testing.T) {
+	e := newEnv(t)
+	e.buildProbe()
+	netName, _ := e.network()
+	g := e.startGuest(guestOpts{name: "console", network: netName, args: []string{"--rm"}})
+	e.waitLog(g.id, "PROBE_READY", time.Minute)
+
+	e.killDaemon()
+	e.startDaemon()
+	requireNoOrphans(e, g.id)
+	if state := e.vmState(g.id); state != "running" {
+		// Linux and macOS take a surviving VMM over; elsewhere it may end
+		// with the daemon (TestDaemonKilledWhileVMsRun accepts both), and
+		// --rm then removes it at once.
+		if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+			t.Fatalf("the VM was not taken over (state %q)", state)
+		}
+		e.waitGone(g.id, 60*time.Second)
+		t.Skipf("the VM was not taken over (state %q)", state)
+	}
+	logs := e.logs(g.id)
+	ready := strings.Index(logs, "PROBE_READY")
+	note := strings.Index(logs, "took over this running VM")
+	require.Truef(t, ready >= 0 && note > ready, "the console from before the restart is lost:\n%s", logs)
+	require.NotContains(t, logs, "not available")
+
+	// Printed by the guest after the restart: followed by the new daemon.
+	e.ok("exec", g.id, "--signal", "SIGHUP")
+	e.waitLog(g.id, "PROBE_SIGNAL 1", time.Minute)
+
+	e.ok("stop", g.id)
+	e.waitGone(g.id, 60*time.Second)
+	e.waitNoVMM(g.id, 15*time.Second)
 }
 
 // TestDaemonRestartKeepsStoppedVMsAndData restarts the daemon cleanly and
