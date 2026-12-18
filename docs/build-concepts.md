@@ -359,6 +359,11 @@ hidden too, except ordinary words such as `TOKENIZER`, `SECRETARY` and
 `AWS_ACCESS_KEY_ID` is hidden. To hide any other
 variable, declare it a secret in the image.
 
+In the value of any other variable, `jerboa inspect` also hides the password
+of a URL written `scheme://user:password@host` (`DATABASE_URL=postgres://app:****@db/app`):
+the user and the rest of the URL stay. A password with an unencoded `/`, `?`,
+`#` or `,` is not recognized as one; declare such a variable a secret.
+
 ## Configuration Templates
 
 Most servers read a configuration file, not their environment. An image

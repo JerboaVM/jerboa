@@ -159,6 +159,44 @@ func TestLooksSecret(t *testing.T) {
 	require.Nil(t, MaskEnv(nil))
 }
 
+// A credential inside a URL is hidden whatever the variable is called; the
+// rest of the URL stays readable.
+func TestMaskEnvHidesURLPasswords(t *testing.T) {
+	require.Equal(t, []string{
+		"DATABASE_URL=postgres://app:****@db:5432/app?sslmode=disable",
+		"REDIS_URL=redis://:****@cache:6379/0",
+		"AMQP=amqp://u:****@h1:5672,amqp://v:****@h2:5672/vh",
+		"PLAIN_URL=https://example.com/path?q=a:b@c",
+		"USER_ONLY=ssh://git@github.com/x",
+		"NOTE=see http://a:****@h and http://h2",
+		"DB_PASSWORD=****",
+	}, MaskEnv([]string{
+		"DATABASE_URL=postgres://app:s3cr3t@db:5432/app?sslmode=disable",
+		"REDIS_URL=redis://:pw@cache:6379/0",
+		"AMQP=amqp://u:p1@h1:5672,amqp://v:p@2@h2:5672/vh",
+		"PLAIN_URL=https://example.com/path?q=a:b@c",
+		"USER_ONLY=ssh://git@github.com/x",
+		"NOTE=see http://a:b@h and http://h2",
+		"DB_PASSWORD=postgres://app:s3cr3t@db",
+	}))
+	require.Equal(t, "no url", MaskURLPasswords("no url"))
+	require.Equal(t, "x://", MaskURLPasswords("x://"))
+	require.Equal(t, "a://u:****@", MaskURLPasswords("a://u:p@"))
+}
+
+func FuzzMaskURLPasswords(f *testing.F) {
+	for _, s := range []string{"postgres://a:b@c/d", "://:@", "x://a:b@c://d:e@f", "a://b@c:d@e", "é://ü:ñ@ß"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		got := MaskURLPasswords(s)
+		if !strings.Contains(s, "://") {
+			require.Equal(t, s, got)
+		}
+		require.Equal(t, got, MaskURLPasswords(got), "masking is idempotent")
+	})
+}
+
 func TestNameParts(t *testing.T) {
 	require.Equal(t, []string{"DB", "PASSWORD"}, nameParts("DB_PASSWORD"))
 	require.Equal(t, []string{"DB", "PASSWORD"}, nameParts("dbPassword"))

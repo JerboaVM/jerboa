@@ -40,6 +40,9 @@ upgraded in place: their history is in the git history of this file.
   An image with no `[templates]` and no `[init]` is configured through its
   environment only, so `jerboa run -e` no longer prints a notice for it.
   An image that declares variables still names the ones it does not declare.
+- **`jerboa inspect` hides the password of a URL in any variable's value**
+  (`DATABASE_URL=postgres://app:****@db/app`), not only the values of
+  variables whose name says they are a credential.
 
 ### Fixed
 
