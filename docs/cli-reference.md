@@ -122,7 +122,7 @@ Key flags:
 | `-e, --env` | Repeatable environment variable `KEY=VALUE` (`KEY` alone takes the value of this shell's variable, or is left out when it is not set); also renders the image's [configuration templates]({% link build-concepts.md %}#configuration-templates) and, on a first run, [initializes its database]({% link build-concepts.md %}#database-initialization) (`POSTGRES_PASSWORD`, `MYSQL_ROOT_PASSWORD`, ...). A variable the image does not declare reaches only the program's environment, with a notice when the image declares others (an image with no `[templates]` or `[init]` prints none). A value may hold spaces but not a line break ([environment variables]({% link build-concepts.md %}#environment-variables)) |
 | `--env-file` | Read env vars from a file in Docker's format: one `KEY=VALUE` per line, the value taken literally (quotes included, no `export`, no variable expansion); empty lines and lines starting with `#` are ignored, and a line with only `KEY` takes this shell's value. Explicit `-e` flags override matching keys |
 | `--name` | Human-readable VM name: letters, digits and `_.-`, starting with a letter or digit, at most 64 characters |
-| `--rm` | Remove the VM once it stops, also when the daemon restarted in between. With `--attach`, a client that goes away (Ctrl-C, killed, its output pipe closed) leaves the VM running: `--rm` removes it when it stops (`jerboa stop`) |
+| `--rm` | Remove the VM once it stops, also when the daemon restarted in between. With `--attach`, the VM belongs to the command: if the command goes away before the VM ends, the VM is stopped and removed (see below) |
 | `-v, --volume` | Named volume mount `name:path[:ro]`; a host folder shared live, as a bind mount: `./dir:/path[:ro]`; or a host folder copied into a volume of the VM's own, removed with it: `./dir:/path:copy[,ro]` ([host folders]({% link build-concepts.md %}#host-folders)) |
 | `--attach` | Stream serial console and block |
 | `--raw` | With `--attach`, keep terminal control sequences in the console output |
@@ -161,6 +161,17 @@ Notes:
   is nice 14 and 1 is nice 19. A VM never gets more priority than the daemon
   has: a daemon started at nice 5 maps 10000 to 5. `jerboa inspect` shows the
   nice value chosen.
+- With `--attach --rm` the VM lives as long as the command. The first
+  Ctrl-C (or SIGTERM) asks the daemon to stop the VM, as `jerboa stop` does,
+  and keeps showing the console until the guest has shut down; a second one
+  leaves at once. If the command goes away without a word (killed, its
+  connection cut, its output pipe closed as in `| head`), the daemon notices
+  and stops the VM itself. The stop asks the guest to power down and kills
+  it after the usual grace period; `--rm` then removes it. A command that
+  is only stuck (a terminal in scroll lock) has not gone away, and its VM
+  goes on.
+- With `--attach` and without `--rm`, Ctrl-C or a dropped connection only
+  detaches: the VM goes on running, and `jerboa stop` stops it.
 - `--attach` requests an opt-in framed `VM.Attach` stream: console bytes remain
   separate from a terminal result, so a failed VM makes the CLI exit nonzero.
   Older daemons still send raw console bytes and cannot report terminal status

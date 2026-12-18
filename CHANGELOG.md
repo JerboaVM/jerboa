@@ -21,6 +21,15 @@ upgraded in place: their history is in the git history of this file.
 
 ### Changed
 
+- **`jerboa run --attach --rm` stops its VM when the command goes away.**
+  Ctrl-C or SIGTERM now asks the daemon to stop the VM (a second Ctrl-C
+  leaves at once), and a command that dies without a word (killed, its
+  connection cut, its output pipe closed as in `| head`) has its VM stopped
+  by the daemon. The stop is the usual one, power-down and then a kill after
+  the grace period, and `--rm` then removes the VM. Before, the VM went on
+  running until someone stopped it. Without `--rm`, leaving an attach still
+  leaves the VM running.
+
 - **Image names given now must be lowercase**, as registries require:
   `jerboa build --name MyImage` and `jerboa tag web MyImage:latest` are refused
   with the lowercase spelling to use. The name `jerboa build` takes from the

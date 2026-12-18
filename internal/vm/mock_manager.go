@@ -61,7 +61,30 @@ func (m *MockManager) Start(ctx context.Context, id string) error {
 	if err := v.transition(StateStarting); err != nil {
 		return err
 	}
+	if v.Cfg.Attach {
+		// An attach pipe like the real managers', which Stop and Kill end.
+		pipe := newAttachPipe()
+		v.mu.Lock()
+		v.logPipeReader = pipe
+		v.logPipeWriter = pipe
+		v.mu.Unlock()
+	}
 	return v.transition(StateRunning)
+}
+
+// stopped moves v to stopped and ends its attach stream, as the end of the
+// VMM does.
+func (m *MockManager) stopped(v *VM) error {
+	if err := v.transition(StateStopped); err != nil {
+		return err
+	}
+	v.mu.RLock()
+	pipe := v.logPipeWriter
+	v.mu.RUnlock()
+	if pipe != nil {
+		_ = pipe.Close()
+	}
+	return nil
 }
 
 func (m *MockManager) Stop(ctx context.Context, id string) error {
@@ -81,7 +104,7 @@ func (m *MockManager) Stop(ctx context.Context, id string) error {
 	if err := v.transition(StateStopping); err != nil {
 		return err
 	}
-	return v.transition(StateStopped)
+	return m.stopped(v)
 }
 
 func (m *MockManager) Kill(ctx context.Context, id string) error {
@@ -95,7 +118,7 @@ func (m *MockManager) Kill(ctx context.Context, id string) error {
 		return fmt.Errorf("mock manager: vm %s not found", id)
 	}
 	_ = v.transition(StateStopping)
-	return v.transition(StateStopped)
+	return m.stopped(v)
 }
 
 func (m *MockManager) Signal(ctx context.Context, id string, sig GuestSignal) error {

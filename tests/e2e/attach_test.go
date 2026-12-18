@@ -5,6 +5,7 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"strings"
 	"sync"
@@ -96,49 +97,67 @@ func waitReaped(e *env, vmID string) {
 
 // TestAttachedVMIsReapedWhenNobodyReads covers the console nobody reads any
 // more. A guest floods its console under `run --attach --rm`; then the
-// reader goes away: once killed outright, once frozen (a terminal in scroll
-// lock, a pipe to a stuck program). In both cases `jerboa stop` must stop
-// the VM, the VMM process must be gone, and --rm must remove it: a console
-// without a reader must not hold the VM.
+// reader goes away.
+//   - Killed outright (a crash, SIGKILL, a pipe closed under it): the VM is
+//     the client's, so the daemon stops it by itself and --rm removes it.
+//   - Interrupted (Ctrl-C): the CLI asks for the stop, shows the guest
+//     going down and exits; --rm removes the VM.
+//   - Frozen (a terminal in scroll lock, a pipe to a stuck program): the
+//     client is still there, so the guest goes on; `jerboa stop` must then
+//     stop it, and --rm remove it.
+//
+// In every case the VMM process must be gone: a console without a reader
+// must not hold the VM. The cases share one daemon, which must still run
+// the next guest afterwards.
 func TestAttachedVMIsReapedWhenNobodyReads(t *testing.T) {
+	e := newEnv(t)
+	e.buildProbe()
 	for _, tc := range []struct {
 		name   string
+		leave  func(pid int) error
 		frozen bool
 	}{
-		{"reader killed", false},
-		{"reader frozen", true},
+		{name: "reader killed", leave: killPID},
+		{name: "reader interrupted", leave: interruptPID},
+		{name: "reader frozen", leave: freezePID, frozen: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newEnv(t)
-			e.buildProbe()
+			e.t = t
 			pid, wait, vmID, _ := attachedFlood(t, e)
-
-			if tc.frozen {
-				require.NoError(t, freezePID(pid))
-				t.Cleanup(func() { _ = killPID(pid) })
-			} else {
+			err := tc.leave(pid)
+			if errors.Is(err, errors.ErrUnsupported) {
+				// No Ctrl-C to send here: end the client as a crash would.
 				require.NoError(t, killPID(pid))
+				waitReaped(e, vmID)
+				wait()
+				t.Skipf("%s: no way to interrupt a process here", tc.name)
 			}
+			require.NoError(t, err)
+			if !tc.frozen {
+				waitReaped(e, vmID)
+				wait()
+				return
+			}
+			t.Cleanup(func() { _ = killPID(pid) })
 			// The guest goes on writing with nobody taking its output:
 			// far more than any buffer between the VMM and the reader
 			// holds.
 			time.Sleep(3 * time.Second)
-			require.Equal(t, "running", e.vmState(vmID), "losing its reader must not stop the guest")
+			require.Equal(t, "running", e.vmState(vmID), "a reader that is still there must not stop the guest")
 
 			res := e.runFor(60*time.Second, "stop", vmID)
 			require.Zerof(t, res.code, "stop of a VM whose console nobody reads:\n%s", res.all())
 			waitReaped(e, vmID)
-			if tc.frozen {
-				require.NoError(t, killPID(pid))
-			}
+			require.NoError(t, killPID(pid))
 			wait()
-
-			// The daemon is not left wedged: it runs the next guest.
-			res = e.runFor(2*time.Minute, "run", "probe", "--attach", "--rm", "-e", "PROBE_EXIT=0")
-			require.Zerof(t, res.code, "run after the reaped VM:\n%s", res.all())
-			require.Contains(t, res.stdout, "PROBE_EXIT 0")
 		})
 	}
+	e.t = t
+
+	// The daemon is not left wedged: it runs the next guest.
+	res := e.runFor(2*time.Minute, "run", "probe", "--attach", "--rm", "-e", "PROBE_EXIT=0")
+	require.Zerof(t, res.code, "run after the reaped VMs:\n%s", res.all())
+	require.Contains(t, res.stdout, "PROBE_EXIT 0")
 }
 
 // TestAttachedGuestThatExitsWhileFlooding checks the other end of the same

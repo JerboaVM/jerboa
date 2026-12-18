@@ -2,14 +2,17 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"math"
 	"net"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -293,11 +296,36 @@ func newRunCmd(socketPath *string) *cobra.Command {
 				// Collect the serial stream so known guest failure signatures can
 				// be explained once the VM stops (see hints.go).
 				collector := newHintCollector(guestOutput(cmd.OutOrStdout(), raw))
-				err := client.Attach(cmd.Context(), info.ID, collector)
+				attachCtx := cmd.Context()
+				if rm {
+					// The VM is this command's: Ctrl-C or SIGTERM stops it
+					// (and --rm removes it) instead of leaving it running.
+					sigs := make(chan os.Signal, 2)
+					signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+					vmName := info.Name
+					if vmName == "" {
+						vmName = info.ID
+					}
+					var endWatch func()
+					attachCtx, endWatch = stopOnInterrupt(attachCtx, sigs, cmd.ErrOrStderr(), vmName, func(ctx context.Context) error {
+						stopClient, err := api.Dial(*socketPath)
+						if err != nil {
+							return fmt.Errorf("connect to daemon: %w", err)
+						}
+						defer func() { _ = stopClient.Close() }()
+						return stopClient.Stop(ctx, info.ID, false)
+					})
+					defer func() {
+						signal.Stop(sigs)
+						endWatch()
+					}()
+				}
+				err := client.Attach(attachCtx, info.ID, collector)
 				// A program that failed is the case hints are for: they are
 				// printed before the attach error, not instead of it. An
 				// attach that ended otherwise (Ctrl-C, a dropped
-				// connection) leaves the program running.
+				// connection) leaves the program running, unless the run
+				// asked for --rm: the daemon then stops the VM.
 				collector.PrintHintsAfter(cmd.ErrOrStderr(), err)
 				if err != nil {
 					return fmt.Errorf("run: attach: %w", err)
@@ -316,7 +344,7 @@ func newRunCmd(socketPath *string) *cobra.Command {
 	cmd.Flags().StringArrayVarP(&envs, "env", "e", nil, "set environment variable KEY=VALUE (repeatable)")
 	cmd.Flags().StringVar(&envFile, "env-file", "", "read environment variables from file (one KEY=VALUE per line)")
 	cmd.Flags().StringVar(&name, "name", "", "assign a name to the VM instance")
-	cmd.Flags().BoolVar(&rm, "rm", false, "automatically remove the VM when it stops")
+	cmd.Flags().BoolVar(&rm, "rm", false, "automatically remove the VM when it stops; with --attach, the VM is also stopped when this command is interrupted or goes away")
 	cmd.Flags().StringArrayVarP(&volumes, "volume", "v", nil, "mount a volume: name:/guestpath[:ro]; share a host folder live: ./dir:/guestpath[:ro]; or copy one into a volume of the VM's own: ./dir:/guestpath:copy[,ro] (repeatable)")
 	cmd.Flags().BoolVar(&attach, "attach", false, "attach to VM serial console (blocks until VM stops)")
 	cmd.Flags().BoolVar(&raw, "raw", false, "print the serial console unfiltered, terminal control sequences included")
