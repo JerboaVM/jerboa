@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -119,8 +120,13 @@ func TestAdoptedVMKeepsItsConsole(t *testing.T) {
 
 	e.killDaemon()
 	e.startDaemon()
-	if e.vmState(g.id) != "running" {
-		t.Skipf("the VM was not taken over (state %q)", e.vmState(g.id))
+	if state := e.vmState(g.id); state != "running" {
+		// Linux and macOS take a surviving VMM over; elsewhere it may end
+		// with the daemon (TestDaemonKilledWhileVMsRun accepts both).
+		if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+			t.Fatalf("the VM was not taken over (state %q)", state)
+		}
+		t.Skipf("the VM was not taken over (state %q)", state)
 	}
 	logs := e.logs(g.id)
 	ready := strings.Index(logs, "PROBE_READY")
