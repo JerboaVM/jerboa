@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -290,4 +291,15 @@ func TestPkgLoadImageName(t *testing.T) {
 		name, tag := pkgLoadImageName(tc.source, tc.ref)
 		require.Equal(t, tc.name+":"+tc.tag, name+":"+tag, tc.ref)
 	}
+}
+
+// pkg load runs its image by name, so jerboa ps shows that name and not the
+// disk digest, and pins the run to the disk it built.
+func TestPkgLoadRunsTheImageByName(t *testing.T) {
+	res := api.ImageManifestResult{Name: "busybox", Tag: "1.0", DiskDigest: "sha256:" + strings.Repeat("ab", 32)}
+	p := pkgLoadRunParams(res, false)
+	require.Equal(t, "busybox:1.0", p.Image)
+	require.Equal(t, res.DiskDigest, p.ExpectedDigest)
+	require.False(t, p.Attach)
+	require.True(t, pkgLoadRunParams(res, true).Attach)
 }

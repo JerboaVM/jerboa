@@ -601,7 +601,7 @@ Subcommands:
 | `pkg list` | List locally cached packages; with no `--source` it lists **both** the ops and jerboa sources (so `pkg create` packages are visible), `--source ops\|jerboa` filters to one |
 | `pkg search <query>` | Search remote index |
 | `pkg get <ref>` | Download package |
-| `pkg remove <ref>` | Remove cached package (every version without `:version`). A package downloaded for more than one platform needs `--platform` to say which variant goes |
+| `pkg remove <ref>` | Remove cached package (every version without `:version`), and say which platform it was for. With no `--source`, a name that `pkg list` shows under JERBOA PACKAGES (or any name without a `<namespace>/`) is removed from the jerboa source, and an ops ref from ops. A package downloaded for more than one platform needs `--platform` to say which variant goes |
 | `pkg create <name>[:version] <binary>` | Create a local package |
 | `pkg from-docker <name>[:version] <image>` | Extract a binary and libraries from a Docker image |
 | `pkg push <name>:<version> <index-url>` | Push a local package to a remote index |
@@ -685,7 +685,9 @@ and the daemon boots it with its own (see the
 `jerboa images sbom <ref>` prints the image's software bill of materials, a
 CycloneDX 1.6 document the build stores with the disk (see
 [What a build produces]({% link build-concepts.md %}#software-bill-of-materials)).
-Pulled images have none yet.
+A pulled image has the SBOM its publisher signed (the pull's
+"provenance and sbom" attestations): the daemon keeps it once the signature
+verifies. An image pulled unsigned has none.
 
 `pkg load` uses the root command's endpoint and authentication configuration,
 including `--host` and `JERBOA_HOST`. Use `--source jerboa` for local packages.

@@ -98,6 +98,11 @@ func TestDockerDaemonHint(t *testing.T) {
 	if !strings.Contains(hint, "DOCKER_CONFIG") || !strings.Contains(hint, "DOCKER_HOST") {
 		t.Fatalf("hint = %q", hint)
 	}
+	// Docker 28 and later word it differently (F-m17: the hint was missing).
+	hint = dockerDaemonHint("failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /var/run/docker.sock: connect: no such file or directory")
+	if !strings.Contains(hint, "DOCKER_CONFIG") || !strings.Contains(hint, "DOCKER_HOST") {
+		t.Fatalf("hint for the newer wording = %q", hint)
+	}
 	if got := dockerDaemonHint("manifest unknown"); got != "" {
 		t.Fatalf("a hint for another failure: %q", got)
 	}

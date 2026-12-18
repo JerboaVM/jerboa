@@ -209,6 +209,11 @@ func (s *Server) handleImageRemove(params json.RawMessage) (any, *api.RPCError) 
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, &api.RPCError{Code: -32602, Message: "invalid params: " + err.Error()}
 	}
+	// The check below and the removal are one step: VM.Run and snapshot
+	// restore register their VMs under resourceMu too, so no VM can be
+	// created on the image between the two.
+	s.resourceMu.Lock()
+	defer s.resourceMu.Unlock()
 	// Refuse to remove an image that a VM still references, like `docker rmi`:
 	// a VM would be left naming an image that no longer exists. A VM is
 	// affected when the removal drops the tag it runs, or the disk it runs
@@ -526,7 +531,7 @@ func (s *Server) handleImageSBOM(params json.RawMessage) (any, *api.RPCError) {
 	}
 	data, err := s.imgStore.SBOM(p.Ref)
 	if errors.Is(err, image.ErrNoSBOM) {
-		return nil, &api.RPCError{Code: -32000, Message: p.Ref + " has no SBOM: it was pulled, or built before images recorded one; rebuild it with this daemon"}
+		return nil, &api.RPCError{Code: -32000, Message: p.Ref + " has no SBOM: it was pulled unsigned (a pulled image keeps the SBOM its publisher signed), or pulled or built by an older daemon; pull or rebuild it with this daemon"}
 	}
 	if err != nil {
 		return nil, &api.RPCError{Code: -32000, Message: err.Error()}

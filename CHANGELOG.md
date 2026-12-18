@@ -43,6 +43,23 @@ upgraded in place: their history is in the git history of this file.
 
 ### Fixed
 
+- **`jerboa images sbom` shows the SBOM of a signed image you pulled.** The
+  pull verifies the SBOM its publisher signed and now keeps it with the
+  image; an image pulled unsigned still has none, and the message says so.
+- **`jerboa rmi` and `jerboa run` no longer race.** An image a VM is starting
+  on can no longer be removed between the in-use check and the removal.
+- **`jerboa pkg load` runs its image by name**, so `jerboa ps` shows
+  `name:version` instead of the disk digest.
+- **`jerboa pkg remove` finds packages without `--source`.** A name that
+  `pkg list` shows under JERBOA PACKAGES is removed from there (it used to
+  be looked up as an ops package and fail), and the message says which
+  platform was removed.
+- **`jerboa pkg get` and `pkg create` print no raw log lines**
+  (`… INFO package downloaded …`), only their own message.
+- **`jerboa pkg from-docker` explains a Docker CLI that cannot reach its
+  daemon** with current Docker versions too ("failed to connect to the docker
+  API"): set `DOCKER_CONFIG` or `DOCKER_HOST` when HOME is not yours. Every
+  failed Docker call now shows what Docker printed.
 - Clearer errors: a published port another program holds on Linux says
   `host port …/tcp is already in use by another VM or program`, as on macOS;
   a `pattern` that does not compile quotes the pattern as written;
