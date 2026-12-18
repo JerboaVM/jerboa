@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/AitorConS/jerboa/internal/naming"
 )
 
 // logicalNetworkNameRe matches the name of the network a VM joins.
@@ -18,9 +20,6 @@ var logicalNetworkNameRe = regexp.MustCompile(`^[a-zA-Z0-9_.:-]{1,128}$`)
 // memoryRe matches QEMU memory strings: a positive integer with an optional
 // binary unit suffix (e.g. "512", "256M", "1G", "2GiB").
 var memoryRe = regexp.MustCompile(`^[1-9][0-9]*([KkMmGgTt]i?[Bb]?)?$`)
-
-// envKeyRe matches a valid environment variable name.
-var envKeyRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // hasBootArgUnsafe reports whether s contains whitespace or control characters,
 // which a volume label or a guest path cannot hold: they reach the guest in
@@ -133,13 +132,13 @@ func validateVMConfig(cfg Config) error {
 		}
 	}
 
-	for i, kv := range cfg.Env {
+	for _, kv := range cfg.Env {
 		key, val, ok := strings.Cut(kv, "=")
 		if !ok {
-			return fmt.Errorf("validate config: Env[%d] %q must be KEY=VALUE", i, kv)
+			return fmt.Errorf("environment variable %q must be NAME=VALUE", key)
 		}
-		if !envKeyRe.MatchString(key) {
-			return fmt.Errorf("validate config: Env[%d] key %q is invalid (want [A-Za-z_][A-Za-z0-9_]*)", i, key)
+		if err := naming.CheckEnvName(key); err != nil {
+			return err
 		}
 		if err := checkEnvValue(key, val); err != nil {
 			return err

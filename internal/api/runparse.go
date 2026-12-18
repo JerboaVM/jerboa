@@ -42,6 +42,9 @@ func ParseRestartPolicy(spec string) (RestartSpec, error) {
 		return RestartSpec{}, fmt.Errorf("restart policy must be never, on-failure, or always, got %q", policy)
 	}
 	rs := RestartSpec{Policy: policy}
+	if len(parts) == 2 && policy == "never" {
+		return RestartSpec{}, fmt.Errorf("restart policy never takes no max-retries (got %q): a VM that is never restarted has no retries to count", spec)
+	}
 	if len(parts) == 2 {
 		maxRetries, err := strconv.Atoi(parts[1])
 		if err != nil {

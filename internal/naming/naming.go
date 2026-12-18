@@ -151,3 +151,14 @@ type NotFoundError struct {
 func (e *NotFoundError) Error() string { return fmt.Sprintf("%s %q not found", e.Kind, e.Name) }
 
 func (e *NotFoundError) Unwrap() error { return e.Err }
+
+// envNameRE is what a program's environment variable may be called.
+var envNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// CheckEnvName refuses a name a VM's environment variable cannot have.
+func CheckEnvName(name string) error {
+	if !envNameRE.MatchString(name) {
+		return fmt.Errorf("environment variable name %q is not valid: use letters, digits and _, not starting with a digit", name)
+	}
+	return nil
+}

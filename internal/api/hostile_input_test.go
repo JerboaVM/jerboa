@@ -66,6 +66,7 @@ func TestParseRestartPolicy_HostileInput(t *testing.T) {
 	bad := []string{
 		"", ":", "always:", "on-failure:-1", "on-failure:many", "on-failure:1:2", "on-failure:1.5",
 		"on-failure:99999999999999999999", "unless-stopped", "no", " always", "always ", "on_failure", "never\n",
+		"never:2", "never:0", "NEVER:1",
 	}
 	for _, spec := range bad {
 		got, err := ParseRestartPolicy(spec)

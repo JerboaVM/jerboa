@@ -12,6 +12,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// rmi of an empty name says so before the daemon is asked, instead of the
+// store's "not found" of nothing.
+func TestRmiRefusesAnEmptyName(t *testing.T) {
+	e := afIsolate(t)
+	for _, name := range []string{"", " "} {
+		res := e.run("rmi", name)
+		afCleanError(t, res.err, "rmi: the image name is empty")
+	}
+	require.Zero(t, e.dials.Load())
+}
+
 // Every command called with the wrong number of arguments must say so and
 // stop there: no connection to the daemon, no file written, no half-done
 // work. The table is the whole command tree, so a new command that forgets
@@ -58,7 +69,7 @@ func TestEveryCommandChecksItsArgumentCount(t *testing.T) {
 
 		{[]string{"volume", "create"}, "accepts 1 arg(s), received 0"},
 		{[]string{"volume", "create", "a", "b"}, "accepts 1 arg(s), received 2"},
-		{[]string{"volume", "rm"}, "accepts 1 arg(s), received 0"},
+		{[]string{"volume", "rm"}, "requires at least 1 arg(s), only received 0"},
 		{[]string{"volume", "inspect"}, "accepts 1 arg(s), received 0"},
 		{[]string{"volume", "seed"}, "accepts 1 arg(s), received 0"},
 		{[]string{"volume", "migrate"}, "accepts 1 arg(s), received 0"},
@@ -66,7 +77,7 @@ func TestEveryCommandChecksItsArgumentCount(t *testing.T) {
 		{[]string{"network", "create"}, "accepts 1 arg(s), received 0"},
 		{[]string{"network", "create", "a", "b"}, "accepts 1 arg(s), received 2"},
 		{[]string{"network", "inspect"}, "accepts 1 arg(s), received 0"},
-		{[]string{"network", "rm"}, "accepts 1 arg(s), received 0"},
+		{[]string{"network", "rm"}, "requires at least 1 arg(s), only received 0"},
 
 		{[]string{"snapshot", "create", "vm"}, "accepts 2 arg(s), received 1"},
 		{[]string{"snapshot", "restore", "vm"}, "accepts 2 arg(s), received 1"},
@@ -213,7 +224,7 @@ func TestVolumeCommandsRejectBadInputBeforeReachingTheDaemon(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"size words", []string{"volume", "create", "data", "--size", "big"}, `volume create: invalid size: invalid size "big"`},
+		{"size words", []string{"volume", "create", "data", "--size", "big"}, `volume create: --size: invalid size "big"`},
 		{"size fraction", []string{"volume", "create", "data", "--size", "1.5G"}, `invalid size "1.5G"`},
 		{"size lowercase unit", []string{"volume", "create", "data", "--size", "1g"}, `invalid size "1g"`},
 		{"size unit only", []string{"volume", "create", "data", "--size", "G"}, `invalid size "G"`},
@@ -350,6 +361,8 @@ func TestBuildAndTagRefuseBadNames(t *testing.T) {
 		{[]string{"build", "--tag", "v 1", dir}, `invalid tag "v 1"`},
 		{[]string{"tag", "web:latest", "Bad Tag"}, `invalid image name "Bad Tag"`},
 		{[]string{"tag", "web:latest", "web:bad tag"}, `invalid tag "bad tag"`},
+		{[]string{"build", "--name", "MyImage", dir}, `invalid image name "MyImage": use lowercase letters (myimage)`},
+		{[]string{"tag", "web:latest", "MyImage:latest"}, `invalid image name "MyImage": use lowercase letters (myimage)`},
 	} {
 		res := e.run(tc.args...)
 		require.Error(t, res.err, tc.args)

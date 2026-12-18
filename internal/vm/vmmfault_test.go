@@ -30,3 +30,23 @@ func TestDescribeVMMFault(t *testing.T) {
 		require.Equal(t, tc.want, describeVMMFault(json.RawMessage(tc.raw)), tc.raw)
 	}
 }
+
+// A guest that did not exit cleanly is described by its program's exit code
+// or the VM's failure, not by the VMM's state names and a JSON null.
+func TestGuestExitError(t *testing.T) {
+	for _, tc := range []struct {
+		state string
+		code  int
+		raw   string
+		want  string
+	}{
+		{"Exited", 7, `null`, "the program exited with code 7"},
+		{"Exited", 1, `{"fault_code":"GUEST_PANIC","fault_message":"kernel panic"}`, "the program exited with code 1: kernel panic"},
+		{"Failed", -1, `{"fault_code":"RSS_LIMIT_EXCEEDED"}`, "the VM failed: RSS_LIMIT_EXCEEDED"},
+		{"Failed", 2, `null`, "the VM failed (exit code 2): no reason given"},
+	} {
+		err := guestExitError(tc.state, tc.code, json.RawMessage(tc.raw))
+		require.EqualError(t, err, tc.want)
+		require.NotContains(t, err.Error(), "null")
+	}
+}

@@ -247,6 +247,7 @@ func TestValidate(t *testing.T) {
 		{"required and default", func(s *Spec) { s.Vars["X"] = Var{Required: true, Default: ptr("")} }, "one or the other"},
 		{"default with a line break", func(s *Spec) { s.Vars["X"] = Var{Default: ptr("a\nb")} }, "line break"},
 		{"pattern", func(s *Spec) { s.Vars["X"] = Var{Pattern: "[a-"} }, "pattern of X"},
+		{"pattern only valid once wrapped", func(s *Spec) { s.Vars["X"] = Var{Pattern: "a)|(b"} }, "pattern of X: `a)|(b` does not compile"},
 		{"long pattern", func(s *Spec) { s.Vars["X"] = Var{Pattern: strings.Repeat("a", MaxPatternLen+1)} }, "pattern of X"},
 		{"default outside the pattern", func(s *Spec) { s.Vars["X"] = Var{Default: ptr("80x"), Pattern: "[0-9]+"} }, "does not match"},
 		{"description", func(s *Spec) { s.Vars["X"] = Var{Description: strings.Repeat("d", MaxDescriptionLen+1)} }, "description"},
@@ -482,4 +483,18 @@ func FuzzRender(f *testing.F) {
 			require.Equal(t, string(src), string(out))
 		}
 	})
+}
+
+// A pattern that does not compile is quoted as the author wrote it, not as
+// the anchored expression it is compiled into.
+func TestPatternCompileErrorQuotesTheAuthorsPattern(t *testing.T) {
+	_, err := compilePattern("[0-9")
+	require.EqualError(t, err, "`[0-9` does not compile: missing closing ] in `[0-9`")
+	require.NotContains(t, err.Error(), "(?:")
+	require.NotContains(t, err.Error(), ")$")
+	_, err = compilePattern("a)|(b")
+	require.ErrorContains(t, err, "`a)|(b` does not compile: unexpected )")
+	re, err := compilePattern("a|b")
+	require.NoError(t, err)
+	require.False(t, re.MatchString("ab"), "still anchored")
 }

@@ -86,6 +86,7 @@ func TestHandleRun_RejectsDuplicateStaticIP(t *testing.T) {
 	_, rpcErr = s.handleRun(ctx, runParams(t, p2))
 	require.NotNil(t, rpcErr, "a second VM with the same static IP must be rejected")
 	require.Contains(t, rpcErr.Message, "reserve ip")
+	require.Equal(t, `reserve ip: ip already allocated: 10.100.0.50 in network "testnet"`, rpcErr.Message, "the step is named once")
 }
 
 func TestHandleRun_RejectsAlreadyAllocatedIP(t *testing.T) {

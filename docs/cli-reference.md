@@ -119,7 +119,7 @@ Key flags:
 | `--memory` | VM memory, default `256M` |
 | `--cpus` | vCPU count, default `1` |
 | `-p, --port` | Port mapping `[bindaddr:]host:guest[/tcp\|udp]`; without a bind address the port publishes on all interfaces, `127.0.0.1:host:guest` restricts it to localhost |
-| `-e, --env` | Repeatable environment variable `KEY=VALUE` (`KEY` alone takes the value of this shell's variable, or is left out when it is not set); also renders the image's [configuration templates]({% link build-concepts.md %}#configuration-templates) and, on a first run, [initializes its database]({% link build-concepts.md %}#database-initialization) (`POSTGRES_PASSWORD`, `MYSQL_ROOT_PASSWORD`, ...). A variable the image does not declare reaches only the program's environment, with a notice. A value may hold spaces but not a line break ([environment variables]({% link build-concepts.md %}#environment-variables)) |
+| `-e, --env` | Repeatable environment variable `KEY=VALUE` (`KEY` alone takes the value of this shell's variable, or is left out when it is not set); also renders the image's [configuration templates]({% link build-concepts.md %}#configuration-templates) and, on a first run, [initializes its database]({% link build-concepts.md %}#database-initialization) (`POSTGRES_PASSWORD`, `MYSQL_ROOT_PASSWORD`, ...). A variable the image does not declare reaches only the program's environment, with a notice when the image declares others (an image with no `[templates]` or `[init]` prints none). A value may hold spaces but not a line break ([environment variables]({% link build-concepts.md %}#environment-variables)) |
 | `--env-file` | Read env vars from a file in Docker's format: one `KEY=VALUE` per line, the value taken literally (quotes included, no `export`, no variable expansion); empty lines and lines starting with `#` are ignored, and a line with only `KEY` takes this shell's value. Explicit `-e` flags override matching keys |
 | `--name` | Human-readable VM name: letters, digits and `_.-`, starting with a letter or digit, at most 64 characters |
 | `--rm` | Auto-remove after stop |
@@ -130,7 +130,7 @@ Key flags:
 | `--network` | Managed network name, or `none` for no network (Linux): image ports are then not published, with a notice. On Linux, a VM that publishes ports without `--network` joins the [`default` network](#the-default-network), and `--network default` works before that network exists |
 | `--ip` | Static guest IP, requires `--network`; omitted, the daemon allocates one from the network's subnet |
 | `--health-check` | `tcp:PORT` or `http:PORT:/path`. Probed every 10 s with a 3 s timeout; 3 failures in a row mark the VM unhealthy. An HTTP probe is healthy on any 2xx or 3xx status and does not follow redirects: a redirect is the answer. A TCP probe of a VM on the user-mode network (no `--network`) goes through the published port, whose host side accepts on its own: the port counts as open when the connection then stays open for 0.3 s or the guest sends something, and as closed when it is closed or reset first |
-| `--restart` | `never`, `on-failure`, `always[:max-retries]`. The VM restarts as itself: same ID, name and console log |
+| `--restart` | `never`, `on-failure[:max-retries]` or `always[:max-retries]`; `never` takes no max-retries. The VM restarts as itself: same ID, name and console log |
 | `--pull` | When to pull the image from its registry: `missing` (default; only when the daemon does not store it), `always` (pull the tag again first) or `never` (run only a stored image) |
 | `--verify` | Signature verification mode: `off`, `warn`, `enforce`. An image signed with `jerboa sign` is checked against that signature; any other image pulled from a registry is checked against its Sigstore signatures as `jerboa pull --verify` checks them (the policy's rule, the remembered signer, else the registry's record of the publisher), which needs the registry to be reachable. `enforce` refuses an image that passes neither, and pulls a missing image only if it is signed; `warn` runs it with a warning. See [`jerboa verify`](#jerboa-verify-image) |
 | `--cpu-shares` | CPU weight of the VM's Spark process, 1-10000 (0 and larger values are refused). Linux: a cgroup v2 `cpu.weight`; macOS: process priority; Windows: refused |
@@ -302,7 +302,7 @@ Key flags:
 
 | Flag | Description |
 |---|---|
-| `--name` | Image name (default: the binary's file name); no spaces, control characters, quotes, backslashes or `@` |
+| `--name` | Image name (default: the binary's file name, lowercased); lowercase, as registries require, with no spaces, control characters, quotes, backslashes or `@` |
 | `--tag` | Image tag, default `latest`: letters, digits and `_.-`, at most 128 characters, not starting with `.` or `-` |
 | `--memory` | Default memory baked into the image, default `256M` |
 | `--cpus` | Default CPU count baked into the image, default `1` |
@@ -601,7 +601,7 @@ Subcommands:
 | `pkg list` | List locally cached packages; with no `--source` it lists **both** the ops and jerboa sources (so `pkg create` packages are visible), `--source ops\|jerboa` filters to one |
 | `pkg search <query>` | Search remote index |
 | `pkg get <ref>` | Download package |
-| `pkg remove <ref>` | Remove cached package (every version without `:version`). A package downloaded for more than one platform needs `--platform` to say which variant goes |
+| `pkg remove <ref>` | Remove cached package (every version without `:version`), and say which platform it was for. With no `--source`, a name that `pkg list` shows under JERBOA PACKAGES (or any name without a `<namespace>/`) is removed from the jerboa source, and an ops ref from ops. A package downloaded for more than one platform needs `--platform` to say which variant goes |
 | `pkg create <name>[:version] <binary>` | Create a local package |
 | `pkg from-docker <name>[:version] <image>` | Extract a binary and libraries from a Docker image |
 | `pkg push <name>:<version> <index-url>` | Push a local package to a remote index |
@@ -685,7 +685,9 @@ and the daemon boots it with its own (see the
 `jerboa images sbom <ref>` prints the image's software bill of materials, a
 CycloneDX 1.6 document the build stores with the disk (see
 [What a build produces]({% link build-concepts.md %}#software-bill-of-materials)).
-Pulled images have none yet.
+A pulled image has the SBOM its publisher signed (the pull's
+"provenance and sbom" attestations): the daemon keeps it once the signature
+verifies. An image pulled unsigned has none.
 
 `pkg load` uses the root command's endpoint and authentication configuration,
 including `--host` and `JERBOA_HOST`. Use `--source jerboa` for local packages.
@@ -718,7 +720,10 @@ Prints `NAME`, `SUBNET` and `GATEWAY`; `--output json` prints `name`,
 `subnet`, `gateway` and `created_at` for each network.
 
 ### `jerboa network inspect <name>`
-### `jerboa network rm <name>`
+### `jerboa network rm <name>...`
+
+Removes each network named; one that cannot be removed is reported and the
+others are still removed, and the command then fails, as `jerboa rm` does.
 
 ### The default network
 
@@ -865,10 +870,11 @@ name, the command fails with that path.
 
 ### `jerboa volume ls`
 ### `jerboa volume inspect <name>`
-### `jerboa volume rm <name>`
+### `jerboa volume rm <name>...`
 
 Volume removal and seeding are rejected while any VM references the volume,
-including stopped VMs. Remove those VMs first.
+including stopped VMs. Remove those VMs first. `volume rm` with several names
+removes the others when one is refused, and then fails.
 
 ---
 

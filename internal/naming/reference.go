@@ -181,3 +181,18 @@ func ValidateLocalImageName(name, tag string) error {
 	}
 	return nil
 }
+
+// ValidateNewImageName is ValidateLocalImageName for a name the user gives
+// an image now (jerboa build --name, jerboa tag): it must also be lowercase,
+// as registries require of a repository, so the image can later be pushed
+// under the same name. Images stored before under a name with capitals keep
+// working: only a new name is checked.
+func ValidateNewImageName(name, tag string) error {
+	if err := ValidateLocalImageName(name, tag); err != nil {
+		return err
+	}
+	if lower := strings.ToLower(name); lower != name {
+		return fmt.Errorf("invalid image name %q: use lowercase letters (%s), as registries require", name, lower)
+	}
+	return nil
+}

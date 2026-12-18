@@ -82,7 +82,7 @@ project markers (go.mod, package.json, etc.).`,
 				if checkName == "" {
 					checkName = "image"
 				}
-				if err := naming.ValidateLocalImageName(checkName, tag); err != nil {
+				if err := naming.ValidateNewImageName(checkName, tag); err != nil {
 					return fmt.Errorf("build: %w", err)
 				}
 			}
@@ -296,9 +296,11 @@ project markers (go.mod, package.json, etc.).`,
 			}
 
 			if name == "" {
-				name = filepath.Base(filepath.Clean(args[0]))
+				// The name taken from the path is lowercased, as an image
+				// name must be: ./MyServer builds myserver.
+				name = strings.ToLower(filepath.Base(filepath.Clean(args[0])))
 			}
-			if err := naming.ValidateLocalImageName(name, tag); err != nil {
+			if err := naming.ValidateNewImageName(name, tag); err != nil {
 				return fmt.Errorf("build: %w (set the image's name with --name)", err)
 			}
 

@@ -203,11 +203,10 @@ func TestTemplates_ImageWithoutTemplates(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"PASSWORD=x"}, v.Cfg.Env)
 	require.Empty(t, v.Cfg.Volumes)
-	// The run says the variable configures nothing in the image, and
+	// Such an image is configured through its environment only: the run
+	// has nothing to warn about (it once printed a notice on every -e).
 	// inspect does not show a value whose name says it is a credential.
-	require.Len(t, info.Notices, 1)
-	require.Contains(t, info.Notices[0], "the image declares no configuration variables")
-	require.Contains(t, info.Notices[0], "PASSWORD reaches only the program's environment")
+	require.Empty(t, info.Notices)
 	inspected, rpcErr := e.call("VM.Inspect", api.IDParams{ID: info.ID})
 	require.Nil(t, rpcErr)
 	shown, err := json.Marshal(inspected)

@@ -549,13 +549,15 @@ caller owns.
 ### `host port ... is already in use by another VM or program` / `publish ports: listen on published tcp address ...`
 
 A port given with `-p` (or an image's `[run] ports`) is already taken on the
-host, by another VM or another program. The VM does not start. A VM on a
-named network has its ports opened by the daemon, which fails with
-`publish ports: listen on published tcp address 0.0.0.0:8080: ...`; a VM
-with its own network on macOS and Windows has them opened by Spark, which
-does not start the guest until it has every one, so the daemon reports
-`the guest did not boot: host port 127.0.0.1:8080/tcp is already in use by
-another VM or program`.
+host, by another VM or another program. The VM does not start, and the error
+says `host port 127.0.0.1:8080/tcp is already in use by another VM or
+program`. A VM on a named network has its ports opened by the daemon, which
+says it after `publish ports:`; a VM with its own network on macOS and Windows
+has them opened by Spark, which does not start the guest until it has every
+one, so the daemon says it after `the guest did not boot:`. Any other reason
+the port cannot be opened is reported as
+`publish ports: listen on published tcp address 0.0.0.0:8080: ...` with the
+system's reason.
 
 **Fix**: publish another host port (`-p 8081:80`), or stop what holds it
 (`jerboa ps`, then `jerboa stop`; `ss -ltnp` on Linux, `lsof -iTCP:8080

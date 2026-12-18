@@ -69,6 +69,14 @@ func TestRunRejectsBadInputBeforeReachingTheDaemon(t *testing.T) {
 		{"binary instead of image", []string{"run", elf}, "is an ELF binary, not a bootable disk image"},
 		{"verify policy unknown", []string{"run", "--verify", "maybe", "./disk.img"}, "maybe"},
 		{"enforce on a file", []string{"run", "--verify", "enforce", "./disk.img"}, "requires a name:tag image, not a file path"},
+
+		{"env name with a dash", []string{"run", "-e", "api-key=x", "web:latest"}, `environment variable name "api-key" is not valid: use letters, digits and _, not starting with a digit`},
+		{"env name starting with a digit", []string{"run", "-e", "1A=x", "web:latest"}, `environment variable name "1A" is not valid`},
+
+		{"restart unknown", []string{"run", "--restart", "sometimes", "web:latest"}, `restart policy must be never, on-failure, or always, got "sometimes"`},
+		{"restart retries words", []string{"run", "--restart", "on-failure:many", "web:latest"}, "restart max-retries must be a number"},
+		{"restart retries negative", []string{"run", "--restart", "always:-1", "web:latest"}, "restart max-retries must be >= 0, got -1"},
+		{"restart never with retries", []string{"run", "--restart", "never:2", "web:latest"}, `restart policy never takes no max-retries (got "never:2")`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -116,9 +124,6 @@ func TestRunRejectsBadLimitsWithoutRequestingAVM(t *testing.T) {
 		{"health-check port zero", []string{"--health-check", "tcp:0"}, "health check port must be 1-65535"},
 		{"health-check port too large", []string{"--health-check", "http:70000:/"}, "health check port must be 1-65535"},
 		{"health-check unknown type", []string{"--health-check", "icmp:80"}, `health check type must be tcp or http, got "icmp"`},
-		{"restart unknown", []string{"--restart", "sometimes"}, `restart policy must be never, on-failure, or always, got "sometimes"`},
-		{"restart retries words", []string{"--restart", "on-failure:many"}, "restart max-retries must be a number"},
-		{"restart retries negative", []string{"--restart", "always:-1"}, "restart max-retries must be >= 0, got -1"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

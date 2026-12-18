@@ -160,10 +160,10 @@ func exportContainerFS(image string, platforms ...string) (*containerFS, func(),
 	_ = tarFile.Close()
 	cleanup := func() { _ = os.Remove(tarPath) }
 
-	if err := exec.Command("docker", "export", "-o", tarPath, cid).Run(); err != nil { //nolint:noctx // interactive CLI call
+	if err := runDocker("export", "-o", tarPath, cid); err != nil {
 		removeContainer()
 		cleanup()
-		return nil, nil, fmt.Errorf("from-docker: docker export %s: %w", image, dockerErr(err))
+		return nil, nil, fmt.Errorf("from-docker: docker export %s: %w", image, err)
 	}
 	removeContainer()
 
@@ -657,8 +657,23 @@ func ensureDockerImage(image string) error {
 	if err := exec.Command("docker", "image", "inspect", image).Run(); err == nil { //nolint:noctx // interactive CLI call
 		return nil
 	}
-	if err := exec.Command("docker", "pull", image).Run(); err != nil { //nolint:noctx // interactive CLI call
-		return fmt.Errorf("from-docker: pull %s: %w", image, dockerErr(err))
+	if err := runDocker("pull", image); err != nil {
+		return fmt.Errorf("from-docker: pull %s: %w", image, err)
+	}
+	return nil
+}
+
+// runDocker runs the docker CLI and, when it fails, returns what it printed,
+// with dockerDaemonHint when it could not reach its daemon: Run alone would
+// leave only "exit status 1".
+func runDocker(args ...string) error {
+	out, err := exec.Command("docker", args...).CombinedOutput() //nolint:noctx // interactive CLI call
+	if err != nil {
+		text := strings.TrimSpace(string(out))
+		if text == "" {
+			return fmt.Errorf("docker %s: %w", args[0], err)
+		}
+		return fmt.Errorf("%w: %s%s", err, text, dockerDaemonHint(text))
 	}
 	return nil
 }
@@ -677,9 +692,14 @@ func dockerErr(err error) error {
 // dockerDaemonHint explains a docker CLI that could not reach its daemon.
 // Jerboa runs the docker CLI with the caller's environment, and the CLI
 // finds its context (Docker Desktop, Colima, OrbStack, a remote host) in
-// $HOME/.docker: with HOME changed it looks in the wrong place.
+// $HOME/.docker: with HOME changed it looks in the wrong place. Docker CLIs
+// before 28 say "Cannot connect to the Docker daemon at ..."; later ones
+// "failed to connect to the docker API at ...".
 func dockerDaemonHint(out string) string {
-	if !strings.Contains(out, "Cannot connect to the Docker daemon") && !strings.Contains(out, "docker daemon running") {
+	lower := strings.ToLower(out)
+	if !strings.Contains(lower, "cannot connect to the docker daemon") &&
+		!strings.Contains(lower, "failed to connect to the docker api") &&
+		!strings.Contains(lower, "docker daemon running") {
 		return ""
 	}
 	return " (jerboa runs the docker CLI with your environment, and the CLI reads its context from $HOME/.docker: with another HOME, set DOCKER_CONFIG to your Docker configuration directory, or DOCKER_HOST to the daemon's socket)"
