@@ -217,9 +217,11 @@ func (t *consoleTail) trim() {
 	t.offset = 0
 }
 
-// finish copies what is left once the VMM has exited, then closes and
-// removes the file.
+// finish copies what is left once the VMM has exited, and what the processes
+// it started wrote before they let go of the file, then closes and removes
+// the file.
 func (t *consoleTail) finish() {
+	awaitConsoleReleased(t.f)
 	t.once.Do(func() { close(t.stop) })
 	<-t.done
 	t.close()
