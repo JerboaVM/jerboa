@@ -51,9 +51,9 @@ func TestPkgGetAndCreatePrintNoLogLines(t *testing.T) {
 	out = execRoot(t, socketPath, storePath, "pkg", "create", "myapp:1.0.0", binaryPath)
 	require.Contains(t, out, "created")
 
-	// The daemon of the test logs through the same logger: only the store's
-	// INFO records concern the commands.
-	require.NotContains(t, logs.String(), "INFO", "log lines printed by pkg get / pkg create")
+	// Daemons of tests running in parallel log through the same logger: only
+	// the package store's records concern these commands.
+	require.NotRegexp(t, `INFO (ops package|package|downloading)`, logs.String(), "log lines printed by pkg get / pkg create")
 }
 
 // pkg remove with no --source removes a package pkg list shows under JERBOA
