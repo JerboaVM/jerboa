@@ -371,36 +371,43 @@ func newPkgRemoveCmd() *cobra.Command {
 		Aliases: []string{"rm"},
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			name, version := parsePkgRef(args[0])
+
+			root, err := pkg.NewStore(pkgStorePath())
+			if err != nil {
+				return fmt.Errorf("pkg remove: %w", err)
+			}
+			if !cmd.Flags().Changed("source") {
+				source = removeSource(root, args[0], name)
+			}
 			if source == "ops" {
 				return pkgRemoveOps(cmd, args[0])
 			}
-			name, version := parsePkgRef(args[0])
 
-			store, err := pkg.NewStore(pkgStorePath())
+			store, platform, err := selectRemoveStore(cmd, root, name, version)
 			if err != nil {
 				return fmt.Errorf("pkg remove: %w", err)
 			}
-
-			store, err = selectRemoveStore(cmd, store, name, version)
-			if err != nil {
-				return fmt.Errorf("pkg remove: %w", err)
+			on := ""
+			if platform != "" {
+				on = " (" + termField(platform) + ")"
 			}
 
 			if version == "" {
 				if err := store.RemoveAll(name); err != nil {
 					return fmt.Errorf("pkg remove: %w", err)
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "Removed all versions of package %s.\n", name)
+				fmt.Fprintf(cmd.OutOrStdout(), "Removed all versions of package %s%s.\n", termField(name), on)
 				return nil
 			}
 			if err := store.Remove(name, version); err != nil {
 				return fmt.Errorf("pkg remove: %w", err)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Removed package %s %s.\n", name, version)
+			fmt.Fprintf(cmd.OutOrStdout(), "Removed package %s %s%s.\n", termField(name), termField(version), on)
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&source, "source", "ops", "package source: \"ops\" (default) or \"jerboa\"")
+	cmd.Flags().StringVar(&source, "source", "ops", "package source: \"ops\" or \"jerboa\"; omit it to remove a jerboa package of that name when there is one (as pkg list shows), and an ops package otherwise")
 	return cmd
 }
 
@@ -811,7 +818,7 @@ Examples:
 
 			fmt.Fprintf(cmd.OutOrStdout(), "Built image %s:%s (%s)\n", res.Name, res.Tag, res.DiskDigest)
 
-			info, err := client.Run(cmd.Context(), api.RunParams{Image: res.DiskDigest, Attach: !detach})
+			info, err := client.Run(cmd.Context(), pkgLoadRunParams(res, !detach))
 			if err != nil {
 				return fmt.Errorf("pkg load run: %w", err)
 			}
@@ -826,6 +833,14 @@ Examples:
 	cmd.Flags().BoolVarP(&detach, "detach", "d", false, "run in the background")
 	cmd.Flags().BoolVar(&raw, "raw", false, "print the serial console unfiltered, terminal control sequences included")
 	return cmd
+}
+
+// pkgLoadRunParams runs the image pkg load just built under its name:tag,
+// which jerboa ps then shows, pinned to the disk it built: a build that
+// retags the name in between makes the run fail instead of starting
+// another disk.
+func pkgLoadRunParams(res api.ImageManifestResult, attach bool) api.RunParams {
+	return api.RunParams{Image: res.Name + ":" + res.Tag, ExpectedDigest: res.DiskDigest, Attach: attach}
 }
 
 // pkgLoadImageName is the name:tag pkg load stores its image under: the
@@ -863,13 +878,14 @@ func selectPkgStore(cmd *cobra.Command, store *pkg.Store) (*pkg.Store, error) {
 // variant, or, without --platform, the only platform the package has. A
 // package downloaded for more than one platform is not removed for all of
 // them by a command that named none.
-func selectRemoveStore(cmd *cobra.Command, store *pkg.Store, name, version string) (*pkg.Store, error) {
+func selectRemoveStore(cmd *cobra.Command, store *pkg.Store, name, version string) (*pkg.Store, string, error) {
 	if p, _ := cmd.Flags().GetString("platform"); p != "" {
-		return store.ForPlatform(p)
+		s, err := store.ForPlatform(p)
+		return s, p, err
 	}
 	list, err := store.List()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	var platforms []string
 	for _, p := range list {
@@ -886,11 +902,31 @@ func selectRemoveStore(cmd *cobra.Command, store *pkg.Store, name, version strin
 				platforms[i] = "no platform (legacy)"
 			}
 		}
-		return nil, fmt.Errorf("%s is downloaded for %s: name one with --platform", name, strings.Join(platforms, " and "))
+		return nil, "", fmt.Errorf("%s is downloaded for %s: name one with --platform", name, strings.Join(platforms, " and "))
 	case len(platforms) == 1 && platforms[0] != "":
-		return store.ForPlatform(platforms[0])
+		s, err := store.ForPlatform(platforms[0])
+		return s, platforms[0], err
 	}
-	return store, nil
+	return store, "", nil
+}
+
+// removeSource is the source pkg remove takes without --source. pkg list
+// shows both sources, so a name it lists under JERBOA PACKAGES is removed
+// from there: an ops identifier always has a namespace
+// (<namespace>/<name>), and a name without one can only be a jerboa
+// package. Otherwise ops, as before (also when the store cannot be listed).
+func removeSource(store *pkg.Store, ref, name string) string {
+	if !strings.Contains(ref, "/") {
+		return "jerboa"
+	}
+	if list, err := store.List(); err == nil {
+		for _, p := range list {
+			if p.Name == name {
+				return "jerboa"
+			}
+		}
+	}
+	return "ops"
 }
 
 func cmdPackageArch(cmd *cobra.Command) string {

@@ -3,6 +3,7 @@ package apiserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -156,12 +157,16 @@ func (s *Server) handleImagePull(ctx context.Context, params json.RawMessage) (_
 	if err != nil {
 		return nil, &api.RPCError{Code: api.CodeSignatureRefused, Message: err.Error()}
 	}
+	var sbom []byte
 	for _, v := range checks {
-		_, remembered, err := s.signing.VerifySubject(ctx, ref, subject, v)
+		results, remembered, err := s.signing.VerifySubject(ctx, ref, subject, v)
 		if err != nil {
 			// Its own code, so a client says the check failed, not the
 			// download it never started.
 			return nil, &api.RPCError{Code: api.CodeSignatureRefused, Message: fmt.Errorf("%w; nothing was pulled", err).Error()}
+		}
+		if sbom == nil {
+			sbom = verifiedSBOM(results)
 		}
 		if remembered != nil {
 			// Later pulls of the repository, from any client, require this signer.
@@ -215,8 +220,43 @@ func (s *Server) handleImagePull(ctx context.Context, params json.RawMessage) (_
 	if m.DiskDigest != r.DiskDigest {
 		return nil, rpcErr(fmt.Errorf("stored disk %s differs from the recipe's %s", m.DiskDigest, r.DiskDigest))
 	}
+	s.keepPulledSBOM(m, sbom)
 	return api.ImagePullResult{
 		Image: s.imageManifestResult(m), Recipe: res.Recipe, Index: res.Index, Blobs: res.Blobs,
 		BlobsFetched: res.BlobsFetched, Requests: res.Requests, BytesFetched: res.BytesFetched,
 	}, nil
+}
+
+// verifiedSBOM is the CycloneDX document of the SBOM attestation among the
+// verified results of a pull's signature check, or nil when there is none
+// (an unsigned image, or one signed without an SBOM).
+func verifiedSBOM(results []attest.Result) []byte {
+	for _, r := range results {
+		if r.PredicateType != attest.SBOMType {
+			continue
+		}
+		var st attest.Statement
+		if err := json.Unmarshal(r.Statement, &st); err != nil || !json.Valid(st.Predicate) {
+			continue
+		}
+		return st.Predicate
+	}
+	return nil
+}
+
+// keepPulledSBOM stores with the pulled disk the SBOM its publisher signed,
+// so jerboa images sbom shows it as it shows a built image's. The signature
+// covers the recipe the pull fetched, and the recipe names the disk. A disk
+// that already has an SBOM (built here) keeps its own. A failure leaves the
+// image without one, which is not a reason to undo the pull.
+func (s *Server) keepPulledSBOM(m image.Manifest, sbom []byte) {
+	if sbom == nil {
+		return
+	}
+	if _, err := s.imgStore.SBOM(m.DiskDigest); !errors.Is(err, image.ErrNoSBOM) {
+		return
+	}
+	if err := s.imgStore.SetSBOM(m.DiskDigest, sbom); err != nil {
+		slog.Warn("image pull: could not store the signed SBOM", "image", m.Name+":"+m.Tag, "err", err)
+	}
 }

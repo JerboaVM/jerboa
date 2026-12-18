@@ -160,7 +160,7 @@ func (s *OpsStore) Download(namespace, name, version string, expectedSHA256 stri
 	archSlug := s.arch
 	archivePath := filepath.Join(dir, archSlug+".tar.gz")
 	if _, err := os.Stat(archivePath); err == nil {
-		slog.Info("ops package already downloaded", "namespace", namespace, "name", name, "version", version)
+		slog.Debug("ops package already downloaded", "namespace", namespace, "name", name, "version", version)
 		return nil
 	}
 
@@ -175,7 +175,7 @@ func (s *OpsStore) Download(namespace, name, version string, expectedSHA256 stri
 		return fmt.Errorf("ops download %s/%s %s: %w", namespace, name, version, ErrChecksumMissing)
 	}
 
-	slog.Info("downloading ops package", "namespace", namespace, "name", name, "version", version)
+	slog.Debug("downloading ops package", "namespace", namespace, "name", name, "version", version)
 
 	// Ops runtime packages are large (a Node.js runtime is ~190 MiB), so the body
 	// is streamed with no total deadline; the stall watchdog aborts only a dead
@@ -196,7 +196,7 @@ func (s *OpsStore) Download(namespace, name, version string, expectedSHA256 stri
 		return fmt.Errorf("ops download: %w", err)
 	}
 
-	slog.Info("ops package downloaded", "namespace", namespace, "name", name, "version", version,
+	slog.Debug("ops package downloaded", "namespace", namespace, "name", name, "version", version,
 		"size_mb", fmt.Sprintf("%.1f", float64(size)/(1<<20)))
 
 	return nil
