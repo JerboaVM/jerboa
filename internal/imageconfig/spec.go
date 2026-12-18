@@ -482,18 +482,67 @@ func nameParts(name string) []string {
 const MaskedValue = "****"
 
 // MaskEnv returns env (KEY=VALUE) with the value of every variable whose
-// name LooksSecret replaced by MaskedValue.
+// name LooksSecret replaced by MaskedValue, and, in any other value, the
+// password of every URL that carries one (MaskURLPasswords): DATABASE_URL
+// and the like hold their credential inside the value, under a name that
+// does not say so.
 func MaskEnv(env []string) []string {
 	if env == nil {
 		return nil
 	}
 	out := make([]string, len(env))
 	for i, kv := range env {
-		k, _, ok := strings.Cut(kv, "=")
-		if ok && LooksSecret(k) {
+		k, v, ok := strings.Cut(kv, "=")
+		switch {
+		case ok && LooksSecret(k):
 			kv = k + "=" + MaskedValue
+		case ok:
+			kv = k + "=" + MaskURLPasswords(v)
 		}
 		out[i] = kv
 	}
 	return out
+}
+
+// MaskURLPasswords replaces with MaskedValue the password of every URL in s
+// written scheme://user:password@host: the user and the rest of the URL stay,
+// so the value still says where it points. A value may hold several URLs
+// (a list of hosts); each is masked. The userinfo ends at the last "@"
+// before the end of the authority ("/", "?", "#", "," or a blank), so a
+// password with an "@" in it is masked whole. A password with one of those
+// characters unencoded is not recognized: this is a safety net for what
+// inspect shows, not a guarantee.
+func MaskURLPasswords(s string) string {
+	if !strings.Contains(s, "://") {
+		return s
+	}
+	var b strings.Builder
+	rest := s
+	for {
+		i := strings.Index(rest, "://")
+		if i < 0 {
+			b.WriteString(rest)
+			return b.String()
+		}
+		start := i + len("://")
+		b.WriteString(rest[:start])
+		rest = rest[start:]
+		end := strings.IndexFunc(rest, func(r rune) bool {
+			return r == '/' || r == '?' || r == '#' || r == ',' || unicode.IsSpace(r)
+		})
+		if end < 0 {
+			end = len(rest)
+		}
+		authority := rest[:end]
+		if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+			if user, _, hasPassword := strings.Cut(authority[:at], ":"); hasPassword {
+				b.WriteString(user + ":" + MaskedValue)
+				b.WriteString(authority[at:])
+				rest = rest[end:]
+				continue
+			}
+		}
+		b.WriteString(authority)
+		rest = rest[end:]
+	}
 }

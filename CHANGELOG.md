@@ -19,6 +19,12 @@ upgraded in place: their history is in the git history of this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **`jerboa inspect` hides the password of a URL in any variable's value**
+  (`DATABASE_URL=postgres://app:****@db/app`), not only the values of
+  variables whose name says they are a credential.
+
 ## [0.1.2] - 2026-12-16
 
 ### Changed
