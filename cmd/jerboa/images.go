@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
@@ -102,6 +103,9 @@ func newRmiCmd(endpoint *string) *cobra.Command {
 		Short: "Remove a unikernel image from the daemon store",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if strings.TrimSpace(args[0]) == "" {
+				return fmt.Errorf("rmi: the image name is empty: a shell variable that is not set?")
+			}
 			client, err := api.Dial(*endpoint)
 			if err != nil {
 				return fmt.Errorf("rmi: connect to daemon: %w", err)

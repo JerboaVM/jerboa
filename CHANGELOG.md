@@ -19,6 +19,42 @@ upgraded in place: their history is in the git history of this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **Image names given now must be lowercase**, as registries require:
+  `jerboa build --name MyImage` and `jerboa tag web MyImage:latest` are refused
+  with the lowercase spelling to use. The name `jerboa build` takes from the
+  binary's file name is lowercased. Images already stored under a name with
+  capitals keep working.
+- **`--restart never:N` is refused**: `never` takes no max-retries
+  (`on-failure:N` and `always:N` do). `jerboa run` refuses it, and an invalid
+  environment variable name (`-e api-key=x`), before it asks the daemon for
+  anything.
+- **`jerboa network rm` and `jerboa volume rm` take several names**, as
+  `jerboa rm` does: one that cannot be removed is reported, the others are
+  still removed, and the command then fails.
+- **A command group given an unknown command fails** (exit 1) instead of
+  printing its help with exit 0: `jerboa completion tcsh`,
+  `jerboa network remov`.
+- **No notice for every `-e` of an image without configuration variables.**
+  An image with no `[templates]` and no `[init]` is configured through its
+  environment only, so `jerboa run -e` no longer prints a notice for it.
+  An image that declares variables still names the ones it does not declare.
+
+### Fixed
+
+- Clearer errors: a published port another program holds on Linux says
+  `host port …/tcp is already in use by another VM or program`, as on macOS;
+  a `pattern` that does not compile quotes the pattern as written;
+  `run --verify enforce` of an image whose name points at a registry that does
+  not answer (a `localhost:5000/…` tag) says so instead of a bare dial error;
+  `exec` of a missing VM, an invalid environment variable name, a VM outside
+  the host's CPU and memory bounds, a program that exits with an error code,
+  `rmi ""`, a reserved IP already in use and an invalid volume size are worded
+  without internal names, and without the same step twice. A wrong number of
+  arguments no longer suggests that a flag takes one value when no flag was
+  given one.
+
 ## [0.1.2] - 2026-12-16
 
 ### Changed

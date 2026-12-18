@@ -152,7 +152,7 @@ func (s *Server) firstInit(ctx context.Context, cfg vm.Config, t *runTemplates, 
 		}
 		ip, err := s.netStore.AllocateIP(netconst.DefaultNetwork)
 		if err != nil {
-			return "", &api.RPCError{Code: -32000, Message: "initialization: allocate ip: " + err.Error()}
+			return "", &api.RPCError{Code: -32000, Message: "initialization: " + err.Error()}
 		}
 		defer func() {
 			if err := s.netStore.ReleaseIP(netconst.DefaultNetwork, ip.String()); err != nil {

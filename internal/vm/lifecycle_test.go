@@ -123,6 +123,8 @@ func TestManager_Signal_NotFound(t *testing.T) {
 	mgr := fakeManager(t, false)
 	err := mgr.Signal(context.Background(), "nonexistent", SigTERM)
 	require.Error(t, err)
+	// Worded as stop and kill word it, without the VMM's name.
+	require.Equal(t, `signal VM nonexistent: vm "nonexistent" not found`, err.Error())
 }
 
 // A VM that is not running has no program to signal: every signal is an

@@ -141,6 +141,7 @@ func newRootCmd() *cobra.Command {
 	// whether it answers, and the other subcommands say how to manage it.
 	root.AddCommand(newDaemonCmd())
 	explainArgCounts(root)
+	refuseUnknownSubcommands(root)
 	return root
 }
 

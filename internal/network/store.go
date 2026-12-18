@@ -326,7 +326,7 @@ func (s *Store) ReserveIP(name, ip string) error {
 	}
 	_, ipNet, err := net.ParseCIDR(n.Subnet)
 	if err != nil {
-		return fmt.Errorf("reserve ip parse subnet: %w", err)
+		return fmt.Errorf("reserve ip: parse subnet: %w", err)
 	}
 	if !ipNet.Contains(parsed) {
 		return fmt.Errorf("reserve ip: %s is outside network %q subnet %s", ip, name, n.Subnet)
@@ -345,12 +345,12 @@ func (s *Store) ReserveIP(name, ip string) error {
 
 	st, err := s.readState(name)
 	if err != nil {
-		return fmt.Errorf("reserve ip read state: %w", err)
+		return fmt.Errorf("reserve ip: read state: %w", err)
 	}
 	want := parsed.String()
 	for _, aip := range st.AllocatedIPs {
 		if aip == want {
-			return fmt.Errorf("%w: %s in network %q", ErrIPAlreadyAllocated, want, name)
+			return fmt.Errorf("reserve ip: %w: %s in network %q", ErrIPAlreadyAllocated, want, name)
 		}
 	}
 	st.AllocatedIPs = append(st.AllocatedIPs, want)
@@ -360,7 +360,7 @@ func (s *Store) ReserveIP(name, ip string) error {
 		return err
 	}
 	if err := writeNetworkState(dir, st); err != nil {
-		return fmt.Errorf("reserve ip write state: %w", err)
+		return fmt.Errorf("reserve ip: write state: %w", err)
 	}
 	return nil
 }
@@ -394,12 +394,12 @@ func (s *Store) AllocateIP(name string) (net.IP, error) {
 
 	st, err := s.readState(name)
 	if err != nil {
-		return nil, fmt.Errorf("allocate ip read state: %w", err)
+		return nil, fmt.Errorf("allocate ip: read state: %w", err)
 	}
 
 	_, ipNet, err := net.ParseCIDR(n.Subnet)
 	if err != nil {
-		return nil, fmt.Errorf("allocate ip parse subnet: %w", err)
+		return nil, fmt.Errorf("allocate ip: parse subnet: %w", err)
 	}
 
 	// Skip any address already assigned — the gateway, previously allocated IPs,
@@ -424,7 +424,7 @@ func (s *Store) AllocateIP(name string) (net.IP, error) {
 	for {
 		candidate := nextIP(ipNet, st.NextIndex)
 		if candidate == nil {
-			return nil, fmt.Errorf("network %q: no available IPs in subnet %s", name, n.Subnet)
+			return nil, fmt.Errorf("allocate ip: network %q: no available IPs in subnet %s", name, n.Subnet)
 		}
 		st.NextIndex++
 		// The last address of the range is the directed broadcast address:
@@ -442,7 +442,7 @@ func (s *Store) AllocateIP(name string) (net.IP, error) {
 		return nil, err
 	}
 	if err := writeNetworkState(dir, st); err != nil {
-		return nil, fmt.Errorf("allocate ip write state: %w", err)
+		return nil, fmt.Errorf("allocate ip: write state: %w", err)
 	}
 
 	return ip, nil

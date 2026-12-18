@@ -120,7 +120,7 @@ func validate(f File) error {
 		}
 		if vc.Size != "" {
 			if _, err := volume.ParseSize(vc.Size); err != nil {
-				return fmt.Errorf("compose: volume %q: invalid size %q: %w", name, vc.Size, err)
+				return fmt.Errorf("compose: volume %q: %w", name, err)
 			}
 		}
 	}

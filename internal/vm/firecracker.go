@@ -529,17 +529,17 @@ func (m *FirecrackerManager) beginStopping(v *VM) (stopProgress, error) {
 func (m *FirecrackerManager) Signal(ctx context.Context, id string, sig GuestSignal) error {
 	v, err := m.store.Resolve(id)
 	if err != nil {
-		return fmt.Errorf(vmmName+" signal %s: %w", id, err)
+		return fmt.Errorf("signal VM %s: %w", id, err)
 	}
 	if st := v.GetState(); st != StateRunning {
 		// A VM another operation holds (a snapshot restore) is busy rather
 		// than stopped: say so, as Stop and Kill do.
 		_, release, err := m.claimVM(id, "signal")
 		if err != nil {
-			return fmt.Errorf(vmmName+" signal %s: %w", id, err)
+			return fmt.Errorf("signal VM %s: %w", id, err)
 		}
 		release()
-		return fmt.Errorf(vmmName+" signal %s: %w: vm is %s", id, ErrNotRunning, st)
+		return fmt.Errorf("signal VM %s: %w: vm is %s", id, ErrNotRunning, st)
 	}
 	switch sig {
 	case SigKILL:
@@ -548,7 +548,7 @@ func (m *FirecrackerManager) Signal(ctx context.Context, id string, sig GuestSig
 		return m.Stop(ctx, id)
 	}
 	if err := m.signalAPI(ctx, m.shutdownPath(v.ID), sig); err != nil {
-		return fmt.Errorf(vmmName+" signal %s: send %s: %w", id, sig, err)
+		return fmt.Errorf("signal VM %s: send %s: %w", id, sig, err)
 	}
 	return nil
 }

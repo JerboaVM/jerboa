@@ -223,8 +223,18 @@ func TestArgumentCountErrorsExplainThemselves(t *testing.T) {
 			want: []string{`received 2: "jerboa/traefik", "8080:8080"`, "repeat the flag (-p 80:80 -p 443:443)"},
 		},
 		{
+			// No flag was given a value: there is no flag to blame.
 			args: []string{"rmi", "a", "b"},
-			want: []string{"repeat the flag; quote"},
+			want: []string{`accepts 1 arg(s), received 2: "a", "b"`},
+			not:  []string{"a flag takes one value"},
+		},
+		{
+			args: []string{"network", "inspect", "a", "b"},
+			not:  []string{"a flag takes one value"},
+		},
+		{
+			args: []string{"run", "-e", "A=1", "img", "B=2"},
+			want: []string{"a flag takes one value: to give it several, repeat the flag; quote a value"},
 			not:  []string{"-p 80:80"},
 		},
 		{
@@ -241,6 +251,21 @@ func TestArgumentCountErrorsExplainThemselves(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A command group given a word that names none of its commands fails, as
+// the root command does, instead of printing its help and exiting 0; the
+// group alone still prints its help.
+func TestUnknownSubcommandOfAGroupFails(t *testing.T) {
+	e := afIsolate(t)
+	res := e.run("completion", "tcsh")
+	afCleanError(t, res.err, `unknown command "tcsh" for "jerboa completion"`, "jerboa completion --help")
+	res = e.run("network", "lss")
+	afCleanError(t, res.err, `unknown command "lss" for "jerboa network"`, "did you mean ls?")
+	res = e.run("completion")
+	require.NoError(t, res.err)
+	assert.Contains(t, res.stdout, "Available Commands")
+	assert.Zero(t, e.dials.Load(), "nothing reached the daemon")
 }
 
 // A pull the daemon's own signature check refuses fails at that check, not

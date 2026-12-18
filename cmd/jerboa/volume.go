@@ -364,7 +364,7 @@ files a program reads (configuration, routes, a site):
 			}
 			sizeBytes, err := volume.ParseSize(size)
 			if err != nil {
-				return fmt.Errorf("volume create: invalid size: %w", err)
+				return fmt.Errorf("volume create: --size: %w", err)
 			}
 			// 0 on the wire asks for the default size: an explicit 0 or a
 			// negative size is a mistake, not a request for 1G.
@@ -447,21 +447,23 @@ func newVolumeLsCmd(endpoint *string, outputFmt *string) *cobra.Command {
 
 func newVolumeRmCmd(endpoint *string) *cobra.Command {
 	return &cobra.Command{
-		Use:     "rm <name>",
+		Use:     "rm <name>...",
 		Aliases: []string{"remove"},
-		Short:   "Remove a volume",
-		Args:    cobra.ExactArgs(1),
+		Short:   "Remove one or more volumes",
+		Args:    cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := api.Dial(*endpoint)
 			if err != nil {
 				return fmt.Errorf("volume rm: %w", err)
 			}
 			defer func() { _ = client.Close() }()
-			if err := client.VolumeRemove(cmd.Context(), args[0], ""); err != nil {
-				return fmt.Errorf("volume rm: %w", err)
-			}
-			fmt.Fprintln(cmd.OutOrStdout(), args[0])
-			return nil
+			return eachNamed(cmd, "volume rm", "volumes", args, func(name string) error {
+				if err := client.VolumeRemove(cmd.Context(), name, ""); err != nil {
+					return err
+				}
+				fmt.Fprintln(cmd.OutOrStdout(), termField(name))
+				return nil
+			})
 		},
 	}
 }

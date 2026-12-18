@@ -4,16 +4,41 @@ package network
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
+	"runtime"
 	"strconv"
 	"sync"
+	"syscall"
 	"time"
 
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
 	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
 )
+
+// publishListenError says why a published port could not be listened on.
+// A port another program or VM holds is said as the macOS daemon says it,
+// with what to do; anything else keeps the system's reason.
+func publishListenError(local, proto string, err error) error {
+	if addrInUse(err) {
+		return fmt.Errorf("host port %s/%s is already in use by another VM or program: publish the VM on another port (-p)", local, proto)
+	}
+	return fmt.Errorf("listen on published %s address %s: %w", proto, local, err)
+}
+
+// wsaeAddrInUse is Windows' WSAEADDRINUSE, which syscall does not map to
+// syscall.EADDRINUSE.
+const wsaeAddrInUse = 10048
+
+func addrInUse(err error) bool {
+	if errors.Is(err, syscall.EADDRINUSE) {
+		return true
+	}
+	var errno syscall.Errno
+	return runtime.GOOS == "windows" && errors.As(err, &errno) && uintptr(errno) == wsaeAddrInUse
+}
 
 // publishedDialTimeout bounds the dial to the guest behind a published TCP
 // connection; the flow and its client's slot are freed when it runs out.
@@ -88,7 +113,7 @@ func (n *NativeNetwork) exposeOwned(proto, local, remote string) error {
 	case "tcp":
 		listener, err := net.Listen("tcp4", local)
 		if err != nil {
-			return fmt.Errorf("listen on published tcp address %s: %w", local, err)
+			return publishListenError(local, "tcp", err)
 		}
 		p.listener = listener
 		dialTimeout := publishedDialTimeout
@@ -132,7 +157,7 @@ func (n *NativeNetwork) exposeOwned(proto, local, remote string) error {
 		}
 		listener, err := net.ListenUDP("udp4", addr)
 		if err != nil {
-			return fmt.Errorf("listen on published udp address %s: %w", local, err)
+			return publishListenError(local, "udp", err)
 		}
 		p.listener = listener
 		guestPort, err := strconv.ParseUint(port, 10, 16)
