@@ -19,6 +19,18 @@ upgraded in place: their history is in the git history of this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`jerboa daemon restart` on macOS no longer fails half the time.**
+  `launchctl bootout` returns as soon as launchd has sent the daemon SIGTERM,
+  while its job is still registered, so the start half of `restart` (or a
+  `daemon start` right after `daemon stop`) could find it, fail with
+  `replace native service: … Boot-out failed: 3: No such process` and leave
+  the daemon stopped. `stop` and `start` now wait until launchd has
+  forgotten the job (at most 30 seconds, with an error that names the job if
+  it does not go), and a bootout that finds the job already exiting counts as
+  done.
+
 ## [0.1.3] - 2026-12-19
 
 ### Changed
