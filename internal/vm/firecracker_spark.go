@@ -67,27 +67,38 @@ func (m *FirecrackerManager) RestoreHostRuntime(ctx context.Context) error {
 		}
 		proc := v.proc
 		v.mu.Unlock()
-		go func() {
-			ticker := time.NewTicker(100 * time.Millisecond)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-v.Done():
-					return
-				case <-ticker.C:
-					s, err := readNativeFCState(ctx, socket)
-					if err == nil && (s.State == "Exited" || s.State == "Failed") {
-						_ = proc.signal(syscall.SIGTERM)
-						return
-					}
-				}
-			}
-		}()
+		go endAdoptedSupervisor(ctx, v, socket, proc)
 	}
 	return nil
 }
+
+// endAdoptedSupervisor ends the supervisor of a VM taken over from the
+// previous daemon once its guest is gone, as waitFCProcess ends one this
+// daemon started: the supervisor outlives its guest. It watches until v
+// stops, whatever happens to ctx, the daemon's: a daemon that stops its VMs
+// as it shuts down (apiserver StopVMsOnShutdown) does so after its context
+// has ended, and the guests would power off while their supervisors waited
+// for the kill after the grace. Only ctx's values are used.
+func endAdoptedSupervisor(ctx context.Context, v *VM, socket string, proc process) {
+	ctx = context.WithoutCancel(ctx)
+	ticker := time.NewTicker(adoptedExitPoll)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-v.Done():
+			return
+		case <-ticker.C:
+			s, err := readNativeFCState(ctx, socket)
+			if err == nil && (s.State == "Exited" || s.State == "Failed") {
+				_ = proc.signal(syscall.SIGTERM)
+				return
+			}
+		}
+	}
+}
+
+// adoptedExitPoll is how often endAdoptedSupervisor asks the supervisor.
+const adoptedExitPoll = 100 * time.Millisecond
 
 type nativeFCState struct {
 	State     string          `json:"state"`

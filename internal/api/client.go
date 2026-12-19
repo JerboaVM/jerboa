@@ -383,9 +383,20 @@ func (c *Client) Logs(ctx context.Context, id string) (LogsResponse, error) {
 	return resp, nil
 }
 
-// Shutdown asks the daemon to exit cleanly.
+// Shutdown asks the daemon to exit cleanly. A daemon whose VMs outlive it
+// stops them in order first.
 func (c *Client) Shutdown(ctx context.Context) error {
 	if err := c.call(ctx, "Daemon.Shutdown", nil, nil); err != nil {
+		return clientErr("shutdown", err)
+	}
+	return nil
+}
+
+// ShutdownKeepingVMs asks the daemon to exit cleanly and leave its running
+// VMs running for the daemon that replaces it. Only a daemon that reports
+// DaemonInfo.KeepVMs does; an older one stops them as Shutdown does.
+func (c *Client) ShutdownKeepingVMs(ctx context.Context) error {
+	if err := c.call(ctx, "Daemon.Shutdown", ShutdownParams{KeepVMs: true}, nil); err != nil {
 		return clientErr("shutdown", err)
 	}
 	return nil
@@ -404,7 +415,7 @@ func (c *Client) DaemonInfo(ctx context.Context) (DaemonInfo, error) {
 	if err := c.call(ctx, "Daemon.Version", nil, &resp); err != nil {
 		return DaemonInfo{}, clientErr("daemon version", err)
 	}
-	return DaemonInfo{Version: resp["version"], Kernel: resp["kernel"], BuildProcess: resp["build_process"] == "1", VolumeCopy: resp["volume_copy"] == "1", Templates: resp["templates"] == "1", SharedFolders: resp["shared_folders"] == "1"}, nil
+	return DaemonInfo{Version: resp["version"], Kernel: resp["kernel"], BuildProcess: resp["build_process"] == "1", VolumeCopy: resp["volume_copy"] == "1", Templates: resp["templates"] == "1", SharedFolders: resp["shared_folders"] == "1", KeepVMs: resp["keep_vms"] == "1"}, nil
 }
 
 // NetworkCreate creates a new network.

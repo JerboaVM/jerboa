@@ -8,6 +8,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/user"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/config"
 	"github.com/AitorConS/jerboa/internal/daemonfile"
 	hypervisorpkg "github.com/AitorConS/jerboa/internal/hypervisor"
@@ -139,7 +141,7 @@ func (j launchdJob) plist() string {
  <key>Label</key><string>` + xmlText(j.label) + `</string>
  <key>ProgramArguments</key><array><string>` + xmlText(j.bin) + `</string><string>--host</string><string>` + xmlText(j.endpoint) + `</string>` + j.args + `</array>
  <key>EnvironmentVariables</key><dict><key>HOME</key><string>` + xmlText(j.home) + `</string><key>JERBOA_AUTH_TOKEN</key><string>` + xmlText(j.token) + `</string>` + obsEnv + `<key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
- <key>RunAtLoad</key><true/><key>StandardOutPath</key><string>` + xmlText(j.log) + `</string><key>StandardErrorPath</key><string>` + xmlText(j.log) + `</string></dict></plist>`
+ <key>RunAtLoad</key><true/><key>ExitTimeOut</key><integer>` + strconv.Itoa(jobExitTimeout) + `</integer><key>StandardOutPath</key><string>` + xmlText(j.log) + `</string><key>StandardErrorPath</key><string>` + xmlText(j.log) + `</string></dict></plist>`
 }
 
 // launchctl runs /bin/launchctl with args and returns its combined output;
@@ -148,12 +150,19 @@ var launchctl = func(ctx context.Context, args ...string) ([]byte, error) {
 	return exec.CommandContext(ctx, "/bin/launchctl", args...).CombinedOutput()
 }
 
+// jobExitTimeout is the ExitTimeOut of the launchd job: how long launchd
+// waits after its SIGTERM before it kills the daemon. A daemon that stops
+// first stops its running VMs, each asked to power down and killed after
+// its grace (40 seconds), all at once; launchd's default of 20 seconds would
+// kill the daemon while it does, and leave the VMs running.
+const jobExitTimeout = 90
+
 // serviceGoneTimeout bounds the wait for launchd to forget a service after
-// bootout: launchd sends SIGTERM and, after its default exit timeout of 20
-// seconds, SIGKILL, so a job that is still registered well past that is stuck.
+// bootout: launchd sends SIGTERM and, after the job's exit timeout, SIGKILL,
+// so a job that is still registered well past that is stuck.
 // serviceGonePoll is how often launchd is asked meanwhile. Tests shorten both.
 var (
-	serviceGoneTimeout = 30 * time.Second
+	serviceGoneTimeout = (jobExitTimeout + 10) * time.Second
 	serviceGonePoll    = 25 * time.Millisecond
 )
 
@@ -239,6 +248,10 @@ func nativeDaemonCommand(cmd *cobra.Command, action string, opts daemonOpts) err
 	}
 	service := nativeDomain() + "/" + label
 	if action == "stop" || action == "restart" {
+		if c := dialNativeDaemon(endpoint); c != nil {
+			prepareDaemonExit(cmd.Context(), c, action == "restart", cmd.ErrOrStderr())
+			_ = c.Close()
+		}
 		// Only stop the named launchd service; never signal a PID from a stale file.
 		if err := bootoutService(cmd.Context(), service); err != nil {
 			return fmt.Errorf("stop native daemon: %w", err)
@@ -364,6 +377,80 @@ func nativeDaemonCommand(cmd *cobra.Command, action string, opts daemonOpts) err
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "native ARM64 daemon running at %s\n", endpoint)
 	return nil
+}
+
+// exitingDaemon is what prepareDaemonExit asks of the daemon; tests fake it.
+type exitingDaemon interface {
+	DaemonInfo(ctx context.Context) (api.DaemonInfo, error)
+	List(ctx context.Context) ([]api.VMInfo, error)
+	ShutdownKeepingVMs(ctx context.Context) error
+}
+
+// dialNativeDaemon connects to the managed daemon at endpoint, or returns
+// nil when it does not answer (not running, or a stale token).
+func dialNativeDaemon(endpoint string) *api.Client {
+	token := config.ResolveToken()
+	if token == "" {
+		if t, _, err := daemonfile.Load(daemonJSONPath()); err == nil {
+			token = t
+		}
+	}
+	c, err := api.DialWithToken(endpoint, token)
+	if err != nil {
+		return nil
+	}
+	return c
+}
+
+// prepareDaemonExit readies the daemon for the SIGTERM launchd sends it. A
+// daemon that stops stops its running VMs first, as jerboa stop does: stop
+// says so, since that can take up to their grace period. A restart asks the
+// daemon to leave them running for the daemon that replaces it, which takes
+// them over (Daemon.Shutdown with keep_vms); a daemon that cannot (one from
+// before 0.1.4) ends them, and restart says that instead. Nothing here is
+// fatal: launchd stops the daemon either way.
+func prepareDaemonExit(ctx context.Context, c exitingDaemon, restart bool, stderr io.Writer) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	running := 0
+	if vms, err := c.List(ctx); err == nil {
+		for _, v := range vms {
+			if v.State == "running" || v.State == "starting" {
+				running++
+			}
+		}
+	}
+	if !restart {
+		if running > 0 {
+			fmt.Fprintf(stderr, "stopping %s before the daemon exits\n", plural(running, "running VM", "running VMs"))
+		}
+		return
+	}
+	info, err := c.DaemonInfo(ctx)
+	if err != nil || !info.KeepVMs {
+		if running > 0 {
+			fmt.Fprintf(stderr, "the running daemon (%s) cannot leave its VMs to the next one: %s will end with it\n",
+				orUnknown(info.Version), plural(running, "running VM", "running VMs"))
+		}
+		return
+	}
+	if err := c.ShutdownKeepingVMs(ctx); err != nil {
+		fmt.Fprintf(stderr, "warning: could not ask the daemon to keep its VMs running across the restart: %v\n", err)
+	}
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return strconv.Itoa(n) + " " + many
+}
+
+func orUnknown(version string) string {
+	if version == "" {
+		return "version unknown"
+	}
+	return version
 }
 
 // nativeSparkArgs names the Spark executable for the launchd job: the one

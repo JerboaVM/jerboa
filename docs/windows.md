@@ -135,9 +135,11 @@ start|stop|restart|status|logs` manage it explicitly:
   running, until `jerboa daemon stop` or logoff.
 
 `jerboa daemon stop` asks the daemon to shut down through its API and ends
-it if it has not within 15 seconds; its VMs end with it, as on macOS (the
-Linux service leaves them running for the next daemon). VMs are separate Spark processes: if the daemon itself dies, they
-keep running, and the next daemon adopts them.
+it if it has not within 15 seconds; its VMs end with it. `jerboa daemon
+restart` is a stop and a start, so it ends them too: on Windows a daemon
+cannot leave its VMs to the next one yet (on macOS and Linux `restart` keeps
+them, and `stop` stops them in order). VMs are separate Spark processes: if
+the daemon itself dies, they keep running, and the next daemon adopts them.
 
 ## Differences from macOS and Linux
 

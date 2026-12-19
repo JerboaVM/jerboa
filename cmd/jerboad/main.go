@@ -521,8 +521,17 @@ func serve(ctx context.Context, endpoint, authToken, obsToken, storePath, vmStor
 
 	slog.Info("jerboad listening", "endpoint", endpoint)
 
-	if err := vmSrv.Serve(ctx); err != nil {
-		return fmt.Errorf("jerboad serve: %w", err)
+	serveErr := vmSrv.Serve(ctx)
+	// Where VMs outlive the daemon, a daemon that stops stops them first, as
+	// jerboa stop does, and one that is replaced (jerboa daemon restart,
+	// systemctl restart, an upgrade) leaves them to the next daemon. A
+	// daemon that is killed or crashes never gets here, and its VMs go on.
+	if vm.OutlivesDaemon() {
+		keep := vmSrv.KeepVMsOnShutdown() || serviceRestarting(context.WithoutCancel(ctx))
+		vmSrv.StopVMsOnShutdown(context.WithoutCancel(ctx), keep)
+	}
+	if serveErr != nil {
+		return fmt.Errorf("jerboad serve: %w", serveErr)
 	}
 	slog.Info("jerboad shutdown complete")
 	return nil

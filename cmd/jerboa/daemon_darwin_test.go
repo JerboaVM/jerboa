@@ -162,6 +162,8 @@ func parsePlist(t *testing.T, data string) (label string, args []string, env map
 			label = val.Value
 		case "ProgramArguments":
 			args = val.Strings
+		case "ExitTimeOut":
+			env["(ExitTimeOut)"] = val.Value
 		case "EnvironmentVariables":
 			require.Len(t, val.Strings, len(val.Keys))
 			for j, k := range val.Keys {
@@ -192,6 +194,7 @@ func TestNativeLaunchdPlistPinsTheEnvironment(t *testing.T) {
 	require.Equal(t, "tok&en", env["JERBOA_AUTH_TOKEN"])
 	require.Equal(t, "obs<token>", env["JERBOA_OBSERVABILITY_TOKEN"])
 	require.Contains(t, env, "PATH")
+	require.Equal(t, "90", env["(ExitTimeOut)"], "launchd must give the daemon time to stop its VMs before it kills it")
 
 	require.NotContains(t, env, "TMPDIR", "without a tmpDir the job keeps launchd's TMPDIR")
 

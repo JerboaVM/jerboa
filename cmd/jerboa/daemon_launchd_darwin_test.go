@@ -1,12 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/AitorConS/jerboa/internal/api"
 )
 
 // fakeLaunchd simulates what launchd does with one service: bootout only
@@ -132,4 +135,58 @@ func TestNativeBootoutStopsWithTheContext(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
 	require.ErrorIs(t, bootoutService(ctx, f.service), context.DeadlineExceeded)
+}
+
+// fakeExitingDaemon is the managed daemon as prepareDaemonExit sees it.
+type fakeExitingDaemon struct {
+	info     api.DaemonInfo
+	infoErr  error
+	vms      []api.VMInfo
+	keptVMs  bool
+	shutdown error
+}
+
+func (f *fakeExitingDaemon) DaemonInfo(context.Context) (api.DaemonInfo, error) {
+	return f.info, f.infoErr
+}
+
+func (f *fakeExitingDaemon) List(context.Context) ([]api.VMInfo, error) { return f.vms, nil }
+
+func (f *fakeExitingDaemon) ShutdownKeepingVMs(context.Context) error {
+	f.keptVMs = true
+	return f.shutdown
+}
+
+// daemon restart asks the daemon to leave its VMs to the next one; daemon
+// stop does not (the daemon stops them, and stop says so); a daemon from
+// before keep_vms is not asked, and restart says its VMs end with it.
+func TestPrepareDaemonExit(t *testing.T) {
+	running := []api.VMInfo{{ID: "a", State: "running"}, {ID: "b", State: "stopped"}, {ID: "c", State: "running"}}
+	for _, tc := range []struct {
+		name     string
+		d        fakeExitingDaemon
+		restart  bool
+		wantKeep bool
+		wantMsg  string
+	}{
+		{"restart keeps the VMs", fakeExitingDaemon{info: api.DaemonInfo{Version: "0.1.4", KeepVMs: true}, vms: running}, true, true, ""},
+		{"restart without VMs still asks", fakeExitingDaemon{info: api.DaemonInfo{Version: "0.1.4", KeepVMs: true}}, true, true, ""},
+		{"restart of an older daemon", fakeExitingDaemon{info: api.DaemonInfo{Version: "0.1.3"}, vms: running}, true, false,
+			"the running daemon (0.1.3) cannot leave its VMs to the next one: 2 running VMs will end with it\n"},
+		{"restart, version unknown", fakeExitingDaemon{infoErr: errors.New("boom"), vms: running[:1]}, true, false,
+			"the running daemon (version unknown) cannot leave its VMs to the next one: 1 running VM will end with it\n"},
+		{"stop says the VMs are stopped", fakeExitingDaemon{info: api.DaemonInfo{KeepVMs: true}, vms: running}, false, false,
+			"stopping 2 running VMs before the daemon exits\n"},
+		{"stop without VMs", fakeExitingDaemon{info: api.DaemonInfo{KeepVMs: true}}, false, false, ""},
+		{"a failed request is only a warning", fakeExitingDaemon{info: api.DaemonInfo{KeepVMs: true}, shutdown: errors.New("reset")}, true, true,
+			"warning: could not ask the daemon to keep its VMs running across the restart: reset\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stderr bytes.Buffer
+			d := tc.d
+			prepareDaemonExit(context.Background(), &d, tc.restart, &stderr)
+			require.Equal(t, tc.wantKeep, d.keptVMs)
+			require.Equal(t, tc.wantMsg, stderr.String())
+		})
+	}
 }

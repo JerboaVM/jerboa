@@ -83,6 +83,10 @@ jerboa daemon stop
 ```
 
 - The daemon runs as your user (no `sudo`) and only while you are logged in.
+- `jerboa daemon stop`, and quitting the app, stop your running VMs first
+  (each guest is asked to power down; `--rm` VMs are removed).
+  `jerboa daemon restart` keeps them running, and the new daemon takes them
+  over; so does a daemon that crashes.
 - It does not start automatically at login yet; open the app or run
   `jerboa daemon start`. By default the app starts the engine when it opens
   (you can turn this off in **Settings**).
@@ -392,8 +396,10 @@ Clear the endpoint override to return to the local engine.
   local network unless a policy file allows it.
 - CPU and memory limits are approximate (process priority and a memory
   watchdog).
-- After a daemon crash, running VMs are recovered, but their earlier console
-  output is not, and their restart policy no longer applies.
+- After a daemon crash or a `jerboa daemon restart`, running VMs are taken
+  over by the new daemon, but their restart policy no longer applies. While
+  no daemon runs, VMs on a network cannot reach it and their published ports
+  do not answer.
 
 For errors you may hit on the Mac, see
 [Troubleshooting]({% link troubleshooting.md %}#macos-errors). To build Jerboa

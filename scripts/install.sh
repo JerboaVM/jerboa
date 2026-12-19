@@ -189,10 +189,6 @@ install_macos() {
 		|| die "macOS package checksum verification failed"
 	pkgutil --check-signature "${tmp}/jerboa.pkg" || die "macOS package signature verification failed"
 	spctl --assess --type install "${tmp}/jerboa.pkg" || die "Gatekeeper rejected the macOS package"
-	# Stop only the managed user service, after all downloaded bytes are verified.
-	if [ -x /usr/local/libexec/jerboa/bin/jerboa ]; then
-		/usr/local/libexec/jerboa/bin/jerboa daemon stop
-	fi
 	sudo installer -pkg "${tmp}/jerboa.pkg" -target /
 	# Wrappers preserve the bundle's relative daemon/tools/library lookup.
 	for binary in jerboa jerboad; do
@@ -200,7 +196,11 @@ install_macos() {
 		sudo install -d /usr/local/bin
 		sudo install -m 0755 "${tmp}/${binary}" "/usr/local/bin/${binary}"
 	done
-	/usr/local/libexec/jerboa/bin/jerboa daemon start
+	# Only the managed user service is replaced, once the new bundle is in
+	# place. The daemon running from the old one keeps its VMs running for
+	# the new daemon, which takes them over (a daemon from before 0.1.4
+	# cannot, and its VMs end with it); with no daemon running it is started.
+	/usr/local/libexec/jerboa/bin/jerboa daemon restart
 	[ -z "${FRESH_GENERATED:-}" ] || record_fresh "${state}"
 	log "done. Jerboa ${VERSION} with Spark is installed"
 	echo "    verify: /usr/local/bin/jerboa status"
@@ -224,7 +224,13 @@ uninstall_macos() {
 		log "Jerboa Desktop is installed: its engine and ~/.jerboa are left to it (uninstall it from its Settings)"
 		KEEP_DATA=1
 	else
-		log "stopping the daemon"
+		log "stopping the daemon and its VMs"
+		# jerboa daemon stop waits for the daemon, which stops its running
+		# VMs first, to exit before anything is removed; bootout is for a
+		# bundle whose CLI is missing or fails.
+		if [ -x /usr/local/libexec/jerboa/bin/jerboa ]; then
+			/usr/local/libexec/jerboa/bin/jerboa daemon stop 2>/dev/null || true
+		fi
 		launchctl bootout "gui/$(id -u)/dev.jerboa.daemon" 2>/dev/null || true
 	fi
 	for binary in jerboa jerboad; do
@@ -276,8 +282,9 @@ uninstall_linux() {
 	[ "$(id -u)" -eq 0 ] || die "run as root: sudo bash install.sh --uninstall"
 	if command -v systemctl >/dev/null 2>&1 && [ -e "${UNIT}" ]; then
 		log "stopping and removing jerboad.service"
-		# Stopping the service ends the daemon alone: its VMs keep running
-		# across restarts and upgrades, so they are stopped here.
+		# Stopping the service makes the daemon stop its VMs before it
+		# exits; whatever is still left in its cgroup (a daemon that could
+		# not, or VMs a daemon that crashed left) is stopped here.
 		systemctl disable --now jerboad.service 2>/dev/null || true
 		stop_vms
 		# RuntimeDirectoryPreserve= keeps it after the service is gone.
@@ -520,7 +527,7 @@ endpoint="tcp://127.0.0.1:${JERBOA_PORT}"
 # and keeps their sockets in a private /tmp that goes with it: the daemon
 # this installs could not take them over. Stop them with the unit they were
 # started under, as an upgrade always did; from this unit on, VMs keep
-# running across upgrades.
+# running across upgrades (the restart below).
 if [ -e "${UNIT}" ] && ! grep -qx 'KillMode=process' "${UNIT}"; then
 	log "stopping jerboad.service and its VMs (the installed service stops them with the daemon)"
 	systemctl stop jerboad.service || true
@@ -556,10 +563,13 @@ LockPersonality=yes
 # anyway, so a daemon restarted beside running VMs can join it.
 Delegate=cpu memory
 DelegateSubgroup=daemon
-# Running VMs outlive the daemon: stopping, restarting or upgrading the
-# service ends jerboad alone, and the next one takes its VMs over. Their
-# sockets and consoles are in ${RUNTIME_DIR} (0700, kept across restarts and
-# emptied at boot), not in the private /tmp that goes with each daemon.
+# Running VMs outlive the daemon process: systemd ends jerboad alone. On
+# systemctl stop (and disable --now, and the host shutting down) jerboad
+# stops its VMs in order before it exits; on systemctl restart, which an
+# upgrade makes, and when it crashes or is killed, it leaves them running and
+# the next one takes them over. Their sockets and consoles are in
+# ${RUNTIME_DIR} (0700, kept across restarts and emptied at boot), not in the
+# private /tmp that goes with each daemon.
 KillMode=process
 RuntimeDirectory=${RUNTIME_DIR##*/}
 RuntimeDirectoryMode=0700
@@ -568,9 +578,11 @@ EnvironmentFile=${ENV_FILE}
 ExecStart=${PREFIX}/jerboad --host ${endpoint} --runtime-dir ${RUNTIME_DIR} --spark-bin ${LIBEXEC}/spark --jerboa-kernel ${LIBEXEC}/jkernel --burrow ${LIBEXEC}/burrow
 # systemd starts the daemon in the root of the service's cgroup, which it
 # cannot do while that root enables cpu and memory for the cgroups of VMs
-# with --cpu-shares or --memory-max: once the daemon has exited, those VMs
-# are stopped (they cannot outlive it) and the controllers disabled. It gives
-# them 45 seconds to shut down.
+# with --cpu-shares or --memory-max: those VMs cannot outlive the daemon, so
+# a daemon that exits stops them even on a restart. Once it has exited, any
+# left (a daemon that crashed) are stopped, with 45 seconds to shut down, and
+# the controllers disabled. TimeoutStopSec= covers the daemon's own stop of
+# its VMs (40 seconds of grace each, all at once) and this.
 ExecStopPost=${PREFIX}/jerboad --release-service-cgroup
 TimeoutStopSec=90
 Restart=on-failure

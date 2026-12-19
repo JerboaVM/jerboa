@@ -25,6 +25,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/AitorConS/jerboa/internal/api"
@@ -50,10 +51,13 @@ type Server struct {
 	netStore   *network.Store
 	listener   net.Listener
 	shutdownFn func()
-	version    string
-	resolver   *vmdns.Resolver
-	imgStore   *image.Store
-	volStore   *volume.Store
+	// keepVMs is set by a Daemon.Shutdown that asks for the running VMs to
+	// be left to the next daemon (KeepVMsOnShutdown).
+	keepVMs  atomic.Bool
+	version  string
+	resolver *vmdns.Resolver
+	imgStore *image.Store
+	volStore *volume.Store
 	// compose runs the Compose.* methods; nil disables them.
 	compose *compose.Orchestrator
 	// burrow makes images and volumes for the Rust kernel; nil when the
@@ -612,7 +616,7 @@ func (s *Server) dispatch(ctx context.Context, req *api.Request, conn net.Conn, 
 		s.handleAttach(ctx, req.Params, conn, dec, req.ID, nil)
 		return attachHandled, nil
 	case "Daemon.Shutdown":
-		return s.handleDaemonShutdown()
+		return s.handleDaemonShutdown(req.Params)
 	case "Daemon.Version":
 		return s.handleDaemonVersion()
 	case "Network.Create":
@@ -1445,13 +1449,6 @@ func (s *Server) handleLogs(params json.RawMessage) (any, *api.RPCError) {
 	return api.LogsResponse{ID: v.ID, Logs: string(v.Logs())}, nil
 }
 
-func (s *Server) handleDaemonShutdown() (any, *api.RPCError) {
-	if s.shutdownFn != nil {
-		go s.shutdownFn()
-	}
-	return map[string]string{"status": "ok"}, nil
-}
-
 func (s *Server) handleDaemonVersion() (any, *api.RPCError) {
 	// Strings only: clients before DaemonInfo decode this into a string map.
 	// build_process says Image.Build honors BuildParams' User, Cwd and Fork:
@@ -1462,6 +1459,11 @@ func (s *Server) handleDaemonVersion() (any, *api.RPCError) {
 	info := map[string]string{"version": s.version, "build_process": "1", "volume_copy": "1", "templates": "1"}
 	if s.maxSharedFolders() > 0 {
 		info["shared_folders"] = "1"
+	}
+	// keep_vms says the running VMs outlive the daemon, and a
+	// Daemon.Shutdown with keep_vms leaves them to the next one.
+	if vmsOutliveDaemon() {
+		info["keep_vms"] = "1"
 	}
 	return info, nil
 }
