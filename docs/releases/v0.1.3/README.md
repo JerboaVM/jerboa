@@ -27,6 +27,8 @@ The previous candidate of this version ([50430187884](https://github.com/JerboaV
 
 **Not exercised:**
 - Jerboa Desktop itself was not opened; only the binaries inside the packaged app were run.
+- Database initialization against real PostgreSQL and MySQL servers (`TestDBInitPostgres`, `TestDBInitMySQL`) and the slow scenario that bounds an initialization are opt-in (`JERBOA_E2E_DB=1`, `JERBOA_E2E_SLOW=1`) and were skipped; the failure scenarios of database initialization ran. The hand test of the previous candidate ran the `jerboa/postgres` and `jerboa/mysql` images with their real clients.
+- `TestSharedFoldersRefused` is for a Spark that cannot share folders; the candidate's Spark can, so `TestSharedFolders` ran instead.
 
 ## Linux
 
