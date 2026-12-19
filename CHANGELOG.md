@@ -19,6 +19,8 @@ upgraded in place: their history is in the git history of this file.
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-19
+
 ### Changed
 
 - **Stopping the daemon stops its VMs; restarting it keeps them (macOS and
@@ -981,6 +983,7 @@ upgraded in place: their history is in the git history of this file.
   GO-2026-7052 (excessive CPU when an HTTP response carries many trailers).
 
 [Unreleased]: https://github.com/JerboaVM/jerboa/commits/main
+[0.1.4]: https://github.com/JerboaVM/jerboa/tree/main/docs/releases/v0.1.4
 [0.1.3]: https://github.com/JerboaVM/jerboa/tree/main/docs/releases/v0.1.3
 [0.1.2]: https://github.com/JerboaVM/jerboa/tree/main/docs/releases/v0.1.2
 [0.1.1]: https://github.com/JerboaVM/jerboa/tree/main/docs/releases/v0.1.1
