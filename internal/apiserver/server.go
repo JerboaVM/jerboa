@@ -305,7 +305,12 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 		}
 		currentReqID = req.ID
 		if req.Method == "VM.Attach" {
-			owned = s.handOverOwnedRun(owned, req.Params)
+			// The owner's attach takes its VM over once it has really
+			// started: an attach that fails leaves the VM to ownedRunsLeft.
+			s.handleAttach(ctx, req.Params, conn, dec, req.ID, func(id string) {
+				owned = slices.DeleteFunc(owned, func(o string) bool { return o == id })
+			})
+			return
 		}
 		result, rpcErr := s.dispatch(ctx, &req, conn, dec)
 		if req.Method == "VM.Run" && rpcErr == nil {
@@ -604,7 +609,7 @@ func (s *Server) dispatch(ctx context.Context, req *api.Request, conn net.Conn, 
 	case "VM.Inspect":
 		return s.handleInspect(req.Params)
 	case "VM.Attach":
-		s.handleAttach(ctx, req.Params, conn, dec, req.ID)
+		s.handleAttach(ctx, req.Params, conn, dec, req.ID, nil)
 		return attachHandled, nil
 	case "Daemon.Shutdown":
 		return s.handleDaemonShutdown()
@@ -1741,7 +1746,11 @@ func parseSig(s string) (vm.GuestSignal, error) {
 	return vm.ParseGuestSignal(s)
 }
 
-func (s *Server) handleAttach(ctx context.Context, params json.RawMessage, conn net.Conn, dec *json.Decoder, reqID int64) {
+// handleAttach streams a VM's console. handOver, when set, is told the ID of
+// the VM an owner's attach (AttachParams.StopOnLeave) has taken over, once
+// the attach has started: from then on attachClientLeft stops the VM if
+// the client goes away.
+func (s *Server) handleAttach(ctx context.Context, params json.RawMessage, conn net.Conn, dec *json.Decoder, reqID int64, handOver func(id string)) {
 	var p api.AttachParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: "invalid params: " + err.Error()})
@@ -1760,6 +1769,9 @@ func (s *Server) handleAttach(ctx context.Context, params json.RawMessage, conn 
 		return
 	}
 	defer session.Finish()
+	if handOver != nil && p.StopOnLeave {
+		handOver(v.ID)
+	}
 
 	// Send success response before streaming raw console data.
 	resp := api.Response{JSONRPC: "2.0", ID: reqID}
@@ -1885,24 +1897,6 @@ func appendOwnedRun(owned []string, params json.RawMessage, result any) []string
 		return owned
 	}
 	return append(owned, info.ID)
-}
-
-// handOverOwnedRun drops from owned the VM an attach with
-// AttachParams.StopOnLeave takes over: from then on that attach stops it if
-// the client leaves (attachClientLeft).
-func (s *Server) handOverOwnedRun(owned []string, params json.RawMessage) []string {
-	if len(owned) == 0 {
-		return owned
-	}
-	var p api.AttachParams
-	if err := json.Unmarshal(params, &p); err != nil || !p.StopOnLeave {
-		return owned
-	}
-	v, err := s.mgr.Get(p.ID)
-	if err != nil {
-		return owned
-	}
-	return slices.DeleteFunc(owned, func(id string) bool { return id == v.ID })
 }
 
 // ownedRunsLeft stops the VMs of a run --attach --rm whose connection ended
