@@ -238,6 +238,15 @@ type IDParams struct {
 	ID string `json:"id"`
 }
 
+// ShutdownParams are the parameters of Daemon.Shutdown.
+type ShutdownParams struct {
+	// KeepVMs asks a daemon whose VMs outlive it (DaemonInfo.KeepVMs) to
+	// leave the running VMs running for the daemon that replaces it, as a
+	// restart or an upgrade does. Without it the daemon stops them in order
+	// before it exits. A daemon that predates it ignores it.
+	KeepVMs bool `json:"keep_vms,omitempty"`
+}
+
 // DaemonInfo is what Daemon.Version reports.
 type DaemonInfo struct {
 	Version string
@@ -256,6 +265,10 @@ type DaemonInfo struct {
 	// SharedFolders is true when the daemon's VMM shares host folders live
 	// (run -v DIR:/path).
 	SharedFolders bool
+	// KeepVMs is true when running VMs outlive the daemon and a
+	// Daemon.Shutdown with ShutdownParams.KeepVMs leaves them running for
+	// the next daemon. A daemon without it ends its VMs when it exits.
+	KeepVMs bool
 }
 
 // ProtoVersion is the wire protocol version this build speaks. Client and daemon

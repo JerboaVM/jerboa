@@ -5,7 +5,9 @@ package vm
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -131,17 +133,64 @@ func TestRemoveVMRuntimeFilesFindsConfigsInBothPlaces(t *testing.T) {
 }
 
 // Spark is started with a context the daemon cancels as it shuts down. With
-// a runtime directory that outlives the daemon, that must not end the VMs;
-// without one they end with the daemon, as before.
+// a runtime directory that outlives the daemon, or on macOS, where the next
+// daemon finds the VMs in the same TMPDIR, that must not end the VMs, and
+// Spark is in a process group of its own; otherwise they end with the daemon,
+// as before.
 func TestVMMContextOutlivesTheDaemonOnlyWithARuntimeDir(t *testing.T) {
 	base := isolateRuntimeDir(t)
+	setOutliveByDefault(t, false)
 	type key struct{}
 	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), key{}, "v"))
 	cancel()
 	require.Error(t, vmmContext(ctx).Err(), "without a runtime dir the VMs end with the daemon")
+	require.False(t, VMMsOutliveDaemon())
+	cmd := exec.Command("spark")
+	detachVMM(cmd)
+	assert.Nil(t, cmd.SysProcAttr, "a VMM that ends with the daemon stays in its process group")
 
 	require.NoError(t, SetRuntimeDir(filepath.Join(base, "svc")))
 	got := vmmContext(ctx)
 	require.NoError(t, got.Err(), "a daemon shutting down must not end the VMs it leaves to the next one")
 	assert.Equal(t, "v", got.Value(key{}))
+	require.True(t, VMMsOutliveDaemon())
+	detachVMM(cmd)
+	require.NotNil(t, cmd.SysProcAttr)
+	assert.True(t, cmd.SysProcAttr.Setpgid, "a VMM that outlives the daemon must not be in its process group")
+}
+
+// On macOS the VMs outlive the daemon without a runtime directory.
+func TestVMMsOutliveTheDaemonByDefaultOnMacOS(t *testing.T) {
+	isolateRuntimeDir(t)
+	setOutliveByDefault(t, true)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	require.NoError(t, vmmContext(ctx).Err())
+	require.True(t, VMMsOutliveDaemon())
+}
+
+// Which running VMs a restarting daemon can leave running: none when VMs end
+// with the daemon, and on Linux not those with resource limits, whose cgroup
+// the service needs back (ReleaseServiceCgroup).
+func TestCanOutliveDaemon(t *testing.T) {
+	base := isolateRuntimeDir(t)
+	setOutliveByDefault(t, false)
+	plain := &VM{}
+	limited := &VM{Cfg: Config{CPUShares: 512}}
+	capped := &VM{Cfg: Config{MemoryMax: 64 << 20}}
+	for _, v := range []*VM{plain, limited, capped} {
+		assert.False(t, CanOutliveDaemon(v), "VMs end with a daemon without a runtime dir")
+	}
+	require.NoError(t, SetRuntimeDir(filepath.Join(base, "svc")))
+	assert.True(t, CanOutliveDaemon(plain))
+	wantLimited := runtime.GOOS != "linux"
+	assert.Equal(t, wantLimited, CanOutliveDaemon(limited))
+	assert.Equal(t, wantLimited, CanOutliveDaemon(capped))
+}
+
+func setOutliveByDefault(t *testing.T, v bool) {
+	t.Helper()
+	old := vmmsOutliveByDefault
+	vmmsOutliveByDefault = v
+	t.Cleanup(func() { vmmsOutliveByDefault = old })
 }

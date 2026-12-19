@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 )
 
@@ -203,16 +204,50 @@ func fcConfigDirs(id string) []string {
 	return dirs
 }
 
+// vmmsOutliveByDefault is whether VMs outlive the daemon without a
+// configured runtime directory: on macOS the runtime directory is in the
+// daemon's TMPDIR, which launchd gives the next daemon too, and that daemon
+// already takes the VMs it finds running over. On Linux the VMs outlive the
+// daemon only with --runtime-dir (a systemd service's private /tmp goes with
+// the daemon), and on Windows they end with it. A variable so tests can
+// exercise each platform's behavior.
+var vmmsOutliveByDefault = runtime.GOOS == "darwin"
+
+// VMMsOutliveDaemon reports whether the Spark processes of running VMs are
+// left running when the daemon exits, for the next daemon to take over: their
+// context is not the daemon's (vmmContext) and they are not in its process
+// group (detachVMM), so neither a daemon that shuts down nor one that is
+// killed, nor a service manager that ends its process group, ends them.
+//
+// The daemon then stops them itself when it shuts down, unless it was asked
+// to leave them running for the daemon that replaces it (a restart or an
+// upgrade): see apiserver.Server.StopVMsOnShutdown.
+func VMMsOutliveDaemon() bool {
+	if vmmsOutliveByDefault {
+		return true
+	}
+	runtimeDir.mu.Lock()
+	defer runtimeDir.mu.Unlock()
+	return runtimeDir.configured
+}
+
+// CanOutliveDaemon reports whether v, if it is running, can keep running
+// while the daemon restarts. On Linux a VM with resource limits cannot: its
+// cgroup is under the service's own, which systemd needs back without
+// controllers to start the next daemon (ReleaseServiceCgroup).
+func CanOutliveDaemon(v *VM) bool {
+	if !VMMsOutliveDaemon() {
+		return false
+	}
+	return runtime.GOOS != "linux" || (v.Cfg.CPUShares == 0 && v.Cfg.MemoryMax <= 0)
+}
+
 // vmmContext is the context a VM's Spark process is started with. Spark is
 // killed when it is canceled, and the daemon cancels its own as it shuts
-// down: a daemon whose runtime directory outlives it (SetRuntimeDir) leaves
-// its VMs running instead, for the next daemon to take over, so their
-// processes are not tied to it. The context still carries ctx's values.
+// down: when VMs outlive the daemon (VMMsOutliveDaemon) their processes are
+// not tied to it. The context still carries ctx's values.
 func vmmContext(ctx context.Context) context.Context {
-	runtimeDir.mu.Lock()
-	configured := runtimeDir.configured
-	runtimeDir.mu.Unlock()
-	if configured {
+	if VMMsOutliveDaemon() {
 		return context.WithoutCancel(ctx)
 	}
 	return ctx

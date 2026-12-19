@@ -275,6 +275,7 @@ func (m *FirecrackerManager) launchRestoreSupervisor(ctx context.Context, v *VM,
 	}
 	_ = os.Remove(socket)
 	cmd := m.mkCmd(vmmContext(ctx), m.fcBin, "--api-sock", socket)
+	detachVMM(cmd)
 	console, err := openConsole(v.ID)
 	if err != nil {
 		return launch, fmt.Errorf("launch supervisor: %w", err)

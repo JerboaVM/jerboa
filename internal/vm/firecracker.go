@@ -270,6 +270,7 @@ func (m *FirecrackerManager) startClaimed(ctx context.Context, id string, v *VM)
 		return fmt.Errorf("start VM %s: %w", id, err)
 	}
 	cmd := m.mkCmd(vmmContext(ctx), m.fcBin, "--api-sock", sockPath, "--config-file", cfgPath)
+	detachVMM(cmd)
 
 	console, err := openConsole(id)
 	if err != nil {

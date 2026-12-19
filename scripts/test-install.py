@@ -132,16 +132,20 @@ with tempfile.TemporaryDirectory(prefix='jerboa-install-test-') as tmp:
     # VM resource limits are cgroups in the subtree delegated to the service.
     for line in ['NoNewPrivileges=yes','PrivateTmp=yes','ProtectSystem=full','SupplementaryGroups=kvm','User=jerboa','Delegate=cpu memory']:
         assert line in unit.splitlines(),line
-    # Running VMs outlive the daemon: stopping or restarting the service ends
-    # jerboad alone, the daemon starts in the leaf of its delegated cgroup
-    # beside them, and their sockets and consoles are in a private runtime
-    # directory that is kept across restarts, not in the private /tmp.
+    # Running VMs outlive the daemon process: systemd ends jerboad alone (the
+    # daemon stops them itself on systemctl stop, and leaves them to the next
+    # daemon on systemctl restart), the daemon starts in the leaf of its
+    # delegated cgroup beside them, and their sockets and consoles are in a
+    # private runtime directory that is kept across restarts, not in the
+    # private /tmp. The stop of the service gives the daemon time to stop its
+    # VMs (40 seconds of grace each) and ExecStopPost= its own 45.
     for line in ['KillMode=process','DelegateSubgroup=daemon','RuntimeDirectory=jerboa','RuntimeDirectoryMode=0700','RuntimeDirectoryPreserve=yes']:
         assert line in unit.splitlines(),line
     assert f' --runtime-dir {root}/run/jerboa ' in next(line for line in unit.splitlines() if line.startswith('ExecStart=')),unit
     # The VMs with resource limits cannot outlive it: once the daemon has
     # exited they are stopped, so that systemd can start the next one.
     assert f'ExecStopPost={root}/usr/local/bin/jerboad --release-service-cgroup' in unit.splitlines(),unit
+    assert 'TimeoutStopSec=90' in unit.splitlines(),unit
     libexec=root/'usr/local/libexec/jerboa'
     start=next(line for line in unit.splitlines() if line.startswith('ExecStart='))
     for flag,name in [('--spark-bin','spark'),('--jerboa-kernel','jkernel'),('--burrow','burrow')]:
@@ -290,8 +294,9 @@ with tempfile.TemporaryDirectory(prefix='jerboa-install-test-') as tmp:
     assert (root/'usr/local/bin/jerboa').exists()
     (root/'var/lib/jerboa/.jerboa/images').mkdir(parents=True)
     (root/'home/other').mkdir(); (root/'home/other/file').write_text('keep')
-    # The VMs outlive the stopped service: uninstalling ends them. A process
-    # in the service's cgroup stands in for one, leaving it on SIGTERM.
+    # A VM left in the service's cgroup (one a daemon that crashed left
+    # behind) is ended by the uninstall. A process in the service's cgroup
+    # stands in for one, leaving it on SIGTERM.
     procs=root/'sys/fs/cgroup/system.slice/jerboad.service/daemon/cgroup.procs'
     procs.parent.mkdir(parents=True)
     vm=subprocess.Popen(['python3','-c','import pathlib,signal,sys,time\n'
@@ -386,5 +391,14 @@ with tempfile.TemporaryDirectory(prefix='jerboa-install-test-') as tmp:
     assert 'launchctl bootout gui/501/dev.jerboa.daemon' in (root/'calls').read_text()
     assert not (root/'home/.jerboa').exists() and foreign.exists()
     assert (root/'home/other/file').read_text()=='keep'
+    # An upgrade replaces the daemon only once the new bundle is installed,
+    # with daemon restart, which leaves the running VMs to the new daemon;
+    # the uninstall stops the daemon, and with it its VMs, before removing.
+    text=source.read_text()
+    mac=text[text.index('install_macos()'):text.index('remove_user_data()')]
+    assert 'daemon stop' not in mac,mac
+    assert mac.index('sudo installer -pkg')<mac.index('/usr/local/libexec/jerboa/bin/jerboa daemon restart'),mac
+    unmac=text[text.index('uninstall_macos()'):]
+    assert unmac.index('jerboa daemon stop')<unmac.index('launchctl bootout')<unmac.index('rm -rf /usr/local/libexec/jerboa'),unmac
     print('PASS: macOS uninstall, Jerboa Desktop left alone.')
     print('PASS: macOS platform/version detection, signed latest/pinned package, native wrappers, fail-closed verification before installation.')
