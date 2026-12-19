@@ -137,17 +137,22 @@ type env struct {
 	home string
 	sock string
 
-	daemonEnv []string // extra environment of the daemon
-	daemon    *exec.Cmd
-	exited    chan struct{}
-	logPath   string
-	vmIDs     map[string]bool // every VM this env started, for the final sweep
+	daemonEnv   []string // extra environment of the daemon
+	daemonFlags []string // extra flags of the daemon
+	daemon      *exec.Cmd
+	exited      chan struct{}
+	logPath     string
+	vmIDs       map[string]bool // every VM this env started, for the final sweep
 }
 
 type envOption func(*env)
 
 func withDaemonEnv(kv ...string) envOption {
 	return func(e *env) { e.daemonEnv = append(e.daemonEnv, kv...) }
+}
+
+func withDaemonFlags(flags ...string) envOption {
+	return func(e *env) { e.daemonFlags = append(e.daemonFlags, flags...) }
 }
 
 // withHome puts the daemon's HOME at dir (a mount the test prepared).
@@ -206,8 +211,8 @@ func (e *env) environ(extra ...string) []string {
 }
 
 func (e *env) daemonArgs() []string {
-	return []string{"--host", "unix://" + e.sock, "--spark-bin", suite.spark,
-		"--jerboa-kernel", suite.kernel, "--burrow", suite.burrow}
+	return append([]string{"--host", "unix://" + e.sock, "--spark-bin", suite.spark,
+		"--jerboa-kernel", suite.kernel, "--burrow", suite.burrow}, e.daemonFlags...)
 }
 
 // startDaemon launches jerboad and waits until it answers.

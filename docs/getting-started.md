@@ -176,9 +176,33 @@ curl -fsSL https://jerboa.dev/install.sh | sudo JERBOA_PORT=7900 bash
 
 Read the daemon's log with `journalctl -u jerboad`, and restart it with
 `sudo systemctl restart jerboad`. The service starts `jerboad` with
-`--host`, `--spark-bin`, `--jerboa-kernel` and `--burrow`; to give it other
-flags (metrics, the dashboard, `--memory-reclaim=false`, ...), override its
-`ExecStart` with `sudo systemctl edit jerboad`, keeping those four.
+`--host`, `--runtime-dir`, `--spark-bin`, `--jerboa-kernel` and `--burrow`;
+to give it other flags (metrics, the dashboard, `--memory-reclaim=false`,
+...), override its `ExecStart` with `sudo systemctl edit jerboad`, keeping
+those five.
+
+#### Running VMs and the service
+
+Running VMs outlive the daemon. `sudo systemctl stop`, `restart`, a crash of
+`jerboad` (which systemd restarts) and an upgrade with the installer end the
+daemon alone: each VM's Spark keeps running, and the next daemon takes it
+over, so `jerboa ps`, `logs` (with what the guest printed meanwhile and a
+line `[jerboa] the daemon restarted at ... and took over this running VM`),
+`stop`, `rm`, `stats`, health checks and `--rm` work as before. Their
+sockets and consoles are in `/run/jerboa`, a directory only the `jerboa`
+user can enter, which the service keeps across restarts and the host
+empties when it boots.
+
+- While no daemon runs, a VM's network is down: its published ports do not
+  answer and it reaches neither other VMs nor the Internet, because the
+  network switch is part of the daemon. Spark reconnects when the next
+  daemon starts; connections open across the restart may break, and
+  programs must retry.
+- A VM started with `--cpu-shares` or `--memory-max` does not outlive the
+  daemon: once it has exited, it gets 45 seconds to shut down and is then
+  ended, and the next daemon shows it stopped (and removes it if it was run
+  with `--rm`).
+- Restarting the host ends every VM, as before.
 
 If you are building from source instead:
 
@@ -662,7 +686,12 @@ or earlier (see [Coming from 0.64.0 or earlier](#coming-from-0640-or-earlier)).
 The CLI has no self-update command. How you update depends on the platform:
 
 - **Linux** — run the installer again (`curl -fsSL https://jerboa.dev/install.sh | sudo bash`);
-  it keeps the daemon's token, its data and your config. A daemon built from
+  it keeps the daemon's token, its data and your config. Running VMs keep
+  running, and the new daemon takes them over (see
+  [Running VMs and the service](#running-vms-and-the-service)). An upgrade
+  from 0.1.3 or earlier stops them once, first: the service of those
+  versions ends its VMs with the daemon, and the new daemon could not find
+  them. A daemon built from
   source is rebuilt, and its runtime fetched again with `scripts/spark.sh`
   and `scripts/rust-kernel.sh`.
 - **macOS** — Jerboa Desktop offers the update of the signed stable channel
@@ -703,7 +732,8 @@ snapshots, registry credentials and settings. Back up what you need first.
   curl -fsSL https://jerboa.dev/install.sh | sudo bash -s -- --uninstall
   ```
 
-  It stops and removes the `jerboad` service, the binaries,
+  It stops the `jerboad` service and the VMs still running (each gets 45
+  seconds to shut down), and removes the service, `/run/jerboa`, the binaries,
   `/usr/local/libexec/jerboa` (Spark, the kernel and burrow), the `jerboa`
   system user, `/var/lib/jerboa`, `/etc/jerboa` and your `~/.jerboa`. Add
   `--keep-data` to remove only the programs and the service. Packages the

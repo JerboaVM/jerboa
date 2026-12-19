@@ -113,7 +113,10 @@ Capabilities:
   scheduler priority and an RSS watchdog; Windows has none
 - crash recovery: a VM is recorded as starting before its Spark process is
   launched, and a restarted daemon adopts the Spark processes that outlived
-  it, or ends those of a start or restore it did not finish
+  it, or ends those of a start or restore it did not finish. Under the
+  Linux service (`jerboad --runtime-dir /run/jerboa`, `KillMode=process`)
+  stopping or restarting the daemon leaves VMs running too, except those
+  with resource limits
 
 ### Image Layer
 

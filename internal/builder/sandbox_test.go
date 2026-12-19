@@ -170,6 +170,7 @@ func TestControlSocketsCoverTheDaemon(t *testing.T) {
 	got := controlSockets([]string{"/srv/jerboad.sock"})
 	require.Contains(t, got, filepath.Join(home, ".jerboa"))
 	require.Contains(t, got, "/var/run/jerboad.sock")
+	require.Contains(t, got, "/run/jerboa", "the runtime dir of the installed service")
 	require.Contains(t, got, "/srv/jerboad.sock")
 }
 

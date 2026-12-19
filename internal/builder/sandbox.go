@@ -453,7 +453,9 @@ func removeCargoCredentials(cacheEnv []string) {
 // locations and extra, and the control sockets of the VMs it runs, any of
 // which would let a step act outside the sandbox through the daemon.
 func controlSockets(extra []string) []string {
-	out := []string{"/var/run/jerboad.sock", "/run/jerboad.sock",
+	// /run/jerboa is the runtime directory of the service install.sh
+	// writes (jerboad --runtime-dir).
+	out := []string{"/var/run/jerboad.sock", "/run/jerboad.sock", "/run/jerboa",
 		filepath.Join(os.TempDir(), fmt.Sprintf("jerboa-run-%d", os.Getuid()))}
 	for _, home := range userHomes() {
 		out = append(out, filepath.Join(home, ".jerboa"))

@@ -84,7 +84,7 @@ with tempfile.TemporaryDirectory(prefix='jerboa-install-test-') as tmp:
     for name in ['uname','id','getent','curl','zstd','minisign','sha256sum','install','apt-get','systemctl','modprobe','useradd','usermod','groupadd','chown','tar','sw_vers','shasum','pkgutil','spctl','sudo','brew','userdel','groupdel','launchctl']:
         p=bin/name; p.write_text(MOCK); p.chmod(0o755)
     script=source.read_text()
-    for path in ['/Applications','/usr/local/bin','/usr/local/share/doc/jerboa','/usr/local/libexec/jerboa','/var/lib/jerboa','/etc/jerboa','/etc/systemd/system','/etc/modules-load.d','/run/systemd/system','/dev/kvm']:
+    for path in ['/sys/fs/cgroup','/run/jerboa','/Applications','/usr/local/bin','/usr/local/share/doc/jerboa','/usr/local/libexec/jerboa','/var/lib/jerboa','/etc/jerboa','/etc/systemd/system','/etc/modules-load.d','/run/systemd/system','/dev/kvm']:
         script=script.replace(path,str(root)+path)
     (root/'etc/systemd/system').mkdir(parents=True)
     (root/'run/systemd/system').mkdir(parents=True)
@@ -132,6 +132,16 @@ with tempfile.TemporaryDirectory(prefix='jerboa-install-test-') as tmp:
     # VM resource limits are cgroups in the subtree delegated to the service.
     for line in ['NoNewPrivileges=yes','PrivateTmp=yes','ProtectSystem=full','SupplementaryGroups=kvm','User=jerboa','Delegate=cpu memory']:
         assert line in unit.splitlines(),line
+    # Running VMs outlive the daemon: stopping or restarting the service ends
+    # jerboad alone, the daemon starts in the leaf of its delegated cgroup
+    # beside them, and their sockets and consoles are in a private runtime
+    # directory that is kept across restarts, not in the private /tmp.
+    for line in ['KillMode=process','DelegateSubgroup=daemon','RuntimeDirectory=jerboa','RuntimeDirectoryMode=0700','RuntimeDirectoryPreserve=yes']:
+        assert line in unit.splitlines(),line
+    assert f' --runtime-dir {root}/run/jerboa ' in next(line for line in unit.splitlines() if line.startswith('ExecStart=')),unit
+    # The VMs with resource limits cannot outlive it: once the daemon has
+    # exited they are stopped, so that systemd can start the next one.
+    assert f'ExecStopPost={root}/usr/local/bin/jerboad --release-service-cgroup' in unit.splitlines(),unit
     libexec=root/'usr/local/libexec/jerboa'
     start=next(line for line in unit.splitlines() if line.startswith('ExecStart='))
     for flag,name in [('--spark-bin','spark'),('--jerboa-kernel','jkernel'),('--burrow','burrow')]:
@@ -143,6 +153,20 @@ with tempfile.TemporaryDirectory(prefix='jerboa-install-test-') as tmp:
     config=(root/'home/.jerboa/config.toml').read_text()
     assert token.strip().split('=',1)[1] in config
     assert (root/'home/.jerboa/config.toml').stat().st_mode & 0o777 == 0o600
+    # An upgrade over this unit restarts the daemon alone; one over the unit
+    # of Jerboa 0.1.3, which kills the VMs with the daemon and keeps their
+    # sockets in its private /tmp, stops them with that unit first.
+    (root/'calls').write_text('')
+    run()
+    calls=(root/'calls').read_text().splitlines()
+    assert 'systemctl stop jerboad.service' not in calls and 'systemctl restart jerboad.service' in calls,calls
+    unit_path=root/'etc/systemd/system/jerboad.service'
+    unit_path.write_text('\n'.join(line for line in unit.splitlines() if line!='KillMode=process')+'\n')
+    (root/'calls').write_text('')
+    run()
+    calls=(root/'calls').read_text().splitlines()
+    assert calls.index('systemctl stop jerboad.service')<calls.index('systemctl daemon-reload')<calls.index('systemctl restart jerboad.service'),calls
+    assert unit_path.read_text()==unit
     for args in [('--version','0.51.2'),('--version=v0.51.2',),('--version','latest')]: run(*args)
     assert (root/'etc/jerboa/daemon.env').read_text()==token
     assert (root/'home/.jerboa/config.toml').read_text()==config
@@ -266,11 +290,22 @@ with tempfile.TemporaryDirectory(prefix='jerboa-install-test-') as tmp:
     assert (root/'usr/local/bin/jerboa').exists()
     (root/'var/lib/jerboa/.jerboa/images').mkdir(parents=True)
     (root/'home/other').mkdir(); (root/'home/other/file').write_text('keep')
+    # The VMs outlive the stopped service: uninstalling ends them. A process
+    # in the service's cgroup stands in for one, leaving it on SIGTERM.
+    procs=root/'sys/fs/cgroup/system.slice/jerboad.service/daemon/cgroup.procs'
+    procs.parent.mkdir(parents=True)
+    vm=subprocess.Popen(['python3','-c','import pathlib,signal,sys,time\n'
+        'def term(*_): pathlib.Path(sys.argv[1]).write_text(""); sys.exit(0)\n'
+        'signal.signal(signal.SIGTERM,term); print("ready",flush=True); time.sleep(120)',str(procs)],stdout=subprocess.PIPE,text=True)
+    assert vm.stdout.readline().strip()=='ready'
+    procs.write_text(f'{vm.pid}\n')
+    (root/'run/jerboa').mkdir(parents=True); (root/'run/jerboa/fc-x-console.log').write_text('')
     (root/'calls').write_text('')
-    run('--uninstall','--keep-data')
+    result=run('--uninstall','--keep-data')
+    assert vm.wait(timeout=10)==0 and procs.read_text()=='' and 'stopping the VMs that are still running' in result.stdout,result.stdout
     calls=(root/'calls').read_text()
     assert 'systemctl disable --now jerboad.service' in calls and 'userdel' not in calls
-    for gone in ['usr/local/bin/jerboa','usr/local/bin/jerboad','usr/local/libexec/jerboa','etc/systemd/system/jerboad.service','etc/modules-load.d/jerboa-kvm.conf','usr/local/share/doc/jerboa']:
+    for gone in ['usr/local/bin/jerboa','usr/local/bin/jerboad','usr/local/libexec/jerboa','etc/systemd/system/jerboad.service','etc/modules-load.d/jerboa-kvm.conf','usr/local/share/doc/jerboa','run/jerboa']:
         assert not (root/gone).exists(),gone
     for kept in ['var/lib/jerboa/.jerboa/images','etc/jerboa/daemon.env','home/.jerboa/config.toml']:
         assert (root/kept).exists(),kept
@@ -285,8 +320,8 @@ with tempfile.TemporaryDirectory(prefix='jerboa-install-test-') as tmp:
     assert (root/'home/other/file').read_text()=='keep'
     assert (root/'usr/local/bin').is_dir()
     run('--uninstall')
-    print('PASS: uninstall with and without data, twice, root required.')
-    print('PASS: version parsing, latest/pinned URLs, signed historical manifests, zstd variants with fallback, platform checks, KVM required, Spark/kernel/burrow pinned, unprivileged unit with delegated cgroups, upgrades, token preservation, signature/checksum/download failures, channel and freshness, license texts checked against the signed inventory.')
+    print('PASS: uninstall with and without data, twice, root required, VMs that outlived the daemon stopped.')
+    print('PASS: version parsing, latest/pinned URLs, signed historical manifests, zstd variants with fallback, platform checks, KVM required, Spark/kernel/burrow pinned, unprivileged unit with delegated cgroups, VMs that outlive the daemon, upgrades (and from a unit that stops VMs with the daemon), token preservation, signature/checksum/download failures, channel and freshness, license texts checked against the signed inventory.')
 
     manifest['components']['macos']={'version':'v0.51.2','platforms':{'darwin-arm64':{
         'sha256':digest,'url':'https://releases.jerboa.dev/macos/v0.51.2/jerboa-0.51.2-macos-arm64.pkg'}}}

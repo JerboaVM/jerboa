@@ -36,8 +36,9 @@ import (
 // <root> while the daemon still lives there, <root> turns "domain threaded",
 // <root>/daemon "domain invalid", and no process can ever move into it again.
 const (
-	cgroupDaemonLeaf = "daemon"
-	cgroupVMPrefix   = "vm-"
+	cgroupDaemonLeaf  = "daemon"
+	cgroupVMPrefix    = "vm-"
+	cgroupControlLeaf = ".control"
 )
 
 // cgroupMoveAttempts bounds how often the processes of the delegated root are
@@ -231,7 +232,8 @@ func (t *cgroupTree) root() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if path.Base(rel) == cgroupDaemonLeaf && rel != "/"+cgroupDaemonLeaf {
+	// systemd runs ExecStopPost= of a delegated service in <root>/.control.
+	if base := path.Base(rel); (base == cgroupDaemonLeaf || base == cgroupControlLeaf) && rel != "/"+base {
 		rel = path.Dir(rel)
 	}
 	// The top-level cgroup is the whole host's, never one delegated to the
@@ -533,6 +535,125 @@ func (t *cgroupTree) restore(known map[string]*VM) {
 }
 
 func IsCgroupV2Available() bool { return hostCgroups.available() }
+
+// ReleaseServiceCgroup readies the delegated cgroup of a daemon that has just
+// exited for the next one: jerboad runs it as the ExecStopPost= of the
+// systemd service, after the daemon stopped, was restarted, crashed or was
+// killed. systemd starts a service's main process in the root of its cgroup
+// and only then moves it into DelegateSubgroup=, and cgroup v2 refuses a
+// process in a cgroup that enables controllers for its children: while
+// <root>/cgroup.subtree_control enables cpu or memory, the service cannot
+// start again (EBUSY). Those controllers are there for the cgroups of VMs
+// started with --cpu-shares or --memory-max, which therefore cannot outlive
+// the daemon the way other VMs do. They are stopped as the service always
+// stopped its VMs (SIGTERM, on which Spark asks the guest to shut down, then
+// SIGKILL after grace) and their cgroups removed, and then the controllers
+// are disabled. The next daemon finds those VMs stopped; every other VM keeps
+// running and is taken over.
+func ReleaseServiceCgroup(grace time.Duration) error {
+	return hostCgroups.releaseForRestart(grace, func(pid int) error { return syscall.Kill(pid, syscall.SIGTERM) })
+}
+
+// releaseForRestart is ReleaseServiceCgroup in t; term asks a process to end.
+func (t *cgroupTree) releaseForRestart(grace time.Duration, term func(pid int) error) error {
+	if !t.available() {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	root, err := t.root()
+	if err != nil {
+		return fmt.Errorf("release service cgroup: %w", err)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return fmt.Errorf("release service cgroup: %w", err)
+	}
+	var vms []string
+	for _, e := range entries {
+		if e.IsDir() && strings.HasPrefix(e.Name(), cgroupVMPrefix) {
+			vms = append(vms, filepath.Join(root, e.Name()))
+		}
+	}
+	var errs []error
+	signaled := 0
+	for _, dir := range vms {
+		for _, pid := range cgroupTreeProcs(dir) {
+			n, err := strconv.Atoi(pid)
+			if err != nil || n <= 0 {
+				continue
+			}
+			if err := term(n); err == nil {
+				signaled++
+			}
+		}
+	}
+	if signaled > 0 {
+		slog.Info("cgroup: stopping the VMs with resource limits, which cannot outlive the daemon", "processes", signaled)
+	}
+	deadline := time.Now().Add(grace)
+	for _, dir := range vms {
+		for len(cgroupTreeProcs(dir)) > 0 && time.Now().Before(deadline) {
+			time.Sleep(100 * time.Millisecond)
+		}
+		if pids := cgroupTreeProcs(dir); len(pids) > 0 {
+			slog.Warn("cgroup: VM still running after the grace period; killing it", "cgroup", dir, "grace", grace)
+			if err := t.kill(dir, pids); err != nil {
+				errs = append(errs, fmt.Errorf("kill %s: %w", dir, err))
+			}
+		}
+		if err := t.removeTree(dir); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(root, "cgroup.subtree_control"))
+	if err != nil {
+		return errors.Join(append(errs, fmt.Errorf("read %s/cgroup.subtree_control: %w", root, err))...)
+	}
+	var disable []string
+	for _, c := range strings.Fields(string(data)) {
+		disable = append(disable, "-"+c)
+	}
+	if len(disable) > 0 {
+		if err := t.write(filepath.Join(root, "cgroup.subtree_control"), []byte(strings.Join(disable, " "))); err != nil {
+			errs = append(errs, fmt.Errorf("disable cgroup controllers in %s, which keeps the service from starting again: %w", root, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// cgroupTreeProcs lists the processes of dir and of the cgroups below it:
+// Spark's sandbox makes cgroups of its own inside a VM's.
+func cgroupTreeProcs(dir string) []string {
+	var pids []string
+	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return nil //nolint:nilerr // a cgroup removed during the walk has no processes left
+		}
+		procs, _ := readCgroupProcs(p)
+		pids = append(pids, procs...)
+		return nil
+	})
+	return pids
+}
+
+// removeTree removes dir and the cgroups below it, deepest first.
+func (t *cgroupTree) removeTree(dir string) error {
+	var dirs []string
+	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			dirs = append(dirs, p)
+		}
+		return nil
+	})
+	var errs []error
+	for i := len(dirs) - 1; i >= 0; i-- {
+		if err := t.removeDir(dirs[i]); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
 
 // defaultPrepareLimits creates the per-VM cgroup v2 of v with the requested
 // CPU weight and memory cap and has cmd start inside it (clone3 with
