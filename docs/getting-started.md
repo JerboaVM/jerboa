@@ -187,7 +187,7 @@ What happens to running VMs depends on how the daemon ends:
 
 | | Running VMs |
 |---|---|
-| `sudo systemctl stop jerboad`, `systemctl disable --now`, the host shutting down, `install.sh --uninstall` | Stopped by the daemon before it exits, as `jerboa stop` stops them: each guest is asked to power down and is ended after 40 seconds, all at once. A VM run with `--rm` is removed |
+| `sudo systemctl stop jerboad`, `systemctl disable --now`, the host shutting down, `install.sh --uninstall` | Stopped by the daemon before it exits, as `jerboa stop` stops them, all at once: each guest is asked to power down, its program gets `SIGTERM` and is killed if it has not exited 10 seconds later, and a VM that has not powered off after 40 seconds is ended. A VM run with `--rm` is removed |
 | `sudo systemctl restart jerboad` (also `try-restart` and `reload-or-restart`), an upgrade with the installer | Kept running; the new daemon takes them over |
 | A crash of `jerboad` (a panic, `kill -9`, the OOM killer), which systemd restarts | Kept running; the restarted daemon takes them over |
 
@@ -196,10 +196,11 @@ daemon asks systemd which one it is running for its unit, and stops its VMs
 whenever it cannot tell. A daemon that takes VMs over shows them as they
 were: `jerboa ps`, `logs` (with what the guest printed meanwhile and a line
 `[jerboa] the daemon restarted at ... and took over this running VM`),
-`stop`, `rm`, `stats`, health checks and `--rm` work as before. Their
-sockets and consoles are in `/run/jerboa`, a directory only the `jerboa`
-user can enter, which the service keeps across restarts and the host
-empties when it boots.
+`stop`, `rm`, `stats`, health checks, snapshots and `--rm` work as before.
+Their sockets, consoles and Spark's working files (in `/run/jerboa/spark`,
+Spark's `TMPDIR`) are in `/run/jerboa`, a directory only the `jerboa` user
+can enter, which the service keeps across restarts and the host empties
+when it boots.
 
 - While no daemon runs, a VM's network is down: its published ports do not
   answer and it reaches neither other VMs nor the Internet, because the
@@ -212,6 +213,11 @@ empties when it boots.
   seconds to shut down once the daemon has exited and then ends it; the next
   daemon shows it stopped and removes it if it was run with `--rm`.
 - Restarting the host ends every VM, as before.
+- Going back to 0.1.3 or earlier with VMs running leaves them orphaned: the
+  older daemon looks for them in its private `/tmp`, does not find them,
+  and its installer does not stop them. Stop them first (`jerboa stop`, or
+  `sudo systemctl stop jerboad`, which stops them all), then install the
+  older version.
 
 If you are building from source instead:
 
