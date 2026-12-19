@@ -3,6 +3,7 @@
 package vm
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -110,6 +111,11 @@ func adoptConsole(v *VM, note string) bool {
 	}
 	t := newConsoleTail(v.ID, r, consolePath(v.ID), offset, &v.logBuf)
 	t.drain(make([]byte, consoleReadSize))
+	if note != "" && t.last != 0 && t.last != '\n' {
+		// The guest was in the middle of a line: the note is a line of
+		// its own, not the end of the guest's.
+		note = "\n" + note
+	}
 	_, _ = io.WriteString(&v.logBuf, note)
 	v.setConsole(t)
 	go t.run()
@@ -128,8 +134,14 @@ func recoverConsole(v *VM) {
 	t.close()
 }
 
+// consoleNoteRoom is what openConsoleTail leaves of the log for the note
+// of the restart, so that the note does not push the first line of what
+// was read out of the log.
+const consoleNoteRoom = 1024
+
 // openConsoleTail opens VM id's console file for reading from its last
-// vmLogMaxBytes, and returns where that is.
+// vmLogMaxBytes (less consoleNoteRoom), and returns where that is. When that
+// cuts a line, the tail starts after it: the log begins with a whole line.
 func openConsoleTail(id string) (*os.File, int64, bool) {
 	path := consolePath(id)
 	r, err := os.OpenFile(path, os.O_RDWR, 0)
@@ -150,12 +162,41 @@ func openConsoleTail(id string) (*os.File, int64, bool) {
 		slog.Warn("vm: console file of a VM from before the daemon restarted is not a regular file", "vm_id", id, "err", err)
 		return nil, 0, false
 	}
-	offset := max(0, fi.Size()-vmLogMaxBytes.Load())
+	limit := vmLogMaxBytes.Load()
+	if limit > 2*consoleNoteRoom {
+		limit -= consoleNoteRoom
+	}
+	offset := max(0, fi.Size()-limit)
+	if offset > 0 {
+		offset = lineStart(r, offset, fi.Size())
+	}
 	if _, err := r.Seek(offset, io.SeekStart); err != nil {
 		_ = r.Close()
 		return nil, 0, false
 	}
 	return r, offset, true
+}
+
+// lineStart returns where the first line that starts at or after offset
+// begins in f, of size bytes: offset itself when a newline precedes it, and
+// offset as well when the only newline that follows ends the file (one line
+// longer than the tail, which is shown cut rather than not at all).
+func lineStart(f *os.File, offset, size int64) int64 {
+	buf := make([]byte, consoleReadSize)
+	for pos := offset - 1; pos < size; {
+		n, err := f.ReadAt(buf, pos)
+		if i := bytes.IndexByte(buf[:n], '\n'); i >= 0 {
+			if start := pos + int64(i) + 1; start < size {
+				return start
+			}
+			break
+		}
+		if err != nil {
+			break
+		}
+		pos += int64(n)
+	}
+	return offset
 }
 
 // consoleTail follows a console file into out until finished.
@@ -164,6 +205,7 @@ type consoleTail struct {
 	f      *os.File
 	path   string
 	offset int64 // what has been read of the file
+	last   byte  // the last byte copied, 0 before any
 	out    io.Writer
 	stop   chan struct{}
 	done   chan struct{}
@@ -216,6 +258,7 @@ func (t *consoleTail) drain(buf []byte) int64 {
 		if n > 0 {
 			// The log and the attach pipe never block and never fail.
 			_, _ = t.out.Write(buf[:n])
+			t.last = buf[n-1]
 			t.offset += int64(n)
 			total += int64(n)
 		}

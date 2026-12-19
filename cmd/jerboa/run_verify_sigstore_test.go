@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -182,6 +184,25 @@ func TestRunVerifyChecksSigstoreSignaturesOfPulledImages(t *testing.T) {
 		d := storedDaemon(t, moved, signed.disk)
 		res := fdRun(t, d.endpoint, "run", "--pull", "never", "--verify", "enforce", ref.String())
 		fdRequireCleanFailure(t, res, "verify", "the registry 127.0.0.1:1 did not answer", "jerboa sign")
+		assert.Zero(t, d.count("VM.Run"))
+	})
+	t.Run("a server that answers but is not a registry is named", func(t *testing.T) {
+		// localhost:5000 on a Mac is AirPlay: it answers 403 without the
+		// registry's error body. The name points at something that is not
+		// the registry the image came from, as when nothing answers.
+		other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+		}))
+		t.Cleanup(other.Close)
+		host := strings.TrimPrefix(other.URL, "http://")
+		moved := signed
+		ref, err := naming.ParseImageReference(host + "/alice/web:v1")
+		require.NoError(t, err)
+		moved.ref = ref
+		d := storedDaemon(t, moved, signed.disk)
+		res := fdRun(t, d.endpoint, "run", "--pull", "never", "--verify", "enforce", ref.String())
+		fdRequireCleanFailure(t, res, "verify", "the server at "+host+" answered HTTP 403 (Forbidden), not as a Jerboa registry",
+			"looked up at the registry its name points to", "jerboa sign")
 		assert.Zero(t, d.count("VM.Run"))
 	})
 	t.Run("a local image without a recipe has no signature", func(t *testing.T) {
