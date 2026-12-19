@@ -716,6 +716,8 @@ func (m *FirecrackerManager) monitor(v *VM, cmd *exec.Cmd, exit *fcExit, sockPat
 	releaseLimits(v)
 	_ = os.Remove(sockPath)
 	cleanupFCConfig(cfgPath)
+	// A supervisor that was killed could not remove its own workspace.
+	removeSparkWorkspaces(cmd.Process.Pid)
 	_ = os.Remove(vmmLog)
 	_ = os.Remove(rootfs)
 

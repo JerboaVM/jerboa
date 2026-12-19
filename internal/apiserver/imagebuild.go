@@ -250,6 +250,11 @@ func (s *Server) handleImageRemove(params json.RawMessage) (any, *api.RPCError) 
 		}
 	}
 	if err := s.imgStore.Remove(p.Ref); err != nil {
+		// The store's "image store remove: <ref> not found" is plumbing:
+		// say it as every other missing resource is said.
+		if errors.Is(err, image.ErrNotFound) {
+			return nil, &api.RPCError{Code: api.CodeNotFound, Message: fmt.Sprintf("image %q not found", p.Ref)}
+		}
 		return nil, &api.RPCError{Code: -32000, Message: err.Error()}
 	}
 	return map[string]string{"status": "ok"}, nil
