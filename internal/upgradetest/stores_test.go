@@ -14,6 +14,7 @@ import (
 
 	"github.com/AitorConS/jerboa/internal/config"
 	"github.com/AitorConS/jerboa/internal/image"
+	"github.com/AitorConS/jerboa/internal/imageconfig"
 	"github.com/AitorConS/jerboa/internal/network"
 	"github.com/AitorConS/jerboa/internal/registry/credentials"
 	"github.com/AitorConS/jerboa/internal/upgradetest"
@@ -254,7 +255,7 @@ func TestVMRecordsSurvive(t *testing.T) {
 		for _, v := range vms {
 			want, ok := f.Expected.VMs[v.Cfg.Name]
 			require.True(t, ok, "VM %q was not recorded", v.Cfg.Name)
-			assertSameVM(t, want, v)
+			assertSameVM(t, f, want, v)
 			// A VM that was up when the released daemon stopped is recorded
 			// as running, by a process that no longer exists: it comes back
 			// stopped and marked as such, never as running.
@@ -267,15 +268,30 @@ func TestVMRecordsSurvive(t *testing.T) {
 	})
 }
 
+// inspectShowsNameSince is the release whose `jerboa inspect` printed the
+// image a VM was run from by the name it was given, not by its digest, and
+// hid the values of secret-looking environment variables.
+const inspectShowsNameSince = "v0.1.2"
+
 // assertSameVM compares a VM record with what the released CLI printed.
-func assertSameVM(t *testing.T, want upgradetest.VM, v *vm.VM) {
+func assertSameVM(t *testing.T, f *upgradetest.Fixture, want upgradetest.VM, v *vm.VM) {
 	t.Helper()
 	name := want.Name
 	assert.Equal(t, want.ID, v.ID, name)
-	assert.Equal(t, want.Image, v.Cfg.ImageRef, name)
 	assert.Equal(t, want.Memory, v.Cfg.Memory, name)
 	assert.Equal(t, want.CPUs, v.Cfg.CPUs, name)
-	assert.Equal(t, want.Env, v.Cfg.Env, name)
+	if f.Since(inspectShowsNameSince) {
+		assert.Equal(t, want.Image, v.Cfg.DisplayImage(), name)
+		assert.Regexp(t, `^sha256:[0-9a-f]{64}$`, v.Cfg.ImageRef, "%s still boots its image by digest", name)
+		assert.Equal(t, want.Env, imageconfig.MaskEnv(v.Cfg.Env), name)
+		// The record keeps the values the released CLI hid.
+		for _, kv := range v.Cfg.Env {
+			assert.NotContains(t, kv, "="+imageconfig.MaskedValue, name)
+		}
+	} else {
+		assert.Equal(t, want.Image, v.Cfg.ImageRef, name)
+		assert.Equal(t, want.Env, v.Cfg.Env, name)
+	}
 	assert.Equal(t, want.IPAddress, v.Cfg.IPAddress, name)
 	assert.Equal(t, want.GatewayIP, v.Cfg.GatewayIP, name)
 	assert.Equal(t, want.RestartPolicy, string(v.Cfg.Restart.Policy), name)

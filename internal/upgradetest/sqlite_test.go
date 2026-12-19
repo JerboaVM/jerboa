@@ -73,7 +73,7 @@ func TestSQLiteStoreOfAReleasedVersion(t *testing.T) {
 		for name, recorded := range want.VMs {
 			v, ok := byName[name]
 			require.True(t, ok, "VM %q is in the released database", name)
-			assertSameVM(t, recorded, v)
+			assertSameVM(t, f, recorded, v)
 			assert.Equal(t, vm.StateStopped, v.State, name)
 		}
 		if fixed {
