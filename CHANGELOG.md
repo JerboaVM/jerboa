@@ -78,6 +78,10 @@ upgraded in place: their history is in the git history of this file.
 
 ### Fixed
 
+- **A snapshot restore cut short by a daemon crash leaves no console file.**
+  When the daemon restarts and rolls such a restore back, what the guest
+  printed goes into the VM's log and its console file is removed from the
+  daemon's runtime directory, as for any VM that ended while no daemon ran.
 - **`jerboa images sbom` shows the SBOM of a signed image you pulled.** The
   pull verifies the SBOM its publisher signed and now keeps it with the
   image; an image pulled unsigned still has none, and the message says so.
