@@ -269,7 +269,7 @@ func (m *FirecrackerManager) startClaimed(ctx context.Context, id string, v *VM)
 		_ = os.Remove(vmmLog)
 		return fmt.Errorf("start VM %s: %w", id, err)
 	}
-	cmd := m.mkCmd(ctx, m.fcBin, "--api-sock", sockPath, "--config-file", cfgPath)
+	cmd := m.mkCmd(vmmContext(ctx), m.fcBin, "--api-sock", sockPath, "--config-file", cfgPath)
 
 	console, err := openConsole(id)
 	if err != nil {
@@ -740,6 +740,8 @@ func (m *FirecrackerManager) monitor(v *VM, cmd *exec.Cmd, exit *fcExit, sockPat
 	releaseLimits(v)
 	_ = os.Remove(sockPath)
 	cleanupFCConfig(cfgPath)
+	// A supervisor that was killed could not remove its own workspace.
+	removeSparkWorkspaces(cmd.Process.Pid)
 	_ = os.Remove(vmmLog)
 	_ = os.Remove(rootfs)
 

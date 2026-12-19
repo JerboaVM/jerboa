@@ -153,7 +153,12 @@ Notes:
   cgroup then holds only `daemon` and the `vm-<id>` cgroups. A daemon without
   a delegated cgroup starts as usual and runs VMs; only a run with a limit
   fails, saying which controllers are missing. It never starts the VM
-  without its limits.
+  without its limits. Under the service, a VM with `--cpu-shares` or
+  `--memory-max` does not outlive the daemon as other VMs do (see
+  [Running VMs and the service]({% link getting-started.md %}#running-vms-and-the-service)):
+  systemd starts the daemon in the service's own cgroup, which it cannot do
+  while that cgroup enables cpu and memory for VM cgroups, so once the
+  daemon has exited these VMs get 45 seconds to shut down and are then ended.
 - On macOS, `--cpu-shares` sets the nice value of the VM's Spark process,
   which needs no privileges: the weight is mapped on a log scale between the
   daemon's own nice value (weight 10000) and 19 (weight 1). For a daemon at
@@ -227,8 +232,9 @@ The daemon keeps the last 4 MiB of each VM's console. Spark writes the
 console to a file in the daemon's private runtime directory, which the daemon
 follows, so a VM that keeps running while the daemon restarts keeps its
 console: the new daemon shows what the file holds (up to the last 4 MiB,
-including what the guest printed while no daemon ran), a line saying when it
-took the VM over, and what the guest prints afterwards. A VM that ended while
+from the start of a line, including what the guest printed while no daemon
+ran), a line of its own saying when it took the VM over, and what the guest
+prints afterwards. A VM that ended while
 no daemon ran shows what it printed last. VMs started by Jerboa 0.1.2 or
 earlier sent their console to the daemon that started them: after a restart
 `jerboa logs` says their console is not available. The daemon keeps that file
@@ -1167,6 +1173,7 @@ Spark, saying why.
 | `--store` | Image store root directory (default `~/.jerboa/images`) |
 | `--signing-dir` | Directory of the `policy.json` and `signers.json` that pulls are checked against (default: `JERBOA_SIGNING_DIR`, else `~/.jerboa` of the user the daemon runs as). Must be an absolute path; without one, push and pull are disabled, and clients that ask for them are told why. See [Signed images]({% link registry.md %}#signed-images) |
 | `--vm-disk-dir` | Directory for per-VM private boot disks (default `~/.jerboa/vm-disks`). Keep it on the image store's filesystem: on btrfs, XFS (reflink) and APFS each start clones the image instantly; elsewhere a sparse copy writes only the image's data blocks. Leftover disks from VMs that are no longer running are removed at startup |
+| `--runtime-dir` | Private directory (made `0700`, refused if it is a link or another user's) for the API sockets, consoles, network sockets and Spark configs of running VMs, kept across daemon restarts. With it, VMs keep running when the daemon stops or dies, and the next daemon given the same directory takes them over. Without it they are in `<TMPDIR>/jerboa-run-<uid>` and end when the daemon stops (they still outlive a daemon that dies). The service `install.sh` writes passes `/run/jerboa` |
 | `--vm-store` | VM state store backend: `file` (default) or `sqlite` |
 | `--vm-log-max-bytes` | Max in-memory serial log bytes retained per VM (`0` = 4 MiB default) |
 | `--memory-reclaim` | Give the host back the memory guests free (default `true`). Each VM gets a virtio-balloon device with free page reporting: the guest kernel reports the 2 MiB pages it frees about 2 seconds later, and Spark releases their host memory. The balloon never takes memory a guest is using. `--memory-reclaim=false` attaches no balloon, so a VM keeps its peak memory |

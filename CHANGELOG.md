@@ -19,6 +19,25 @@ upgraded in place: their history is in the git history of this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **Linux: running VMs outlive the daemon.** The service `install.sh` writes
+  now ends only `jerboad` when it is stopped, restarted or upgraded, or when
+  the daemon crashes (`KillMode=process`): each VM's Spark keeps running and
+  the next daemon takes it over, with its console, `logs`, published ports,
+  health check, `stats` and `--rm`. While no daemon runs, a VM's network is
+  down (the switch is part of the daemon) and Spark reconnects when the next
+  one starts. Sockets and consoles move from the daemon's private `/tmp` to
+  `/run/jerboa` (`0700`, kept across restarts), with the new `jerboad
+  --runtime-dir`; a daemon run with it leaves its VMs running when it stops.
+  VMs with `--cpu-shares` or `--memory-max` cannot outlive it, because
+  systemd could not start the next daemon in a cgroup that enables
+  controllers for them: they get 45 seconds to shut down once the daemon has
+  exited (`jerboad --release-service-cgroup`, the service's `ExecStopPost=`).
+  Upgrading from 0.1.3 or earlier stops the running VMs once, as before, and
+  `install.sh --uninstall` stops the VMs still running and removes
+  `/run/jerboa`.
+
 ### Fixed
 
 - **`jerboa daemon restart` on macOS no longer fails half the time.**
@@ -30,6 +49,29 @@ upgraded in place: their history is in the git history of this file.
   forgotten the job (at most 30 seconds, with an error that names the job if
   it does not go), and a bootout that finds the job already exiting counts as
   done.
+- **`jerboa images` given an unknown command fails** (exit 1) instead of
+  listing the images with exit 0: `jerboa images frobnicate`, or a typo such
+  as `jerboa images sbon redis`, which now suggests `sbom`. `jerboa images`
+  alone and its flags still list them.
+- **`jerboa rmi` of an image that does not exist says so plainly:**
+  `rmi: image "nosuch" not found`, as other missing names are reported,
+  instead of `image store remove: nosuch not found`.
+- **`jerboa run --verify` explains a registry name that points at something
+  else.** When the server the image's name points to answers with an HTTP
+  error that is not a Jerboa registry's (`localhost:5000` on a Mac is
+  AirPlay, which answers 403), the error says so and what to do, as it
+  already did when nothing answers, instead of
+  `registry: HTTP: Forbidden (HTTP 403)`.
+- **`jerboa logs` of a VM a restarted daemon took over starts at the
+  beginning of a line,** and the line saying when the daemon took it over is
+  a line of its own even when the guest was in the middle of one. Before,
+  a long console was read from its last 4 MiB by bytes.
+- **A VM stopped with `--force`, or whose Spark was killed, leaves no
+  `spark-<pid>-*` directory in the daemon's temporary directory** (macOS and
+  Linux): the daemon removes it once it sees Spark gone, instead of leaving
+  it, with the VM's Spark configuration, until the next Spark started. Only
+  that Spark's own private directory is removed, never another process's or
+  another user's.
 - **`run --attach --rm` interrupted twice.** The second Ctrl-C now leaves
   with status 130 (143 after SIGTERM) and `left <vm>: the daemon stops it and
   removes it`, instead of status 1 and the error of the console stream it cut

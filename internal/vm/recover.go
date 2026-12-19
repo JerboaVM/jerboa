@@ -77,6 +77,9 @@ func recoverVM(s Store, v *VM, pid int) (needsSave bool) {
 	// What the guest printed before its VMM ended, while no daemon ran.
 	recoverConsole(v)
 	removeVMRuntimeFiles(v.ID)
+	// A pid that is alive here belongs to another process now: the helper
+	// leaves its workspaces alone.
+	removeSparkWorkspaces(pid)
 	return true
 }
 
@@ -114,8 +117,12 @@ func endUnrecordedSupervisor(id string) {
 func removeVMRuntimeFiles(id string) {
 	_ = os.Remove(nativeFCSocketPath(id))
 	_ = os.Remove(consolePath(id))
-	dirs, _ := filepath.Glob(filepath.Join(os.TempDir(), "jerboa-fc-"+id+"-*"))
-	for _, d := range dirs {
+	// The socket of its network link (and its peer control socket), which
+	// the daemon that made them did not live to remove: a runtime dir that
+	// outlives the daemon would keep them until the host restarts.
+	_ = os.Remove(filepath.Join(runtimeDirPath(), "net-"+id+".sock"))
+	_ = os.Remove(filepath.Join(runtimeDirPath(), "net-"+id+".ctl"))
+	for _, d := range fcConfigDirs(id) {
 		_ = os.RemoveAll(d)
 	}
 }
@@ -147,6 +154,7 @@ func adoptMonitor(s Store, v *VM) {
 		}
 		releaseLimits(v)
 		removeVMRuntimeFiles(v.ID)
+		removeSparkWorkspaces(pid)
 		if err := v.transition(StateStopped); err != nil {
 			slog.Debug("adopt monitor: transition to stopped", "vm_id", v.ID, "err", err)
 		}

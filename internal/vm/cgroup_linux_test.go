@@ -56,13 +56,19 @@ func newFakeCgroups(t *testing.T, own, controllers string, pids ...string) *fake
 	return f
 }
 
-// kill ends the processes of dir as cgroup.kill would: they leave it.
+// kill ends the processes of dir as cgroup.kill would: they leave it and
+// the cgroups below it.
 func (f *fakeCgroups) kill(dir string, pids []string) error {
 	if f.killErr != nil {
 		return f.killErr
 	}
 	f.killed = append(f.killed, pids...)
-	return os.WriteFile(filepath.Join(dir, "cgroup.procs"), nil, 0o644)
+	return filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return err
+		}
+		return os.WriteFile(filepath.Join(p, "cgroup.procs"), nil, 0o644)
+	})
 }
 
 func (f *fakeCgroups) dir(rel string) string { return filepath.Join(f.mount, filepath.FromSlash(rel)) }
@@ -112,6 +118,17 @@ func (f *fakeCgroups) write(name string, data []byte) error {
 		have, _ := os.ReadFile(filepath.Join(dir, "cgroup.controllers"))
 		enabled := strings.Fields(readOr(name))
 		for _, w := range strings.Fields(string(data)) {
+			if c, ok := strings.CutPrefix(w, "-"); ok {
+				// A controller a child enables for its own children stays.
+				children, _ := os.ReadDir(dir)
+				for _, e := range children {
+					if e.IsDir() && slices.Contains(strings.Fields(readOr(filepath.Join(dir, e.Name(), "cgroup.subtree_control"))), c) {
+						return syscall.EBUSY
+					}
+				}
+				enabled = slices.DeleteFunc(enabled, func(s string) bool { return s == c })
+				continue
+			}
 			c := strings.TrimPrefix(w, "+")
 			if !slices.Contains(strings.Fields(string(have)), c) {
 				return syscall.ENOENT
@@ -542,4 +559,57 @@ func TestCgroupEnterLeaf_WithoutDelegationLeavesTheDaemonAlone(t *testing.T) {
 		require.NoDirExists(t, f.dir("/svc/daemon"), "a leaf the daemon could not enter is removed")
 		require.Equal(t, "100", f.read(t, "/svc", "cgroup.procs"))
 	})
+}
+
+// After the service's daemon exits, ExecStopPost= readies its cgroup for the
+// next one: systemd starts it in the root of the service's cgroup, which it
+// cannot do while that root enables controllers for VM cgroups. The VMs with
+// limits are asked to stop, and the one that does not within the grace is
+// killed; their cgroups go, and the controllers are disabled. The VMs in the
+// daemon leaf, without limits, are left running for the next daemon.
+func TestReleaseServiceCgroup_StopsLimitedVMsAndDisablesControllers(t *testing.T) {
+	f := newFakeCgroups(t, "/svc", "cpu memory", "100")
+	_, err := f.apply("polite", 11, CgroupLimit{CPUShares: 100})
+	require.NoError(t, err)
+	stubborn, err := f.apply("stubborn", 12, CgroupLimit{MemoryMax: 64 << 20})
+	require.NoError(t, err)
+	// Spark's sandbox makes a cgroup of its own inside the VM's.
+	inner := filepath.Join(stubborn.path, "spark-12-0")
+	require.NoError(t, os.Mkdir(inner, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(inner, "cgroup.procs"), []byte("13"), 0o644))
+	require.NoError(t, f.write(filepath.Join(f.dir("/svc/daemon"), "cgroup.procs"), []byte("14")))
+	require.Equal(t, "cpu memory", f.read(t, "/svc", "cgroup.subtree_control"))
+
+	// The daemon (100) has exited; ExecStopPost runs in <root>/.control.
+	require.NoError(t, f.write(filepath.Join(f.dir("/svc/daemon"), "cgroup.procs"), []byte("100")))
+	require.NoError(t, os.WriteFile(filepath.Join(f.dir("/svc/daemon"), "cgroup.procs"), []byte("14"), 0o644))
+	require.NoError(t, os.WriteFile(f.tree.selfCgroup, []byte("0::/svc/.control\n"), 0o644))
+	tree := newCgroupTree(f.mount, f.tree.selfCgroup)
+	tree.write, tree.rmdir, tree.kill = f.write, f.rmdir, f.kill
+	var asked []int
+	term := func(pid int) error {
+		asked = append(asked, pid)
+		if pid == 11 { // Spark shuts the guest down and exits.
+			return os.WriteFile(filepath.Join(f.dir("/svc/vm-polite"), "cgroup.procs"), nil, 0o644)
+		}
+		return nil
+	}
+	require.NoError(t, tree.releaseForRestart(200*time.Millisecond, term))
+
+	require.ElementsMatch(t, []int{11, 12, 13}, asked, "only the VMs with limits are asked to stop")
+	require.ElementsMatch(t, []string{"12", "13"}, f.killed, "the VM still running after the grace is killed")
+	require.NoDirExists(t, f.dir("/svc/vm-polite"))
+	require.NoDirExists(t, f.dir("/svc/vm-stubborn"))
+	require.Empty(t, f.read(t, "/svc", "cgroup.subtree_control"), "systemd cannot start the next daemon while the root enables controllers")
+	require.Equal(t, "14", f.read(t, "/svc/daemon", "cgroup.procs"), "a VM without limits outlives the daemon")
+}
+
+// With no VM ever limited there is nothing to stop or disable.
+func TestReleaseServiceCgroup_NothingToRelease(t *testing.T) {
+	f := newFakeCgroups(t, "/svc/daemon", "cpu memory")
+	require.NoError(t, os.WriteFile(filepath.Join(f.dir("/svc"), "cgroup.subtree_control"), nil, 0o644))
+	require.NoError(t, os.WriteFile(f.tree.selfCgroup, []byte("0::/svc/.control\n"), 0o644))
+	term := func(int) error { t.Fatal("nothing is to be stopped"); return nil }
+	require.NoError(t, f.tree.releaseForRestart(time.Second, term))
+	require.Empty(t, f.read(t, "/svc", "cgroup.subtree_control"))
 }

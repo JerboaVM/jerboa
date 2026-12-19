@@ -292,12 +292,12 @@ func isolateRuntimeDir(t *testing.T) string {
 	})
 	t.Setenv("TMPDIR", base)
 	runtimeDir.mu.Lock()
-	saved := runtimeDir.path
-	runtimeDir.path = ""
+	saved, savedConfigured := runtimeDir.path, runtimeDir.configured
+	runtimeDir.path, runtimeDir.configured = "", false
 	runtimeDir.mu.Unlock()
 	t.Cleanup(func() {
 		runtimeDir.mu.Lock()
-		runtimeDir.path = saved
+		runtimeDir.path, runtimeDir.configured = saved, savedConfigured
 		runtimeDir.mu.Unlock()
 	})
 	return base

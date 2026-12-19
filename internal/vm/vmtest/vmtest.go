@@ -30,6 +30,11 @@ import (
 // modeEnv selects the fake's behavior; see Command.
 const modeEnv = "JERBOA_FAKE_SPARK"
 
+// WorkspaceEnv, set in the test's environment, makes the supervisor stage
+// its VM as Spark does: in "$TMPDIR/spark-<pid>-<8 hex digits>", which it
+// removes only when it exits by itself.
+const WorkspaceEnv = "JERBOA_FAKE_SPARK_WORKSPACE"
+
 // Capabilities is what the fake answers to --capabilities: a Spark that
 // boots the Rust kernel's v1 profile.
 const Capabilities = `{"max_vcpus":8,"memory_mib":[64,8192],"max_drives":8,"profiles":["v1"],"peer_control":true}`
@@ -152,6 +157,17 @@ func serve(socket, kind, rest string) int {
 	if kind == "exit" {
 		n, _ := strconv.Atoi(rest)
 		exit(n)
+	}
+	if os.Getenv(WorkspaceEnv) != "" {
+		// Spark stages the VM in a directory named for its pid, and only
+		// removes it when it exits by itself: a killed one leaves it.
+		work := filepath.Join(os.TempDir(), fmt.Sprintf("spark-%d-%08x", os.Getpid(), time.Now().Nanosecond()))
+		if err := os.Mkdir(work, 0o700); err != nil {
+			fmt.Fprintln(os.Stderr, "fake spark:", err)
+			return 2
+		}
+		_ = os.WriteFile(filepath.Join(work, "config.json"), []byte("{}"), 0o600)
+		defer func() { _ = os.RemoveAll(work) }()
 	}
 	quit := make(chan struct{})
 	var quitOnce sync.Once

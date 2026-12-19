@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -23,6 +24,7 @@ import (
 	"github.com/AitorConS/jerboa/internal/image"
 	"github.com/AitorConS/jerboa/internal/naming"
 	"github.com/AitorConS/jerboa/internal/netconst"
+	regclient "github.com/AitorConS/jerboa/internal/registry/client"
 	"github.com/AitorConS/jerboa/internal/registry/recipe"
 	"github.com/AitorConS/jerboa/internal/signing"
 )
@@ -678,6 +680,14 @@ func verifyPulledSignature(cmd *cobra.Command, endpoint, imageRef, digest string
 				"they are looked up at the registry its name points to; run it by the name it was pulled as, "+
 				"or sign it here with jerboa sign (%v)", ref.Registry, imageRef, rootCause(err))
 		}
+		if status, ok := notARegistry(err); ok {
+			// The same mistake when something else listens there
+			// (localhost:5000 on a Mac is AirPlay): an HTTP error without
+			// the registry's own error body.
+			return fmt.Errorf("the server at %s answered HTTP %d (%s), not as a Jerboa registry, so the signatures of %s cannot be checked: "+
+				"they are looked up at the registry its name points to; run it by the name it was pulled as, "+
+				"or sign it here with jerboa sign", ref.Registry, status, http.StatusText(status), imageRef)
+		}
 		return err
 	}
 	return nil
@@ -690,6 +700,16 @@ func unreachable(err error) bool {
 	var op *net.OpError
 	var dns *net.DNSError
 	return errors.As(err, &op) || errors.As(err, &dns)
+}
+
+// notARegistry reports whether err is an HTTP error answered without the
+// registry's error body, and its status: the server is something else.
+func notARegistry(err error) (int, bool) {
+	var re *regclient.Error
+	if errors.As(err, &re) && re.Code == "HTTP" {
+		return re.Status, true
+	}
+	return 0, false
 }
 
 // rootCause is the innermost error of a chain: "connection refused" rather

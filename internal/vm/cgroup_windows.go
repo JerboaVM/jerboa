@@ -5,6 +5,7 @@ package vm
 import (
 	"fmt"
 	"os/exec"
+	"time"
 )
 
 // CgroupManager has nothing to manage on Windows: Spark VMs take no host CPU
@@ -21,6 +22,10 @@ func restoreLimits([]*VM) {}
 
 // EnterDaemonCgroup does nothing: only Linux limits VMs with cgroups.
 func EnterDaemonCgroup() {}
+
+// ReleaseServiceCgroup does nothing: only the Linux service delegates a
+// cgroup to the daemon.
+func ReleaseServiceCgroup(time.Duration) error { return nil }
 
 func defaultPrepareLimits(*VM, *exec.Cmd) (func(), error) { return func() {}, nil }
 

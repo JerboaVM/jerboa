@@ -3,6 +3,7 @@
 package vm
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -50,6 +51,11 @@ func vmRuntimeDir() (string, error) {
 			} else {
 				err = again
 			}
+		}
+		if runtimeDir.configured {
+			// The operator chose this directory so that VMs outlive the
+			// daemon: one somewhere else would hide them from the next one.
+			return "", fmt.Errorf("vm runtime dir %s cannot be used: %w", runtimeDir.path, err)
 		}
 		slog.Warn("vm runtime dir cannot be used any more, choosing a new one", "dir", runtimeDir.path, "err", err)
 		runtimeDir.path = ""
@@ -115,6 +121,35 @@ func runtimeDirPath() string {
 var runtimeDir struct {
 	mu   sync.Mutex
 	path string
+	// configured is set by SetRuntimeDir: path is then never replaced.
+	configured bool
+}
+
+// SetRuntimeDir makes dir the VM runtime directory instead of
+// <TMPDIR>/jerboa-run-<uid>. The daemon calls it before it restores VMs, so
+// that a service manager can give it a directory that outlives the daemon
+// and none of its other temporary files (systemd's RuntimeDirectory= with
+// RuntimeDirectoryPreserve=yes): the API sockets, consoles and network
+// sockets of the VMs that keep running while the daemon restarts must be
+// where the next daemon looks for them. dir must be absolute; it is made if
+// missing, and refused unless it is a directory of this user that others
+// cannot enter (its mode is narrowed to 0700 when it is wider).
+func SetRuntimeDir(dir string) error {
+	if !filepath.IsAbs(dir) {
+		return fmt.Errorf("vm runtime dir %q is not an absolute path", dir)
+	}
+	dir = filepath.Clean(dir)
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("make vm runtime dir: %w", err)
+	}
+	if err := checkPrivateDir(dir); err != nil {
+		return fmt.Errorf("vm runtime dir: %w", err)
+	}
+	runtimeDir.mu.Lock()
+	defer runtimeDir.mu.Unlock()
+	runtimeDir.path = dir
+	runtimeDir.configured = true
+	return nil
 }
 
 // checkPrivateDir reports an error unless dir is a real directory owned by
@@ -136,4 +171,49 @@ func checkPrivateDir(dir string) error {
 		}
 	}
 	return nil
+}
+
+// fcConfigBase is where a VM's Spark config directory (jerboa-fc-<id>-*) is
+// made: in the runtime directory the operator configured, so that it stays
+// with the VM when the daemon restarts (a systemd service's private /tmp
+// goes with the daemon), else in the temp dir, as before.
+func fcConfigBase() (string, error) {
+	runtimeDir.mu.Lock()
+	configured := runtimeDir.configured
+	runtimeDir.mu.Unlock()
+	if !configured {
+		return os.TempDir(), nil
+	}
+	return vmRuntimeDir()
+}
+
+// fcConfigDirs returns the Spark config directories of VM id: in the
+// configured runtime directory and in the temp dir, where a daemon without
+// one made them.
+func fcConfigDirs(id string) []string {
+	pattern := "jerboa-fc-" + id + "-*"
+	dirs, _ := filepath.Glob(filepath.Join(os.TempDir(), pattern))
+	runtimeDir.mu.Lock()
+	configured, dir := runtimeDir.configured, runtimeDir.path
+	runtimeDir.mu.Unlock()
+	if configured {
+		more, _ := filepath.Glob(filepath.Join(dir, pattern))
+		dirs = append(dirs, more...)
+	}
+	return dirs
+}
+
+// vmmContext is the context a VM's Spark process is started with. Spark is
+// killed when it is canceled, and the daemon cancels its own as it shuts
+// down: a daemon whose runtime directory outlives it (SetRuntimeDir) leaves
+// its VMs running instead, for the next daemon to take over, so their
+// processes are not tied to it. The context still carries ctx's values.
+func vmmContext(ctx context.Context) context.Context {
+	runtimeDir.mu.Lock()
+	configured := runtimeDir.configured
+	runtimeDir.mu.Unlock()
+	if configured {
+		return context.WithoutCancel(ctx)
+	}
+	return ctx
 }
