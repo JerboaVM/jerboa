@@ -90,6 +90,10 @@ type Server struct {
 	collectors       *metrics.Collectors
 	startingMu       sync.Mutex
 	starting         map[string]struct{}
+	// autoRemoving holds, per run --rm VM whose removal is pending, a
+	// channel closed once that removal has ended (autoremove_wait.go).
+	autoRemoveMu sync.Mutex
+	autoRemoving map[*vm.VM]chan struct{}
 	// nameMu serializes the VM-name uniqueness check with VM creation so two
 	// concurrent runs cannot both register the same name.
 	nameMu     sync.Mutex
@@ -1085,6 +1089,7 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 		if p.Attach {
 			session = v.AttachSession()
 		}
+		s.trackAutoRemove(v)
 		go s.autoRemoveSession(ctx, v, session)
 	}
 	info := toInfo(v)
@@ -1099,6 +1104,7 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 func (s *Server) resumeAutoRemove(ctx context.Context) {
 	for _, v := range s.mgr.List() {
 		if v.Cfg.AutoRemove {
+			s.trackAutoRemove(v)
 			go s.autoRemoveSession(ctx, v, nil)
 		}
 	}
@@ -1113,6 +1119,7 @@ func (s *Server) autoRemove(ctx context.Context, v *vm.VM) {
 }
 
 func (s *Server) autoRemoveSession(ctx context.Context, v *vm.VM, session *vm.AttachSession) {
+	defer s.trackAutoRemove(v)()
 	if session == nil {
 		select {
 		case <-v.Done():
@@ -1359,6 +1366,8 @@ func (s *Server) handleStop(ctx context.Context, params json.RawMessage) (any, *
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, &api.RPCError{Code: -32602, Message: "invalid params: " + err.Error()}
 	}
+	// Resolved before the stop: a --rm VM is gone by name once removed.
+	v, _ := s.mgr.Get(p.ID)
 	var err error
 	if p.Force {
 		err = s.mgr.Kill(ctx, p.ID)
@@ -1372,6 +1381,7 @@ func (s *Server) handleStop(ctx context.Context, params json.RawMessage) (any, *
 	if s.collectors != nil {
 		s.collectors.VMStopsTotal.Inc()
 	}
+	s.awaitAutoRemove(ctx, v)
 	return map[string]string{"status": "ok"}, nil
 }
 
@@ -1380,6 +1390,7 @@ func (s *Server) handleKill(ctx context.Context, params json.RawMessage) (any, *
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, &api.RPCError{Code: -32602, Message: "invalid params: " + err.Error()}
 	}
+	v, _ := s.mgr.Get(p.ID)
 	if err := s.mgr.Kill(ctx, p.ID); err != nil {
 		s.recordVMError()
 		return nil, &api.RPCError{Code: -32000, Message: err.Error()}
@@ -1387,6 +1398,7 @@ func (s *Server) handleKill(ctx context.Context, params json.RawMessage) (any, *
 	if s.collectors != nil {
 		s.collectors.VMStopsTotal.Inc()
 	}
+	s.awaitAutoRemove(ctx, v)
 	return map[string]string{"status": "ok"}, nil
 }
 
