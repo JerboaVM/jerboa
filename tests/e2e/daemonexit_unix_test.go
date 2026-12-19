@@ -93,6 +93,19 @@ func TestDaemonExitKeepsOrStopsVMs(t *testing.T) {
 	e.ok("exec", g.id, "--signal", "SIGHUP")
 	e.waitLog(g.id, "PROBE_SIGNAL 1", time.Minute)
 
+	// A VM taken over can be snapshotted: Spark captures it in its working
+	// directory, which on Linux must not be in the private /tmp of the
+	// daemon that started it (F-A of the v0.1.4 rc1 report).
+	if linux {
+		work, err := filepath.Glob(filepath.Join(runDir, "spark", "spark-*"))
+		require.NoError(t, err)
+		require.Len(t, work, 2, "each VM's Spark works in the runtime dir")
+	}
+	require.Equal(t, "1", other.count())
+	res := e.run("snapshot", "create", other.id, "taken-over")
+	require.Equalf(t, 0, res.code, "snapshot create of a VM taken over failed:\n%s", res.all())
+	require.Equal(t, "running", e.vmState(other.id), "the VM is resumed after the capture")
+
 	// A daemon that stops stops its VMs before it exits.
 	e.stopDaemon()
 	e.waitNoVMM(g.id, 5*time.Second)
@@ -105,10 +118,27 @@ func TestDaemonExitKeepsOrStopsVMs(t *testing.T) {
 	e.waitGone(g.id, 30*time.Second)
 	require.Equal(t, "stopped", e.vmState(other.id), "a VM the daemon stopped stays stopped")
 	require.NotContains(t, e.logs(other.id), "took over this running VM")
+
+	// The snapshot taken after the takeovers restores.
+	res = e.run("snapshot", "restore", other.id, "taken-over")
+	require.Equalf(t, 0, res.code, "snapshot restore failed:\n%s", res.all())
+	e.waitState(other.id, "running", 30*time.Second)
+	other.waitReady()
+	// The snapshot was taken after one request: a restored guest answers
+	// the second, a guest that booted again would answer 1.
+	require.Equal(t, "2", other.count(), "the restored guest does not go on from the snapshot's memory")
+	require.Equal(t, "other", other.status().Marker)
+	e.ok("stop", other.id)
+	e.waitState(other.id, "stopped", 30*time.Second)
+	e.waitNoVMM(other.id, 15*time.Second)
+	e.ok("snapshot", "rm", "taken-over")
 	if linux {
 		left, err := filepath.Glob(filepath.Join(runDir, "*"+g.id+"*"))
 		require.NoError(t, err)
 		require.Empty(t, left, "the files of a removed VM must leave the runtime dir")
+		work, err := filepath.Glob(filepath.Join(runDir, "spark", "spark-*"))
+		require.NoError(t, err)
+		require.Empty(t, work, "Spark left its working directory behind")
 	}
 	e.ok("rm", other.id)
 	e.requireHealthy()

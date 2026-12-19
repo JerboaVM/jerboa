@@ -12,13 +12,14 @@ import (
 )
 
 // removeSparkWorkspaces removes the workspaces the Spark supervisor that ran
-// as pid left in the temporary directory. Spark stages a VM in
+// as pid left in its temporary directory. Spark stages a VM in
 // "$TMPDIR/spark-<pid>-<8 hex digits>" (0700; its config.json and the
 // private copies of its drives) and removes it when it exits cleanly; one
 // that is killed (stop --force, kill -9) cannot, and Spark only sweeps such
 // leftovers when it next starts. The daemon removes them as soon as it sees
-// the VMM dead. The VMM inherits the daemon's TMPDIR (childproc.Minimal), so
-// both name the same directory.
+// the VMM dead. The VMM's TMPDIR is the daemon's (childproc.Minimal) or,
+// with a configured runtime directory, <runtime-dir>/spark (vmmTempDir):
+// both are looked in (vmmTempDirs).
 //
 // Only a directory whose name is exactly that of pid's workspace, that is
 // this user's and that nobody else can enter is removed, and only while no
@@ -28,7 +29,12 @@ func removeSparkWorkspaces(pid int) {
 	if pid <= 0 || processAlive(pid) {
 		return
 	}
-	base := os.TempDir()
+	for _, base := range vmmTempDirs() {
+		removeSparkWorkspacesIn(base, pid)
+	}
+}
+
+func removeSparkWorkspacesIn(base string, pid int) {
 	entries, err := os.ReadDir(base)
 	if err != nil {
 		return
