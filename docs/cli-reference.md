@@ -283,9 +283,12 @@ Graceful stop by default. Idempotent: stopping a VM that is already stopped
 that succeeds, matching `docker stop`.
 
 A graceful stop asks the guest to power down: Spark raises a power button, on
-which the kernel sends `SIGTERM` to the program, waits for it to exit, and
-syncs its filesystems, including volumes, before powering off. The daemon
-kills the VMM if the guest has not powered off within 40 seconds. When the
+which the kernel sends `SIGTERM` to the program, waits up to 10 seconds for it
+to exit (and then kills it with `SIGKILL`), and syncs its filesystems,
+including volumes, before powering off. A program that ignores `SIGTERM`
+therefore ends about 10 seconds after `stop`. The daemon kills the VMM if the
+guest has not powered off within 40 seconds, which only happens to a guest
+that cannot power off at all. When the
 guest cannot take the request, the VMM is terminated at once, without a
 guest-side sync.
 
@@ -1115,8 +1118,9 @@ and the other subcommands say they are not available there.
 What `stop` and `restart` do to running VMs differs on purpose:
 
 - `jerboa daemon stop` stops the daemon and, first, its running VMs, as
-  `jerboa stop` stops them: each guest is asked to power down and is ended
-  after 40 seconds, all at once, and a VM run with `--rm` is removed. The
+  `jerboa stop` stops them, all at once: each guest is asked to power down,
+  its program is killed if it has not exited 10 seconds after `SIGTERM`, and
+  a VM that has not powered off after 40 seconds is ended, and a VM run with `--rm` is removed. The
   command says how many it stops, and returns once the daemon has exited.
   Quitting Jerboa Desktop runs it.
 - `jerboa daemon restart` leaves the running VMs running for the daemon that

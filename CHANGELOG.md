@@ -27,8 +27,10 @@ upgraded in place: their history is in the git history of this file.
   Linux).** `jerboa daemon stop`, quitting Jerboa Desktop, `systemctl stop
   jerboad` (and `disable --now`, a host shutdown, `install.sh --uninstall`)
   make the daemon stop its running VMs before it exits, as `jerboa stop`
-  does: each guest is asked to power down and is ended after 40 seconds, all
-  at once, and `--rm` VMs are removed. `jerboa daemon restart`, `systemctl
+  does, all at once: each guest is asked to power down, its program gets
+  `SIGTERM` and is killed if it has not exited 10 seconds later, a VM that
+  has not powered off after 40 seconds is ended, and `--rm` VMs are
+  removed. `jerboa daemon restart`, `systemctl
   restart jerboad`, an upgrade with `install.sh` (macOS now upgrades with a
   `daemon restart` after installing, instead of a stop before) and a crash of
   the daemon (`kill -9`, the OOM killer, a panic) leave them running, and the
@@ -58,10 +60,28 @@ upgraded in place: their history is in the git history of this file.
   exited (`jerboad --release-service-cgroup`, the service's `ExecStopPost=`).
   Upgrading from 0.1.3 or earlier stops the running VMs once, as before, and
   `install.sh --uninstall` stops the VMs still running and removes
-  `/run/jerboa`.
+  `/run/jerboa`. Going back to 0.1.3 or earlier with VMs running leaves them
+  orphaned (the older daemon does not find them and its installer does not
+  stop them): stop them first, with `jerboa stop` or `sudo systemctl stop
+  jerboad`.
 
 ### Fixed
 
+- **Linux: a snapshot of a VM a restarted daemon took over works.** Spark
+  kept a VM's working directory (`spark-<pid>-*`, where a snapshot is
+  captured) in the service's private `/tmp`, which systemd removes when the
+  daemon stops: after `systemctl restart`, an upgrade or a crash of the
+  daemon, `jerboa snapshot create` of a VM that kept running failed with
+  `…/spark-<pid>-…/snapshot: No such file or directory`. With
+  `--runtime-dir` the daemon now gives Spark `<runtime-dir>/spark` as its
+  `TMPDIR` (`/run/jerboa/spark`, `0700`), which is kept with the VM, and
+  removes a killed Spark's directory there too. A VM started by the 0.1.4
+  release candidate keeps the old place: stop it and start it again before
+  taking a snapshot of it.
+- **`jerboa stop` of a `--rm` VM returns once the VM is removed,** so a
+  `jerboa run --rm --name <same name>` right after it no longer fails now and
+  then with `vm name "…" is already in use`. The removal followed the stop
+  a moment later, on every platform.
 - **`jerboa daemon restart` on macOS no longer fails half the time.**
   `launchctl bootout` returns as soon as launchd has sent the daemon SIGTERM,
   while its job is still registered, so the start half of `restart` (or a
