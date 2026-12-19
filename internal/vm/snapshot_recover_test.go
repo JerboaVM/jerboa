@@ -4,6 +4,7 @@ package vm
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -30,6 +31,8 @@ func TestRecoverSnapshotOperationsEndsUnjournaledRestoreSupervisor(t *testing.T)
 	require.NoError(t, err)
 	v.State = StateRestoring
 	require.NoError(t, fs.Save(v))
+	t.Cleanup(func() { _ = os.Remove(consolePath(v.ID)) })
+	appendConsole(t, v.ID, "printed by the interrupted restore\n")
 	require.NoError(t, snaps.WriteOperation(snapshot.Operation{Kind: snapshot.OperationRestore, VMID: v.ID, Snapshot: "snap", Phase: "host-prepared"}))
 	// Launched, but not yet given a snapshot: its guest is not running, and
 	// its command line is that of a restore supervisor of the VM.
@@ -54,4 +57,9 @@ func TestRecoverSnapshotOperationsEndsUnjournaledRestoreSupervisor(t *testing.T)
 	ops, err := snaps.Operations()
 	require.NoError(t, err)
 	require.Empty(t, ops)
+	// The rolled-back VM keeps what its guest printed, and no console file
+	// of it is left in the runtime directory.
+	require.Contains(t, string(got.Logs()), "printed by the interrupted restore")
+	_, err = os.Stat(consolePath(v.ID))
+	require.True(t, os.IsNotExist(err), "the console file outlives the rolled-back restore: %v", err)
 }

@@ -537,6 +537,9 @@ func (m *FirecrackerManager) abandonRestore(v *VM) error {
 	v.proc = nil
 	close(v.done)
 	v.mu.Unlock()
+	// What the interrupted restore's guest printed goes into the log, and its
+	// console file goes, as for any VM whose VMM ended while no daemon ran.
+	recoverConsole(v)
 	m.abandonRestoreHost(v)
 	v.AddWarning("snapshot restore was interrupted by a daemon restart and rolled back; the VM is stopped")
 	if err := m.store.Save(v); err != nil {
