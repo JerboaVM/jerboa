@@ -129,6 +129,12 @@ type RunParams struct {
 	DiskIOEngine string `json:"disk_io_engine,omitempty"`
 	// VolumeCache is "writeback" (default; guest flushes are durable) or "unsafe".
 	VolumeCache string `json:"volume_cache,omitempty"`
+	// StopOnLeave is set by run --attach --rm, whose client owns the VM
+	// from the moment it asks for it: if the connection that ran the VM
+	// ends before it attaches with AttachParams.StopOnLeave, the daemon
+	// stops the VM (and --rm removes it). A daemon that predates it ignores
+	// it.
+	StopOnLeave bool `json:"stop_on_leave,omitempty"`
 }
 
 // HealthCheckSpec is the wire representation of a health check configuration.

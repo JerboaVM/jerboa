@@ -289,6 +289,11 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 		}
 		_ = conn.SetReadDeadline(time.Time{})
 	}
+	// The VMs of a run --attach --rm this connection asked for and has not
+	// attached to yet: a client that dies in between (or during the run)
+	// leaves them to the daemon, which stops them once the connection ends.
+	var owned []string
+	defer func() { s.ownedRunsLeft(ctx, owned) }()
 	for {
 		budget.n = requestReadLimit
 		if !dec.More() {
@@ -299,7 +304,13 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 			return
 		}
 		currentReqID = req.ID
+		if req.Method == "VM.Attach" {
+			owned = s.handOverOwnedRun(owned, req.Params)
+		}
 		result, rpcErr := s.dispatch(ctx, &req, conn, dec)
+		if req.Method == "VM.Run" && rpcErr == nil {
+			owned = appendOwnedRun(owned, req.Params, result)
+		}
 		if result == attachHandled {
 			return
 		}
@@ -1841,16 +1852,78 @@ func (s *Server) attachClientLeft(ctx context.Context, v *vm.VM, session *vm.Att
 	default:
 	}
 	slog.Info("the attached client of a run --rm VM went away: stopping the VM", "vm_id", v.ID)
-	go func() {
-		if err := s.mgr.Stop(ctx, v.ID); err != nil {
-			slog.Warn("stop vm whose attached client went away", "vm_id", v.ID, "err", err)
-			return
-		}
-		if s.collectors != nil {
-			s.collectors.VMStopsTotal.Inc()
-		}
-	}()
+	go s.stopLeftVM(ctx, v.ID)
 	return true
+}
+
+// stopLeftVM stops a VM whose owning client went away.
+func (s *Server) stopLeftVM(ctx context.Context, id string) {
+	if err := s.mgr.Stop(ctx, id); err != nil {
+		slog.Warn("stop vm whose client went away", "vm_id", id, "err", err)
+		return
+	}
+	if s.collectors != nil {
+		s.collectors.VMStopsTotal.Inc()
+	}
+}
+
+// appendOwnedRun records the VM a VM.Run with RunParams.StopOnLeave started
+// on this connection.
+func appendOwnedRun(owned []string, params json.RawMessage, result any) []string {
+	info, ok := result.(api.VMInfo)
+	if !ok || info.ID == "" {
+		return owned
+	}
+	var p api.RunParams
+	if err := json.Unmarshal(params, &p); err != nil || !p.StopOnLeave || !p.AutoRemove || !p.Attach {
+		return owned
+	}
+	return append(owned, info.ID)
+}
+
+// handOverOwnedRun drops from owned the VM an attach with
+// AttachParams.StopOnLeave takes over: from then on that attach stops it if
+// the client leaves (attachClientLeft).
+func (s *Server) handOverOwnedRun(owned []string, params json.RawMessage) []string {
+	if len(owned) == 0 {
+		return owned
+	}
+	var p api.AttachParams
+	if err := json.Unmarshal(params, &p); err != nil || !p.StopOnLeave {
+		return owned
+	}
+	v, err := s.mgr.Get(p.ID)
+	if err != nil {
+		return owned
+	}
+	return slices.DeleteFunc(owned, func(id string) bool { return id == v.ID })
+}
+
+// ownedRunsLeft stops the VMs of a run --attach --rm whose connection ended
+// before it attached to them: the client died between VM.Run and VM.Attach,
+// or while the VM was starting. Like attachClientLeft it leaves alone a VM
+// that ended already, and stops nothing while the daemon shuts down.
+func (s *Server) ownedRunsLeft(ctx context.Context, owned []string) {
+	if ctx.Err() != nil {
+		return
+	}
+	for _, id := range owned {
+		v, err := s.mgr.Get(id)
+		if err != nil || !v.Cfg.AutoRemove {
+			continue
+		}
+		if v.Cfg.Attach {
+			// Nobody attaches any more: --rm need not wait for one.
+			v.AttachSession().Finish()
+		}
+		select {
+		case <-v.Done():
+			continue
+		default:
+		}
+		slog.Info("the client of a run --attach --rm VM went away before it attached: stopping the VM", "vm_id", id)
+		go s.stopLeftVM(ctx, id)
+	}
 }
 
 // portsJoinDefaultNetwork is whether a VM that publishes ports without naming

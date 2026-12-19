@@ -94,8 +94,13 @@ func TestManager_Kill_ProcessKillFails(t *testing.T) {
 	v, err := mgr.Create(context.Background(), faultCfg(t))
 	require.NoError(t, err)
 	require.NoError(t, mgr.Start(context.Background(), v.ID))
-	swapProc(t, v, &mockProcess{killErr: os.ErrProcessDone})
+	// ErrProcessDone: the VMM had exited already, and its monitor sees it.
+	v.mu.RLock()
+	real := v.proc
+	v.mu.RUnlock()
+	swapProc(t, v, &mockProcess{killErr: os.ErrProcessDone, onKill: func() { _ = real.kill() }})
 	require.NoError(t, mgr.Kill(context.Background(), v.ID))
+	require.Equal(t, StateStopped, v.GetState())
 }
 
 func TestManager_Kill_ProcessKillRealError(t *testing.T) {

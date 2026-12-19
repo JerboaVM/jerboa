@@ -423,6 +423,7 @@ func (m *FirecrackerManager) Stop(ctx context.Context, id string) error {
 
 	v.mu.RLock()
 	proc := v.proc
+	done := v.done
 	v.mu.RUnlock()
 	if proc == nil {
 		return nil
@@ -431,7 +432,7 @@ func (m *FirecrackerManager) Stop(ctx context.Context, id string) error {
 		// An earlier stop or kill already asked the VMM to exit: wait for
 		// that exit, within the same grace, instead of asking again.
 		select {
-		case <-v.Done():
+		case <-done:
 			return nil
 		case <-time.After(m.shutdownGrace):
 		case <-ctx.Done():
@@ -439,6 +440,7 @@ func (m *FirecrackerManager) Stop(ctx context.Context, id string) error {
 		if err := proc.kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
 			return fmt.Errorf("stop VM %s: kill after grace: %w", id, err)
 		}
+		m.awaitStopped(ctx, v, done)
 		return nil
 	}
 
@@ -454,12 +456,13 @@ func (m *FirecrackerManager) Stop(ctx context.Context, id string) error {
 		slog.Info(vmmName+" stop: guest did not accept the shutdown request, terminating the VMM", "vm_id", v.ID, "err", err)
 		if sigErr := proc.signal(syscall.SIGTERM); sigErr != nil && !errors.Is(sigErr, os.ErrProcessDone) {
 			_ = proc.kill()
+			m.awaitStopped(ctx, v, done)
 			return nil
 		}
 	}
 
 	select {
-	case <-v.Done():
+	case <-done:
 		return nil
 	case <-time.After(m.shutdownGrace):
 	case <-ctx.Done():
@@ -467,11 +470,12 @@ func (m *FirecrackerManager) Stop(ctx context.Context, id string) error {
 	if err := proc.kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
 		return fmt.Errorf("stop VM %s: kill after grace: %w", id, err)
 	}
+	m.awaitStopped(ctx, v, done)
 	return nil
 }
 
 // Kill immediately terminates the firecracker process.
-func (m *FirecrackerManager) Kill(_ context.Context, id string) error {
+func (m *FirecrackerManager) Kill(ctx context.Context, id string) error {
 	v, release, err := m.claimVM(id, "kill")
 	if err != nil {
 		return fmt.Errorf("kill VM %s: %w", id, err)
@@ -491,13 +495,33 @@ func (m *FirecrackerManager) Kill(_ context.Context, id string) error {
 
 	v.mu.RLock()
 	proc := v.proc
+	done := v.done
 	v.mu.RUnlock()
 	if proc != nil {
 		if err := proc.kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
 			return fmt.Errorf("kill VM %s: %w", id, err)
 		}
+		m.awaitStopped(ctx, v, done)
 	}
 	return nil
+}
+
+// stoppedWait bounds how long a stop or kill that killed the VMM waits for
+// the monitor to see the exit, tear down the VM's network, cgroup and files,
+// and mark it stopped (about a second on Linux). A monitor that takes longer
+// leaves the VM stopping, as before, and the caller is not held up for good.
+const stoppedWait = 30 * time.Second
+
+// awaitStopped waits, after the VMM was killed, until v is stopped (done is
+// v's done channel of that run), so that stop and stop --force return with
+// the VM stopped and a rm that follows finds it so.
+func (m *FirecrackerManager) awaitStopped(ctx context.Context, v *VM, done <-chan struct{}) {
+	select {
+	case <-done:
+	case <-ctx.Done():
+	case <-time.After(stoppedWait):
+		slog.Warn(vmmName+" stop: the VMM was killed but the VM is not stopped yet", "vm_id", v.ID, "waited", stoppedWait)
+	}
 }
 
 // stopProgress is what beginStopping found.

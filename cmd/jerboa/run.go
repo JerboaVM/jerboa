@@ -184,14 +184,17 @@ func newRunCmd(socketPath *string) *cobra.Command {
 			}
 
 			params := api.RunParams{
-				EmulateX86:    emulateX86,
-				ImagePath:     imagePath,
-				Memory:        reqMemory,
-				CPUs:          reqCPUs,
-				NetworkName:   network,
-				Env:           env,
-				Name:          name,
-				AutoRemove:    rm,
+				EmulateX86:  emulateX86,
+				ImagePath:   imagePath,
+				Memory:      reqMemory,
+				CPUs:        reqCPUs,
+				NetworkName: network,
+				Env:         env,
+				Name:        name,
+				AutoRemove:  rm,
+				// run --attach --rm owns its VM from the run on: if this
+				// command dies before it attaches, the daemon stops the VM.
+				StopOnLeave:   rm && attach,
 				Volumes:       volSpecs,
 				SharedFolders: shares,
 				Attach:        !detach,
@@ -296,18 +299,23 @@ func newRunCmd(socketPath *string) *cobra.Command {
 				// Collect the serial stream so known guest failure signatures can
 				// be explained once the VM stops (see hints.go).
 				collector := newHintCollector(guestOutput(cmd.OutOrStdout(), raw))
-				attachCtx := cmd.Context()
+				vmName := info.Name
+				if vmName == "" {
+					vmName = info.ID
+				}
+				// Ctrl-C or SIGTERM: with --rm the VM is this command's, and
+				// the first one stops it (and --rm removes it) instead of
+				// leaving it running; without --rm the command leaves and
+				// the VM goes on.
+				sigs := make(chan os.Signal, 2)
+				signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+				var (
+					attachCtx context.Context
+					endWatch  func()
+					left      func() os.Signal
+				)
 				if rm {
-					// The VM is this command's: Ctrl-C or SIGTERM stops it
-					// (and --rm removes it) instead of leaving it running.
-					sigs := make(chan os.Signal, 2)
-					signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
-					vmName := info.Name
-					if vmName == "" {
-						vmName = info.ID
-					}
-					var endWatch func()
-					attachCtx, endWatch = stopOnInterrupt(attachCtx, sigs, cmd.ErrOrStderr(), vmName, func(ctx context.Context) error {
+					attachCtx, endWatch, left = stopOnInterrupt(cmd.Context(), sigs, cmd.ErrOrStderr(), vmName, func(ctx context.Context) error {
 						stopClient, err := api.Dial(*socketPath)
 						if err != nil {
 							return fmt.Errorf("connect to daemon: %w", err)
@@ -315,21 +323,28 @@ func newRunCmd(socketPath *string) *cobra.Command {
 						defer func() { _ = stopClient.Close() }()
 						return stopClient.Stop(ctx, info.ID, false)
 					})
-					defer func() {
-						signal.Stop(sigs)
-						endWatch()
-					}()
+				} else {
+					attachCtx, endWatch, left = leaveOnInterrupt(cmd.Context(), sigs)
 				}
+				defer func() {
+					signal.Stop(sigs)
+					endWatch()
+				}()
 				attachVM := client.Attach
 				if rm {
 					attachVM = client.AttachOwned
 				}
 				err := attachVM(attachCtx, info.ID, collector)
+				if sig := left(); err != nil && sig != nil {
+					// The user cut the attach short: what is left to say is
+					// what becomes of the VM, not how the stream ended.
+					return leftAttach(cmd.ErrOrStderr(), vmName, rm, sig)
+				}
 				// A program that failed is the case hints are for: they are
 				// printed before the attach error, not instead of it. An
-				// attach that ended otherwise (Ctrl-C, a dropped
-				// connection) leaves the program running, unless the run
-				// asked for --rm: the daemon then stops the VM.
+				// attach that ended otherwise (a dropped connection) leaves
+				// the program running, unless the run asked for --rm: the
+				// daemon then stops the VM.
 				collector.PrintHintsAfter(cmd.ErrOrStderr(), err)
 				if err != nil {
 					return fmt.Errorf("run: attach: %w", err)

@@ -47,6 +47,13 @@ func main() {
 		fmt.Printf("PROBE_UNIMPLEMENTED %v\n", err)
 	}
 
+	if os.Getenv("PROBE_IGNORE_TERM") != "" {
+		// A program that does not end on the host's polite stop: the VM
+		// goes down only after the grace, when the VMM is killed.
+		signal.Ignore(syscall.SIGTERM)
+		fmt.Println("PROBE_IGNORE_TERM")
+	}
+
 	boots := countBoot()
 	valid, tail := readJournal()
 	fmt.Printf("PROBE_JOURNAL valid=%d torn=%d\n", valid, tail)

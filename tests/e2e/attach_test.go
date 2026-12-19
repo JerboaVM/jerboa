@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/AitorConS/jerboa/internal/api"
 )
 
 // syncBuffer collects the output of a process another goroutine reads.
@@ -177,4 +179,75 @@ func TestAttachedGuestThatExitsWhileFlooding(t *testing.T) {
 	require.NoError(t, killPID(pid))
 	wait()
 	require.Empty(t, e.ps(), "the VM must be gone")
+}
+
+// TestRunAttachRmInterruptedTwice: Ctrl-C asks for the stop of a `run
+// --attach --rm` guest that takes its time to go down, and a second Ctrl-C
+// leaves at once. The CLI ends as a command interrupted by the user (130),
+// says the daemon stops and removes the VM, and shows no error of the attach
+// it cut short; the daemon then does what it said.
+func TestRunAttachRmInterruptedTwice(t *testing.T) {
+	e := newEnv(t)
+	e.buildProbe()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	cmd := e.command(ctx, "run", "probe", "--attach", "--rm", "--name", "twice", "-e", "PROBE_IGNORE_TERM=1")
+	out, errOut := &syncBuffer{}, &syncBuffer{}
+	cmd.Stdout, cmd.Stderr = out, errOut
+	require.NoError(t, cmd.Start())
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	require.Eventually(t, func() bool { return strings.Contains(out.String(), "PROBE_IGNORE_TERM") }, 90*time.Second, 100*time.Millisecond,
+		"the attached console never showed the guest's output")
+	vmID := ""
+	for _, v := range e.ps() {
+		if v.Name == "twice" {
+			vmID = v.ID
+		}
+	}
+	require.NotEmpty(t, vmID, "the attached VM is not listed")
+	e.vmIDs[vmID] = true
+
+	if err := interruptPID(cmd.Process.Pid); errors.Is(err, errors.ErrUnsupported) {
+		_ = killPID(cmd.Process.Pid)
+		t.Skip("no way to interrupt a process here")
+	} else {
+		require.NoError(t, err)
+	}
+	require.Eventually(t, func() bool { return strings.Contains(errOut.String(), "stopping twice") }, 10*time.Second, 50*time.Millisecond,
+		"the first Ctrl-C did not ask for the stop:\n%s", errOut.String())
+	require.NoError(t, interruptPID(cmd.Process.Pid))
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a second Ctrl-C must leave without waiting for the guest")
+	}
+	require.Equalf(t, 130, cmd.ProcessState.ExitCode(), "stderr:\n%s", errOut.String())
+	require.Contains(t, errOut.String(), "left twice: the daemon stops it and removes it")
+	require.NotContains(t, errOut.String(), "Error", "leaving is what the user asked for, not a failure")
+	waitReaped(e, vmID)
+}
+
+// TestRunAttachRmClientGoneBeforeAttach: the client of a `run --attach
+// --rm` dies after the daemon started its VM and before it attached (the
+// run's VM.Run and VM.Attach are two requests). The VM was the client's
+// from the run on: the daemon stops it and --rm removes it, instead of
+// leaving a guest nobody asked to keep.
+func TestRunAttachRmClientGoneBeforeAttach(t *testing.T) {
+	e := newEnv(t)
+	digest := e.buildProbe()
+	c, err := api.DialWithToken("unix://"+e.sock, "")
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	info, err := c.Run(ctx, api.RunParams{
+		Image: digest, Memory: "256M", CPUs: 1, Name: "gone",
+		Attach: true, AutoRemove: true, StopOnLeave: true,
+	})
+	require.NoError(t, err)
+	e.vmIDs[info.ID] = true
+	require.Equal(t, "running", e.vmState(info.ID))
+	// The client goes away as a killed process's connection does.
+	require.NoError(t, c.Close())
+	waitReaped(e, info.ID)
 }
