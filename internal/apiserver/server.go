@@ -1859,6 +1859,12 @@ func (s *Server) attachClientLeft(ctx context.Context, v *vm.VM, session *vm.Att
 // stopLeftVM stops a VM whose owning client went away.
 func (s *Server) stopLeftVM(ctx context.Context, id string) {
 	if err := s.mgr.Stop(ctx, id); err != nil {
+		if errors.Is(err, vm.ErrVMBusy) {
+			// Another stop (the one the client asked for before it left)
+			// is under way.
+			slog.Info("vm whose client went away is stopping already", "vm_id", id)
+			return
+		}
 		slog.Warn("stop vm whose client went away", "vm_id", id, "err", err)
 		return
 	}

@@ -103,9 +103,9 @@ func (l *leaveSignal) get() os.Signal {
 // (130 for Ctrl-C, 143 for SIGTERM).
 func leftAttach(stderr io.Writer, vm string, rm bool, sig os.Signal) error {
 	if rm {
-		fmt.Fprintf(stderr, "left %s: the daemon stops it and removes it\n", vm)
+		fmt.Fprintf(stderr, "\nleft %s: the daemon stops it and removes it\n", vm)
 	} else {
-		fmt.Fprintf(stderr, "left %s: it keeps running (jerboa logs %s, jerboa stop %s)\n", vm, vm, vm)
+		fmt.Fprintf(stderr, "\nleft %s: it keeps running (jerboa logs %s, jerboa stop %s)\n", vm, vm, vm)
 	}
 	return exitStatus(signalStatus(sig))
 }

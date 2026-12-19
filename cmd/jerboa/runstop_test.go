@@ -120,7 +120,7 @@ func TestLeftAttachSaysWhatBecomesOfTheVM(t *testing.T) {
 	var status exitStatus
 	require.ErrorAs(t, err, &status)
 	require.Equal(t, exitStatus(130), status)
-	require.Equal(t, "left web: the daemon stops it and removes it\n", out.String())
+	require.Equal(t, "\nleft web: the daemon stops it and removes it\n", out.String())
 
 	out.Reset()
 	err = leftAttach(&out, "web", false, syscall.SIGTERM)
