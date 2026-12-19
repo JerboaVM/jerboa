@@ -170,17 +170,23 @@ Notes:
 - With `--attach --rm` the VM lives as long as the command. The first
   Ctrl-C (or SIGTERM) asks the daemon to stop the VM, as `jerboa stop` does,
   and keeps showing the console until the guest has shut down; a second one
-  leaves at once. If the command goes away without a word (killed, its
+  leaves at once, prints `left <vm>: the daemon stops it and removes it` and
+  exits with status 130 (143 after SIGTERM), as a command interrupted by the
+  user does. If the command goes away without a word (killed, its
   connection cut, its output pipe closed as in `| head`), the daemon notices
-  and stops the VM itself. The stop asks the guest to power down and kills
-  it after the usual grace period; `--rm` then removes it. A command that
+  and stops the VM itself, also when that happens before the command has
+  attached to the console (while the VM boots, or right after). The stop
+  asks the guest to power down and kills it after the usual grace period;
+  `--rm` then removes it. A command that
   is only stuck (a terminal in scroll lock) has not gone away, and its VM
   goes on. Only the command that ran the VM stops it this way: another
   client that streams the same console (the agent's `/v1/vms/{id}/attach`)
   can leave without stopping it. An older daemon ignores the request, and
-  there only Ctrl-C (which the CLI turns into a stop) stops the VM.
+  there only Ctrl-C (which the CLI turns into a stop) stops the VM; a 0.1.3
+  daemon stops it once attached, but not if the command dies before that.
 - With `--attach` and without `--rm`, Ctrl-C or a dropped connection only
-  detaches: the VM goes on running, and `jerboa stop` stops it.
+  detaches: the VM goes on running, and `jerboa stop` stops it. Ctrl-C prints
+  `left <vm>: it keeps running (...)` and exits with status 130.
 - `--attach` requests an opt-in framed `VM.Attach` stream: console bytes remain
   separate from a terminal result, so a failed VM makes the CLI exit nonzero.
   Older daemons still send raw console bytes and cannot report terminal status
@@ -227,8 +233,9 @@ The daemon keeps the last 4 MiB of each VM's console. Spark writes the
 console to a file in the daemon's private runtime directory, which the daemon
 follows, so a VM that keeps running while the daemon restarts keeps its
 console: the new daemon shows what the file holds (up to the last 4 MiB,
-including what the guest printed while no daemon ran), a line saying when it
-took the VM over, and what the guest prints afterwards. A VM that ended while
+from the start of a line, including what the guest printed while no daemon
+ran), a line of its own saying when it took the VM over, and what the guest
+prints afterwards. A VM that ended while
 no daemon ran shows what it printed last. VMs started by Jerboa 0.1.2 or
 earlier sent their console to the daemon that started them: after a restart
 `jerboa logs` says their console is not available. The daemon keeps that file
@@ -281,6 +288,10 @@ syncs its filesystems, including volumes, before powering off. The daemon
 kills the VMM if the guest has not powered off within 40 seconds. When the
 guest cannot take the request, the VMM is terminated at once, without a
 guest-side sync.
+
+`stop` returns once each VM is `stopped`, with its network and files torn
+down, with or without `--force` and on every platform: a `jerboa rm` right
+after it succeeds.
 
 Flag:
 

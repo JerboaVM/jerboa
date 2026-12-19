@@ -108,7 +108,12 @@ func TestDaemonKilledMidOperation(t *testing.T) {
 			// started is "created": it has nothing to stop.
 			if v.State != "stopped" && v.State != "created" {
 				res := e.run("stop", "--force", v.ID)
-				require.Zerof(t, res.code, "round %d: stop %s (%s): %s", round, v.Name, v.State, res.all())
+				// A churn VM (run --rm of a guest that exits at once) may end
+				// and be removed between the listing and its stop: stop
+				// returns once each VM is stopped, which for a re-adopted VM
+				// takes up to a poll of its process, so the stops before it
+				// leave it the time to.
+				require.Truef(t, res.code == 0 || e.vmState(v.ID) == "", "round %d: stop %s (%s): %s", round, v.Name, v.State, res.all())
 			}
 		}
 		for _, v := range vms {

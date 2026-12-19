@@ -195,12 +195,35 @@ func TestUnknownCommandsAndFlags(t *testing.T) {
 // subcommand believes it succeeded.
 func TestMistypedSubcommandOfAGroupFails(t *testing.T) {
 	e := afIsolate(t)
-	for _, group := range []string{"volume", "network", "compose", "snapshot", "config", "system", "pkg", "registry", "dns"} {
+	for _, group := range []string{"volume", "network", "compose", "snapshot", "config", "system", "pkg", "registry", "dns", "images"} {
 		res := e.run(group, "no-such-subcommand", "x")
 		if res.err == nil {
-			t.Skipf("BUG: `jerboa %s no-such-subcommand` prints the group help and exits 0; command groups need an argument check (cobra.NoArgs) so a typo is an error", group)
+			t.Errorf("`jerboa %s no-such-subcommand` exits 0; a typo in a subcommand must be an error", group)
+			continue
 		}
 		afCleanError(t, res.err, "no-such-subcommand")
+	}
+	require.Zero(t, e.dials.Load(), "a mistyped subcommand reached the daemon")
+}
+
+// jerboa images lists the images itself, so it once took any argument and
+// listed them: a typo such as "jerboa images sbon redis" printed the list
+// and exited 0. The typo fails before the daemon is asked; the plain command
+// and its flags still list.
+func TestImagesRefusesAnUnknownSubcommand(t *testing.T) {
+	e := afIsolate(t)
+	res := e.run("images", "sbon", "redis")
+	afCleanError(t, res.err, `unknown command "sbon" for "jerboa images"`, "did you mean sbom?")
+	res = e.run("images", "frobnicate")
+	afCleanError(t, res.err, `unknown command "frobnicate" for "jerboa images"`)
+	require.Zero(t, e.dials.Load())
+
+	for _, args := range [][]string{{"images"}, {"--output", "json", "images"}} {
+		before := e.dials.Load()
+		res = e.run(args...)
+		require.Error(t, res.err, "the idle daemon answers nothing")
+		require.NotContains(t, res.err.Error(), "unknown command")
+		require.Greater(t, e.dials.Load(), before, "jerboa %v must still ask the daemon for the list", args)
 	}
 }
 

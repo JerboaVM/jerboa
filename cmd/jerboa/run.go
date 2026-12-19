@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -23,6 +24,7 @@ import (
 	"github.com/AitorConS/jerboa/internal/image"
 	"github.com/AitorConS/jerboa/internal/naming"
 	"github.com/AitorConS/jerboa/internal/netconst"
+	regclient "github.com/AitorConS/jerboa/internal/registry/client"
 	"github.com/AitorConS/jerboa/internal/registry/recipe"
 	"github.com/AitorConS/jerboa/internal/signing"
 )
@@ -184,14 +186,17 @@ func newRunCmd(socketPath *string) *cobra.Command {
 			}
 
 			params := api.RunParams{
-				EmulateX86:    emulateX86,
-				ImagePath:     imagePath,
-				Memory:        reqMemory,
-				CPUs:          reqCPUs,
-				NetworkName:   network,
-				Env:           env,
-				Name:          name,
-				AutoRemove:    rm,
+				EmulateX86:  emulateX86,
+				ImagePath:   imagePath,
+				Memory:      reqMemory,
+				CPUs:        reqCPUs,
+				NetworkName: network,
+				Env:         env,
+				Name:        name,
+				AutoRemove:  rm,
+				// run --attach --rm owns its VM from the run on: if this
+				// command dies before it attaches, the daemon stops the VM.
+				StopOnLeave:   rm && attach,
 				Volumes:       volSpecs,
 				SharedFolders: shares,
 				Attach:        !detach,
@@ -296,18 +301,23 @@ func newRunCmd(socketPath *string) *cobra.Command {
 				// Collect the serial stream so known guest failure signatures can
 				// be explained once the VM stops (see hints.go).
 				collector := newHintCollector(guestOutput(cmd.OutOrStdout(), raw))
-				attachCtx := cmd.Context()
+				vmName := info.Name
+				if vmName == "" {
+					vmName = info.ID
+				}
+				// Ctrl-C or SIGTERM: with --rm the VM is this command's, and
+				// the first one stops it (and --rm removes it) instead of
+				// leaving it running; without --rm the command leaves and
+				// the VM goes on.
+				sigs := make(chan os.Signal, 2)
+				signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+				var (
+					attachCtx context.Context
+					endWatch  func()
+					left      func() os.Signal
+				)
 				if rm {
-					// The VM is this command's: Ctrl-C or SIGTERM stops it
-					// (and --rm removes it) instead of leaving it running.
-					sigs := make(chan os.Signal, 2)
-					signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
-					vmName := info.Name
-					if vmName == "" {
-						vmName = info.ID
-					}
-					var endWatch func()
-					attachCtx, endWatch = stopOnInterrupt(attachCtx, sigs, cmd.ErrOrStderr(), vmName, func(ctx context.Context) error {
+					attachCtx, endWatch, left = stopOnInterrupt(cmd.Context(), sigs, cmd.ErrOrStderr(), vmName, func(ctx context.Context) error {
 						stopClient, err := api.Dial(*socketPath)
 						if err != nil {
 							return fmt.Errorf("connect to daemon: %w", err)
@@ -315,21 +325,28 @@ func newRunCmd(socketPath *string) *cobra.Command {
 						defer func() { _ = stopClient.Close() }()
 						return stopClient.Stop(ctx, info.ID, false)
 					})
-					defer func() {
-						signal.Stop(sigs)
-						endWatch()
-					}()
+				} else {
+					attachCtx, endWatch, left = leaveOnInterrupt(cmd.Context(), sigs)
 				}
+				defer func() {
+					signal.Stop(sigs)
+					endWatch()
+				}()
 				attachVM := client.Attach
 				if rm {
 					attachVM = client.AttachOwned
 				}
 				err := attachVM(attachCtx, info.ID, collector)
+				if sig := left(); err != nil && sig != nil {
+					// The user cut the attach short: what is left to say is
+					// what becomes of the VM, not how the stream ended.
+					return leftAttach(cmd.ErrOrStderr(), vmName, rm, sig)
+				}
 				// A program that failed is the case hints are for: they are
 				// printed before the attach error, not instead of it. An
-				// attach that ended otherwise (Ctrl-C, a dropped
-				// connection) leaves the program running, unless the run
-				// asked for --rm: the daemon then stops the VM.
+				// attach that ended otherwise (a dropped connection) leaves
+				// the program running, unless the run asked for --rm: the
+				// daemon then stops the VM.
 				collector.PrintHintsAfter(cmd.ErrOrStderr(), err)
 				if err != nil {
 					return fmt.Errorf("run: attach: %w", err)
@@ -663,6 +680,14 @@ func verifyPulledSignature(cmd *cobra.Command, endpoint, imageRef, digest string
 				"they are looked up at the registry its name points to; run it by the name it was pulled as, "+
 				"or sign it here with jerboa sign (%v)", ref.Registry, imageRef, rootCause(err))
 		}
+		if status, ok := notARegistry(err); ok {
+			// The same mistake when something else listens there
+			// (localhost:5000 on a Mac is AirPlay): an HTTP error without
+			// the registry's own error body.
+			return fmt.Errorf("the server at %s answered HTTP %d (%s), not as a Jerboa registry, so the signatures of %s cannot be checked: "+
+				"they are looked up at the registry its name points to; run it by the name it was pulled as, "+
+				"or sign it here with jerboa sign", ref.Registry, status, http.StatusText(status), imageRef)
+		}
 		return err
 	}
 	return nil
@@ -675,6 +700,16 @@ func unreachable(err error) bool {
 	var op *net.OpError
 	var dns *net.DNSError
 	return errors.As(err, &op) || errors.As(err, &dns)
+}
+
+// notARegistry reports whether err is an HTTP error answered without the
+// registry's error body, and its status: the server is something else.
+func notARegistry(err error) (int, bool) {
+	var re *regclient.Error
+	if errors.As(err, &re) && re.Code == "HTTP" {
+		return re.Status, true
+	}
+	return 0, false
 }
 
 // rootCause is the innermost error of a chain: "connection refused" rather

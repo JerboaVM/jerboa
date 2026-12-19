@@ -12,9 +12,20 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type recordingProcess struct{ signaled, killed bool }
+// recordingProcess is a VMM that records what it is sent. exited, when
+// set, is what its monitor does once a kill ends it.
+type recordingProcess struct {
+	signaled, killed bool
+	exited           func()
+}
 
-func (p *recordingProcess) kill() error { p.killed = true; return nil }
+func (p *recordingProcess) kill() error {
+	p.killed = true
+	if p.exited != nil {
+		p.exited()
+	}
+	return nil
+}
 
 func (p *recordingProcess) signal(os.Signal) error { p.signaled = true; return nil }
 
@@ -47,7 +58,7 @@ func TestFirecrackerStopGuestRejectsSignalsVMM(t *testing.T) {
 	v, err := m.store.Create(Config{Name: "app", Memory: "128M"})
 	require.NoError(t, err)
 	v.State = StateRunning
-	proc := &recordingProcess{}
+	proc := &recordingProcess{exited: func() { _ = v.transition(StateStopped) }}
 	v.proc = proc
 
 	start := time.Now()
@@ -66,10 +77,48 @@ func TestFirecrackerStopAcceptedButHungIsKilled(t *testing.T) {
 	v, err := m.store.Create(Config{Name: "hung", Memory: "128M"})
 	require.NoError(t, err)
 	v.State = StateRunning
-	proc := &recordingProcess{}
+	proc := &recordingProcess{exited: func() { _ = v.transition(StateStopped) }}
 	v.proc = proc
 
 	require.NoError(t, m.Stop(context.Background(), "hung"))
 	require.False(t, proc.signaled)
 	require.True(t, proc.killed)
+}
+
+// TestStopReturnsWithTheVMStopped (F3): once a stop kills the VMM, the
+// monitor still has the VM's network, cgroup and files to tear down before
+// it marks the VM stopped (about a second on Linux). stop --force, and a
+// stop whose guest outlives the grace, return only then: a `jerboa rm`
+// right after them must not find the VM stopping.
+func TestStopReturnsWithTheVMStopped(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		stop func(*FirecrackerManager, string) error
+	}{
+		{"stop --force", func(m *FirecrackerManager, id string) error { return m.Kill(context.Background(), id) }},
+		{"stop after the grace", func(m *FirecrackerManager, id string) error { return m.Stop(context.Background(), id) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := fakeManager(t, true)
+			// A guest that takes the request and never powers off.
+			m.shutdownAPI = func(string) error { return nil }
+			m.shutdownGrace = 20 * time.Millisecond
+			v, err := m.Create(context.Background(), faultCfg(t))
+			require.NoError(t, err)
+			require.NoError(t, m.Start(context.Background(), v.ID))
+			v.mu.Lock()
+			teardown := v.hostCleanup
+			v.hostCleanup = func() {
+				time.Sleep(300 * time.Millisecond)
+				if teardown != nil {
+					teardown()
+				}
+			}
+			v.mu.Unlock()
+
+			require.NoError(t, tc.stop(m, v.ID))
+			require.Equal(t, StateStopped, v.GetState(), "the VM must be stopped when the stop returns")
+			require.NoError(t, m.Remove(context.Background(), v.ID), "a rm right after the stop")
+		})
+	}
 }

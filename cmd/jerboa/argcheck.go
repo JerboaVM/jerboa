@@ -104,36 +104,47 @@ func anyPortMapping(args []string) bool {
 	return false
 }
 
-// refuseUnknownSubcommands makes every command group (a command that only
-// holds subcommands) fail on an argument that names none of them, as the
-// root command does, instead of printing its help and exiting 0: a script
-// that runs "jerboa completion tcsh" must see that it got no script. The
-// group alone still prints its help.
+// refuseUnknownSubcommands makes every command group (a command that holds
+// subcommands) fail on an argument that names none of them, as the root
+// command does, instead of printing its help and exiting 0: a script that
+// runs "jerboa completion tcsh" must see that it got no script. A group that
+// only holds subcommands still prints its help when given none; a group that
+// does something itself (jerboa images lists the images) still does it, but
+// "jerboa images frobnicate" is a typo, not a request for the list.
 func refuseUnknownSubcommands(root *cobra.Command) {
 	root.InitDefaultCompletionCmd()
 	var walk func(c *cobra.Command)
 	walk = func(c *cobra.Command) {
-		if c != root && c.HasSubCommands() && !c.Runnable() {
-			c.Args = func(cmd *cobra.Command, args []string) error {
-				if len(args) == 0 {
-					return nil
-				}
-				msg := fmt.Sprintf("unknown command %q for %q", args[0], cmd.CommandPath())
-				if cmd.SuggestionsMinimumDistance <= 0 {
-					cmd.SuggestionsMinimumDistance = 2
-				}
-				if s := cmd.SuggestionsFor(args[0]); len(s) > 0 {
-					msg += fmt.Sprintf(" (did you mean %s?)", strings.Join(s, ", "))
-				}
-				return fmt.Errorf("%s\n  run '%s --help' for its commands", msg, cmd.CommandPath())
+		if c != root && c.HasSubCommands() {
+			switch {
+			case !c.Runnable():
+				c.Args = unknownSubcommand
+				c.RunE = func(cmd *cobra.Command, _ []string) error { return cmd.Help() }
+			case c.Args == nil:
+				c.Args = unknownSubcommand
 			}
-			c.RunE = func(cmd *cobra.Command, _ []string) error { return cmd.Help() }
 		}
 		for _, sub := range c.Commands() {
 			walk(sub)
 		}
 	}
 	walk(root)
+}
+
+// unknownSubcommand is the argument check of a command group: any argument
+// is a subcommand it does not have.
+func unknownSubcommand(cmd *cobra.Command, args []string) error {
+	if len(args) == 0 {
+		return nil
+	}
+	msg := fmt.Sprintf("unknown command %q for %q", args[0], cmd.CommandPath())
+	if cmd.SuggestionsMinimumDistance <= 0 {
+		cmd.SuggestionsMinimumDistance = 2
+	}
+	if s := cmd.SuggestionsFor(args[0]); len(s) > 0 {
+		msg += fmt.Sprintf(" (did you mean %s?)", strings.Join(s, ", "))
+	}
+	return fmt.Errorf("%s\n  run '%s --help' for its commands", msg, cmd.CommandPath())
 }
 
 // tooMany reports whether cobra's message says the command got more

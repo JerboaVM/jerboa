@@ -4,6 +4,8 @@ package vm
 
 import (
 	"bytes"
+	"fmt"
+	"io"
 	"os"
 	"strings"
 	"sync"
@@ -131,4 +133,70 @@ func TestConsoleTailEmptiesAFullFile(t *testing.T) {
 	assert.Equal(t, want.String()+"tail end\n", out.String())
 	_, err = os.Stat(c.path)
 	assert.True(t, os.IsNotExist(err))
+}
+
+// A restarted daemon reads only the last part of a long console file, by
+// bytes, so the log of the VM it takes over began in the middle of a line;
+// and when the guest was in the middle of a line, the note of the restart
+// was glued to it. The log starts at the beginning of a line, has room for
+// the note, and the note is a line of its own.
+func TestFaults_AdoptedConsoleStartsAtALineAndNotesOnItsOwnLine(t *testing.T) {
+	vmLogMaxBytes.Store(4096)
+	t.Cleanup(func() { vmLogMaxBytes.Store(defaultVMLogMaxBytes) })
+	store := NewMemoryStore()
+	v, err := store.Create(Config{Name: "app", ImagePath: "a.img"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.Remove(consolePath(v.ID)) })
+	var text strings.Builder
+	for i := range 100 {
+		fmt.Fprintf(&text, "line %03d %s\n", i, strings.Repeat("x", 60))
+	}
+	text.WriteString("half a line")
+	appendConsole(t, v.ID, text.String())
+	pid, _ := survivingHypervisor(t, v.ID)
+	v.mu.Lock()
+	v.State = StateRunning
+	v.mu.Unlock()
+
+	require.False(t, recoverVM(store, v, pid))
+	logs := string(v.Logs())
+	require.True(t, strings.HasPrefix(logs, "line "), "the log starts in the middle of a line: %q", logs[:min(len(logs), 80)])
+	read, _, found := strings.Cut(logs, "half a line")
+	require.True(t, found, "the log lost the end of the console: %q", logs)
+	assert.True(t, strings.HasSuffix(text.String(), read+"half a line"), "the log is not the end of the console file")
+	assert.Contains(t, logs, "half a line\n[jerboa] the daemon restarted at", "the note is not on its own line")
+
+	killPID(pid)
+	select {
+	case <-v.Done():
+	case <-time.After(30 * time.Second):
+		t.Fatal("the adopted VM did not stop")
+	}
+}
+
+// The tail of a console file whose start is cut begins after the first
+// newline; one that is already at a line start, or a single long line, is
+// not cut further.
+func TestConsoleTailStartsAtALine(t *testing.T) {
+	vmLogMaxBytes.Store(4096)
+	t.Cleanup(func() { vmLogMaxBytes.Store(defaultVMLogMaxBytes) })
+	for name, tc := range map[string]struct{ text, want string }{
+		"cut line":    {strings.Repeat("a", 3500) + "\n" + strings.Repeat("b", 3000) + "\nend\n", strings.Repeat("b", 3000) + "\nend\n"},
+		"single line": {strings.Repeat("c", 9000), strings.Repeat("c", 3072)},
+		"short":       {"one\ntwo\n", "one\ntwo\n"},
+		"long last":   {strings.Repeat("d", 8999) + "\n", strings.Repeat("d", 3071) + "\n"},
+		"at a line":   {strings.Repeat("e", 99) + "\n" + strings.Repeat("f", 3071) + "\n", strings.Repeat("f", 3071) + "\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			id := "tailline-" + strings.ReplaceAll(name, " ", "-")
+			t.Cleanup(func() { _ = os.Remove(consolePath(id)) })
+			appendConsole(t, id, tc.text)
+			r, _, ok := openConsoleTail(id)
+			require.True(t, ok)
+			got, err := io.ReadAll(r)
+			require.NoError(t, r.Close())
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, string(got))
+		})
+	}
 }
