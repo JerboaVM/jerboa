@@ -204,7 +204,7 @@ func fcConfigDirs(id string) []string {
 }
 
 // vmmContext is the context a VM's Spark process is started with. Spark is
-// killed when it is cancelled, and the daemon cancels its own as it shuts
+// killed when it is canceled, and the daemon cancels its own as it shuts
 // down: a daemon whose runtime directory outlives it (SetRuntimeDir) leaves
 // its VMs running instead, for the next daemon to take over, so their
 // processes are not tied to it. The context still carries ctx's values.
