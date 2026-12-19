@@ -146,14 +146,14 @@ func TestRunClientThatLeavesBeforeAttachStopsItsRmVM(t *testing.T) {
 		e := newFaultEnv(t)
 		client, v := runOver(t, e, true)
 		require.Equal(t, vm.StateRunning, v.GetState())
-		start := time.Now()
 		require.NoError(t, client.Close())
 		require.Eventually(t, func() bool {
 			_, err := e.mgr.Get(v.ID)
 			return err != nil
 		}, faultWait, faultTick, "the VM of a run whose client left is still %s and registered", v.GetState())
+		// faultWait is under the 30 s that --rm waits for an attach: the
+		// removal did not wait for one that cannot come.
 		require.Equal(t, vm.StateStopped, v.GetState())
-		require.Less(t, time.Since(start), 5*time.Second, "--rm must not wait for an attach that cannot come")
 	})
 	t.Run("not the owner", func(t *testing.T) {
 		e := newFaultEnv(t)

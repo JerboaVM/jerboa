@@ -169,8 +169,9 @@ Notes:
   user does. If the command goes away without a word (killed, its
   connection cut, its output pipe closed as in `| head`), the daemon notices
   and stops the VM itself, also when that happens before the command has
-  attached to the console (while the VM boots, or right after). The stop asks the guest to power down and kills
-  it after the usual grace period; `--rm` then removes it. A command that
+  attached to the console (while the VM boots, or right after). The stop
+  asks the guest to power down and kills it after the usual grace period;
+  `--rm` then removes it. A command that
   is only stuck (a terminal in scroll lock) has not gone away, and its VM
   goes on. Only the command that ran the VM stops it this way: another
   client that streams the same console (the agent's `/v1/vms/{id}/attach`)
