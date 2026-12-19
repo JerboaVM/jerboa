@@ -526,7 +526,7 @@ func serve(ctx context.Context, endpoint, authToken, obsToken, storePath, vmStor
 	// jerboa stop does, and one that is replaced (jerboa daemon restart,
 	// systemctl restart, an upgrade) leaves them to the next daemon. A
 	// daemon that is killed or crashes never gets here, and its VMs go on.
-	if vm.VMMsOutliveDaemon() {
+	if vm.OutlivesDaemon() {
 		keep := vmSrv.KeepVMsOnShutdown() || serviceRestarting(context.WithoutCancel(ctx))
 		vmSrv.StopVMsOnShutdown(context.WithoutCancel(ctx), keep)
 	}

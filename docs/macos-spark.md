@@ -164,9 +164,12 @@ Established connections may break and applications must retry.
 
 Console output and VMM diagnostics are available through `jerboa logs`. The
 manager observes guest exit separately from the persistent API supervisor,
-preserving `on-failure` restart behavior. Existing VMs can be adopted after a
-daemon crash; automatic restart policies are not applied to adopted VMs, matching
-Jerboa's existing adoption behavior. The console is kept: Spark writes it to
+preserving `on-failure` restart behavior. Spark runs in a process group of its
+own, so launchd, which ends the process group of the daemon's job when the
+daemon exits, leaves it running: existing VMs are adopted after a daemon crash
+or a `jerboa daemon restart`, while `jerboa daemon stop` (and launchd's SIGTERM)
+makes the daemon stop them first. Automatic restart policies are not applied to
+adopted VMs, matching Jerboa's existing adoption behavior. The console is kept: Spark writes it to
 a file the new daemon goes on following.
 
 ## Network policy and limits

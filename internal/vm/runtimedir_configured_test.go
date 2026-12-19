@@ -144,7 +144,7 @@ func TestVMMContextOutlivesTheDaemonOnlyWithARuntimeDir(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), key{}, "v"))
 	cancel()
 	require.Error(t, vmmContext(ctx).Err(), "without a runtime dir the VMs end with the daemon")
-	require.False(t, VMMsOutliveDaemon())
+	require.False(t, OutlivesDaemon())
 	cmd := exec.Command("spark")
 	detachVMM(cmd)
 	assert.Nil(t, cmd.SysProcAttr, "a VMM that ends with the daemon stays in its process group")
@@ -153,7 +153,7 @@ func TestVMMContextOutlivesTheDaemonOnlyWithARuntimeDir(t *testing.T) {
 	got := vmmContext(ctx)
 	require.NoError(t, got.Err(), "a daemon shutting down must not end the VMs it leaves to the next one")
 	assert.Equal(t, "v", got.Value(key{}))
-	require.True(t, VMMsOutliveDaemon())
+	require.True(t, OutlivesDaemon())
 	detachVMM(cmd)
 	require.NotNil(t, cmd.SysProcAttr)
 	assert.True(t, cmd.SysProcAttr.Setpgid, "a VMM that outlives the daemon must not be in its process group")
@@ -166,7 +166,7 @@ func TestVMMsOutliveTheDaemonByDefaultOnMacOS(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	require.NoError(t, vmmContext(ctx).Err())
-	require.True(t, VMMsOutliveDaemon())
+	require.True(t, OutlivesDaemon())
 }
 
 // Which running VMs a restarting daemon can leave running: none when VMs end

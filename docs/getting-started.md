@@ -183,11 +183,19 @@ those five.
 
 #### Running VMs and the service
 
-Running VMs outlive the daemon. `sudo systemctl stop`, `restart`, a crash of
-`jerboad` (which systemd restarts) and an upgrade with the installer end the
-daemon alone: each VM's Spark keeps running, and the next daemon takes it
-over, so `jerboa ps`, `logs` (with what the guest printed meanwhile and a
-line `[jerboa] the daemon restarted at ... and took over this running VM`),
+What happens to running VMs depends on how the daemon ends:
+
+| | Running VMs |
+|---|---|
+| `sudo systemctl stop jerboad`, `systemctl disable --now`, the host shutting down, `install.sh --uninstall` | Stopped by the daemon before it exits, as `jerboa stop` stops them: each guest is asked to power down and is ended after 40 seconds, all at once. A VM run with `--rm` is removed |
+| `sudo systemctl restart jerboad` (also `try-restart` and `reload-or-restart`), an upgrade with the installer | Kept running; the new daemon takes them over |
+| A crash of `jerboad` (a panic, `kill -9`, the OOM killer), which systemd restarts | Kept running; the restarted daemon takes them over |
+
+systemd sends the daemon the same SIGTERM for a stop and for a restart; the
+daemon asks systemd which one it is running for its unit, and stops its VMs
+whenever it cannot tell. A daemon that takes VMs over shows them as they
+were: `jerboa ps`, `logs` (with what the guest printed meanwhile and a line
+`[jerboa] the daemon restarted at ... and took over this running VM`),
 `stop`, `rm`, `stats`, health checks and `--rm` work as before. Their
 sockets and consoles are in `/run/jerboa`, a directory only the `jerboa`
 user can enter, which the service keeps across restarts and the host
@@ -199,9 +207,10 @@ empties when it boots.
   daemon starts; connections open across the restart may break, and
   programs must retry.
 - A VM started with `--cpu-shares` or `--memory-max` does not outlive the
-  daemon: once it has exited, it gets 45 seconds to shut down and is then
-  ended, and the next daemon shows it stopped (and removes it if it was run
-  with `--rm`).
+  daemon: a restart stops it too, in order, before the daemon exits, and
+  the next daemon shows it stopped. After a crash, the service gives it 45
+  seconds to shut down once the daemon has exited and then ends it; the next
+  daemon shows it stopped and removes it if it was run with `--rm`.
 - Restarting the host ends every VM, as before.
 
 If you are building from source instead:
@@ -696,7 +705,10 @@ The CLI has no self-update command. How you update depends on the platform:
   and `scripts/rust-kernel.sh`.
 - **macOS** — Jerboa Desktop offers the update of the signed stable channel
   and updates itself; or download the newer DMG and replace the app in
-  Applications. The CLI and daemon update with it.
+  Applications. The CLI and daemon update with it. When the app finds a
+  daemon of another version running it replaces it with `jerboa daemon
+  restart`, which keeps the running VMs for the new daemon (a daemon of
+  0.1.3 or earlier cannot, and its VMs end with it).
 - **Windows** — Jerboa Desktop downloads an update the signed stable manifest
   names, checks its SHA-256, and installs it when you restart the app; or
   run the newer installer. Without Desktop, unpack the newer zip and run its

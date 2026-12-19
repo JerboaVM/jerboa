@@ -213,7 +213,7 @@ func fcConfigDirs(id string) []string {
 // exercise each platform's behavior.
 var vmmsOutliveByDefault = runtime.GOOS == "darwin"
 
-// VMMsOutliveDaemon reports whether the Spark processes of running VMs are
+// OutlivesDaemon reports whether the Spark processes of running VMs are
 // left running when the daemon exits, for the next daemon to take over: their
 // context is not the daemon's (vmmContext) and they are not in its process
 // group (detachVMM), so neither a daemon that shuts down nor one that is
@@ -222,7 +222,7 @@ var vmmsOutliveByDefault = runtime.GOOS == "darwin"
 // The daemon then stops them itself when it shuts down, unless it was asked
 // to leave them running for the daemon that replaces it (a restart or an
 // upgrade): see apiserver.Server.StopVMsOnShutdown.
-func VMMsOutliveDaemon() bool {
+func OutlivesDaemon() bool {
 	if vmmsOutliveByDefault {
 		return true
 	}
@@ -236,7 +236,7 @@ func VMMsOutliveDaemon() bool {
 // cgroup is under the service's own, which systemd needs back without
 // controllers to start the next daemon (ReleaseServiceCgroup).
 func CanOutliveDaemon(v *VM) bool {
-	if !VMMsOutliveDaemon() {
+	if !OutlivesDaemon() {
 		return false
 	}
 	return runtime.GOOS != "linux" || (v.Cfg.CPUShares == 0 && v.Cfg.MemoryMax <= 0)
@@ -244,10 +244,10 @@ func CanOutliveDaemon(v *VM) bool {
 
 // vmmContext is the context a VM's Spark process is started with. Spark is
 // killed when it is canceled, and the daemon cancels its own as it shuts
-// down: when VMs outlive the daemon (VMMsOutliveDaemon) their processes are
+// down: when VMs outlive the daemon (OutlivesDaemon) their processes are
 // not tied to it. The context still carries ctx's values.
 func vmmContext(ctx context.Context) context.Context {
-	if VMMsOutliveDaemon() {
+	if OutlivesDaemon() {
 		return context.WithoutCancel(ctx)
 	}
 	return ctx

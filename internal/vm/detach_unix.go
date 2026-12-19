@@ -13,7 +13,7 @@ import (
 // Ctrl-C reaches the whole foreground group: in the daemon's group, Spark
 // would end with it.
 func detachVMM(cmd *exec.Cmd) {
-	if !VMMsOutliveDaemon() {
+	if !OutlivesDaemon() {
 		return
 	}
 	if cmd.SysProcAttr == nil {

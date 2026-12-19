@@ -21,18 +21,38 @@ upgraded in place: their history is in the git history of this file.
 
 ### Changed
 
-- **Linux: running VMs outlive the daemon.** The service `install.sh` writes
-  now ends only `jerboad` when it is stopped, restarted or upgraded, or when
-  the daemon crashes (`KillMode=process`): each VM's Spark keeps running and
-  the next daemon takes it over, with its console, `logs`, published ports,
-  health check, `stats` and `--rm`. While no daemon runs, a VM's network is
+- **Stopping the daemon stops its VMs; restarting it keeps them (macOS and
+  Linux).** `jerboa daemon stop`, quitting Jerboa Desktop, `systemctl stop
+  jerboad` (and `disable --now`, a host shutdown, `install.sh --uninstall`)
+  make the daemon stop its running VMs before it exits, as `jerboa stop`
+  does: each guest is asked to power down and is ended after 40 seconds, all
+  at once, and `--rm` VMs are removed. `jerboa daemon restart`, `systemctl
+  restart jerboad`, an upgrade with `install.sh` (macOS now upgrades with a
+  `daemon restart` after installing, instead of a stop before) and a crash of
+  the daemon (`kill -9`, the OOM killer, a panic) leave them running, and the
+  new daemon takes them over. On macOS they used to end with the daemon in
+  every case, also when it crashed, because launchd ended Spark with the
+  daemon's process group: Spark now runs in a process group of its own, and
+  the launchd job gets 90 seconds (`ExitTimeOut`) to stop the VMs. A daemon
+  that restarts asks for this with `Daemon.Shutdown` and `keep_vms` (reported
+  by `Daemon.Version` as `keep_vms`); under systemd the daemon tells a
+  restart from a stop by the job systemd runs for its unit, and stops the
+  VMs when it cannot tell. With an older daemon (0.1.3) `daemon restart`
+  still ends its VMs, and says so; an older CLI's `daemon restart` makes a
+  new daemon stop them. Windows is unchanged: the VMs end with a daemon that
+  stops or restarts.
+- **Linux: running VMs outlive the daemon's process.** The service
+  `install.sh` writes now ends only `jerboad` (`KillMode=process`): on a
+  restart, an upgrade or a crash each VM's Spark keeps running and the next
+  daemon takes it over, with its console, `logs`, published ports, health
+  check, `stats` and `--rm`. While no daemon runs, a VM's network is
   down (the switch is part of the daemon) and Spark reconnects when the next
   one starts. Sockets and consoles move from the daemon's private `/tmp` to
   `/run/jerboa` (`0700`, kept across restarts), with the new `jerboad
-  --runtime-dir`; a daemon run with it leaves its VMs running when it stops.
-  VMs with `--cpu-shares` or `--memory-max` cannot outlive it, because
-  systemd could not start the next daemon in a cgroup that enables
-  controllers for them: they get 45 seconds to shut down once the daemon has
+  --runtime-dir`. VMs with `--cpu-shares` or `--memory-max` cannot outlive
+  it, because systemd could not start the next daemon in a cgroup that
+  enables controllers for them: a daemon that restarts stops them in order,
+  and after a crash they get 45 seconds to shut down once the daemon has
   exited (`jerboad --release-service-cgroup`, the service's `ExecStopPost=`).
   Upgrading from 0.1.3 or earlier stops the running VMs once, as before, and
   `install.sh --uninstall` stops the VMs still running and removes

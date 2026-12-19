@@ -157,8 +157,9 @@ Notes:
   `--memory-max` does not outlive the daemon as other VMs do (see
   [Running VMs and the service]({% link getting-started.md %}#running-vms-and-the-service)):
   systemd starts the daemon in the service's own cgroup, which it cannot do
-  while that cgroup enables cpu and memory for VM cgroups, so once the
-  daemon has exited these VMs get 45 seconds to shut down and are then ended.
+  while that cgroup enables cpu and memory for VM cgroups, so a daemon that
+  restarts stops these VMs in order before it exits, and after a crash they
+  get 45 seconds to shut down once the daemon has exited and are then ended.
 - On macOS, `--cpu-shares` sets the nice value of the VM's Spark process,
   which needs no privileges: the weight is mapped on a log scale between the
   daemon's own nice value (weight 10000) and 19 (weight 1). For a daemon at
@@ -1100,6 +1101,28 @@ daemon is a systemd service, managed with `systemctl` and read with
 `journalctl -u jerboad`: `daemon status` still reports whether it answers,
 and the other subcommands say they are not available there.
 
+What `stop` and `restart` do to running VMs differs on purpose:
+
+- `jerboa daemon stop` stops the daemon and, first, its running VMs, as
+  `jerboa stop` stops them: each guest is asked to power down and is ended
+  after 40 seconds, all at once, and a VM run with `--rm` is removed. The
+  command says how many it stops, and returns once the daemon has exited.
+  Quitting Jerboa Desktop runs it.
+- `jerboa daemon restart` leaves the running VMs running for the daemon that
+  replaces this one, which takes them over: same boot, console, published
+  ports, health checks and `--rm`. It asks the daemon for that before
+  launchd stops it (`Daemon.Shutdown` with `keep_vms`); a daemon of 0.1.3 or
+  earlier cannot, and the command says its VMs end with it.
+- A daemon that crashes or is killed leaves its VMs running on macOS and
+  Linux, and the next daemon takes them over. While no daemon runs, VMs on
+  a network cannot reach it and their published ports do not answer.
+
+On Windows both end the VMs, as before: the VMs of a daemon that stops end
+with it (see [Windows]({% link windows.md %}#use)). On Linux the service
+does the same as `stop` on `systemctl stop` and as `restart` on `systemctl
+restart` (see
+[Running VMs and the service]({% link getting-started.md %}#running-vms-and-the-service)).
+
 ### `jerboa daemon start`
 ### `jerboa daemon restart`
 ### `jerboa daemon stop`
@@ -1162,7 +1185,7 @@ Spark, saying why.
 | `--store` | Image store root directory (default `~/.jerboa/images`) |
 | `--signing-dir` | Directory of the `policy.json` and `signers.json` that pulls are checked against (default: `JERBOA_SIGNING_DIR`, else `~/.jerboa` of the user the daemon runs as). Must be an absolute path; without one, push and pull are disabled, and clients that ask for them are told why. See [Signed images]({% link registry.md %}#signed-images) |
 | `--vm-disk-dir` | Directory for per-VM private boot disks (default `~/.jerboa/vm-disks`). Keep it on the image store's filesystem: on btrfs, XFS (reflink) and APFS each start clones the image instantly; elsewhere a sparse copy writes only the image's data blocks. Leftover disks from VMs that are no longer running are removed at startup |
-| `--runtime-dir` | Private directory (made `0700`, refused if it is a link or another user's) for the API sockets, consoles, network sockets and Spark configs of running VMs, kept across daemon restarts. With it, VMs keep running when the daemon stops or dies, and the next daemon given the same directory takes them over. Without it they are in `<TMPDIR>/jerboa-run-<uid>` and end when the daemon stops (they still outlive a daemon that dies). The service `install.sh` writes passes `/run/jerboa` |
+| `--runtime-dir` | Private directory (made `0700`, refused if it is a link or another user's) for the API sockets, consoles, network sockets and Spark configs of running VMs, kept across daemon restarts. With it, VMs outlive the daemon's process: a daemon that is killed, or asked to keep them (`systemctl restart`, `Daemon.Shutdown` with `keep_vms`), leaves them running, and the next daemon given the same directory takes them over; a daemon that stops (SIGTERM, SIGINT, `Daemon.Shutdown`) stops them in order first. Without it, on Linux they are in `<TMPDIR>/jerboa-run-<uid>` and are killed when the daemon stops (they still outlive a daemon that dies). On macOS VMs always behave as with it. The service `install.sh` writes passes `/run/jerboa` |
 | `--vm-store` | VM state store backend: `file` (default) or `sqlite` |
 | `--vm-log-max-bytes` | Max in-memory serial log bytes retained per VM (`0` = 4 MiB default) |
 | `--memory-reclaim` | Give the host back the memory guests free (default `true`). Each VM gets a virtio-balloon device with free page reporting: the guest kernel reports the 2 MiB pages it frees about 2 seconds later, and Spark releases their host memory. The balloon never takes memory a guest is using. `--memory-reclaim=false` attaches no balloon, so a VM keeps its peak memory |

@@ -12,8 +12,8 @@ import (
 	"github.com/AitorConS/jerboa/internal/vm"
 )
 
-// vmsOutliveDaemon is vm.VMMsOutliveDaemon, which tests replace.
-var vmsOutliveDaemon = vm.VMMsOutliveDaemon
+// vmsOutliveDaemon is vm.OutlivesDaemon, which tests replace.
+var vmsOutliveDaemon = vm.OutlivesDaemon
 
 // canOutliveDaemon is vm.CanOutliveDaemon, which tests replace.
 var canOutliveDaemon = vm.CanOutliveDaemon
