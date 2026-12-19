@@ -259,7 +259,11 @@ func nativeRestoreNetwork(v *VM, noPeerControl bool) ([]nativeFCNetwork, map[str
 func (m *FirecrackerManager) launchRestoreSupervisor(ctx context.Context, v *VM, name, socket string) (restoreLaunch, error) {
 	var launch restoreLaunch
 	netCfg, security := nativeRestoreNetwork(v, m.noPeerControl.Load())
-	workDir, err := os.MkdirTemp("", "jerboa-fc-"+v.ID+"-")
+	base, err := fcConfigBase()
+	if err != nil {
+		return launch, fmt.Errorf("supervisor work dir: %w", err)
+	}
+	workDir, err := os.MkdirTemp(base, "jerboa-fc-"+v.ID+"-")
 	if err != nil {
 		return launch, fmt.Errorf("supervisor work dir: %w", err)
 	}
@@ -270,7 +274,7 @@ func (m *FirecrackerManager) launchRestoreSupervisor(ctx context.Context, v *VM,
 		return launch, fmt.Errorf("supervisor record: %w", err)
 	}
 	_ = os.Remove(socket)
-	cmd := m.mkCmd(ctx, m.fcBin, "--api-sock", socket)
+	cmd := m.mkCmd(vmmContext(ctx), m.fcBin, "--api-sock", socket)
 	console, err := openConsole(v.ID)
 	if err != nil {
 		return launch, fmt.Errorf("launch supervisor: %w", err)

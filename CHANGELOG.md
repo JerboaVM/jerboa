@@ -19,6 +19,25 @@ upgraded in place: their history is in the git history of this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **Linux: running VMs outlive the daemon.** The service `install.sh` writes
+  now ends only `jerboad` when it is stopped, restarted or upgraded, or when
+  the daemon crashes (`KillMode=process`): each VM's Spark keeps running and
+  the next daemon takes it over, with its console, `logs`, published ports,
+  health check, `stats` and `--rm`. While no daemon runs, a VM's network is
+  down (the switch is part of the daemon) and Spark reconnects when the next
+  one starts. Sockets and consoles move from the daemon's private `/tmp` to
+  `/run/jerboa` (`0700`, kept across restarts), with the new `jerboad
+  --runtime-dir`; a daemon run with it leaves its VMs running when it stops.
+  VMs with `--cpu-shares` or `--memory-max` cannot outlive it, because
+  systemd could not start the next daemon in a cgroup that enables
+  controllers for them: they get 45 seconds to shut down once the daemon has
+  exited (`jerboad --release-service-cgroup`, the service's `ExecStopPost=`).
+  Upgrading from 0.1.3 or earlier stops the running VMs once, as before, and
+  `install.sh --uninstall` stops the VMs still running and removes
+  `/run/jerboa`.
+
 ## [0.1.3] - 2026-12-19
 
 ### Changed

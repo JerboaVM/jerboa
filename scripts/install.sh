@@ -61,6 +61,9 @@ JERBOA_HOME=/var/lib/jerboa
 ENV_DIR=/etc/jerboa
 ENV_FILE="${ENV_DIR}/daemon.env"
 UNIT=/etc/systemd/system/jerboad.service
+CGROUP_ROOT=/sys/fs/cgroup
+# The sockets and consoles of running VMs (RuntimeDirectory= of the unit).
+RUNTIME_DIR=/run/jerboa
 
 die() { echo "error: $*" >&2; exit 1; }
 log() { echo "==> $*"; }
@@ -240,12 +243,45 @@ uninstall_macos() {
 	log "done. Jerboa is uninstalled"
 }
 
+# service_pids prints the processes left in the cgroup of jerboad.service:
+# the Spark processes of its running VMs, which outlive the daemon.
+service_pids() {
+	local cg
+	cg="$(systemctl show -P ControlGroup jerboad.service 2>/dev/null || true)"
+	[ -n "${cg}" ] || cg=/system.slice/jerboad.service
+	[ -d "${CGROUP_ROOT}${cg}" ] || return 0
+	find "${CGROUP_ROOT}${cg}" -name cgroup.procs -exec cat {} + 2>/dev/null || true
+}
+
+# stop_vms ends the VMs that outlived the daemon: SIGTERM first, on which
+# Spark asks its guest to shut down (it gives the guest 35 seconds), then
+# SIGKILL to whatever is left after 45 seconds.
+stop_vms() {
+	local pids
+	pids="$(service_pids)"
+	[ -n "${pids}" ] || return 0
+	log "stopping the VMs that are still running"
+	# shellcheck disable=SC2086 # one pid per word
+	kill -TERM ${pids} 2>/dev/null || true
+	for _ in $(seq 90); do
+		[ -n "$(service_pids)" ] || return 0
+		sleep 0.5
+	done
+	pids="$(service_pids)"
+	# shellcheck disable=SC2086
+	[ -z "${pids}" ] || kill -KILL ${pids} 2>/dev/null || true
+}
+
 uninstall_linux() {
 	[ "$(id -u)" -eq 0 ] || die "run as root: sudo bash install.sh --uninstall"
 	if command -v systemctl >/dev/null 2>&1 && [ -e "${UNIT}" ]; then
 		log "stopping and removing jerboad.service"
-		# Stopping the daemon stops its VMs and removes its network devices.
+		# Stopping the service ends the daemon alone: its VMs keep running
+		# across restarts and upgrades, so they are stopped here.
 		systemctl disable --now jerboad.service 2>/dev/null || true
+		stop_vms
+		# RuntimeDirectoryPreserve= keeps it after the service is gone.
+		rm -rf "${RUNTIME_DIR}"
 		rm -f "${UNIT}"
 		systemctl daemon-reload || true
 	fi
@@ -480,6 +516,16 @@ chmod 0640 "${ENV_FILE}"
 
 endpoint="tcp://127.0.0.1:${JERBOA_PORT}"
 
+# The service of Jerboa 0.1.3 and earlier stops every VM with the daemon,
+# and keeps their sockets in a private /tmp that goes with it: the daemon
+# this installs could not take them over. Stop them with the unit they were
+# started under, as an upgrade always did; from this unit on, VMs keep
+# running across upgrades.
+if [ -e "${UNIT}" ] && ! grep -qx 'KillMode=process' "${UNIT}"; then
+	log "stopping jerboad.service and its VMs (the installed service stops them with the daemon)"
+	systemctl stop jerboad.service || true
+fi
+
 log "writing systemd unit ${UNIT}"
 cat > "${UNIT}" <<EOF
 [Unit]
@@ -506,9 +552,27 @@ RestrictSUIDSGID=yes
 LockPersonality=yes
 # --cpu-shares and --memory-max put each VM's Spark in a cgroup below the
 # service's own: the daemon may manage that subtree with these controllers.
+# The daemon itself starts in its leaf of that subtree, where it would move
+# anyway, so a daemon restarted beside running VMs can join it.
 Delegate=cpu memory
+DelegateSubgroup=daemon
+# Running VMs outlive the daemon: stopping, restarting or upgrading the
+# service ends jerboad alone, and the next one takes its VMs over. Their
+# sockets and consoles are in ${RUNTIME_DIR} (0700, kept across restarts and
+# emptied at boot), not in the private /tmp that goes with each daemon.
+KillMode=process
+RuntimeDirectory=${RUNTIME_DIR##*/}
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
 EnvironmentFile=${ENV_FILE}
-ExecStart=${PREFIX}/jerboad --host ${endpoint} --spark-bin ${LIBEXEC}/spark --jerboa-kernel ${LIBEXEC}/jkernel --burrow ${LIBEXEC}/burrow
+ExecStart=${PREFIX}/jerboad --host ${endpoint} --runtime-dir ${RUNTIME_DIR} --spark-bin ${LIBEXEC}/spark --jerboa-kernel ${LIBEXEC}/jkernel --burrow ${LIBEXEC}/burrow
+# systemd starts the daemon in the root of the service's cgroup, which it
+# cannot do while that root enables cpu and memory for the cgroups of VMs
+# with --cpu-shares or --memory-max: once the daemon has exited, those VMs
+# are stopped (they cannot outlive it) and the controllers disabled. It gives
+# them 45 seconds to shut down.
+ExecStopPost=${PREFIX}/jerboad --release-service-cgroup
+TimeoutStopSec=90
 Restart=on-failure
 RestartSec=2
 
