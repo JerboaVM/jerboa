@@ -70,6 +70,9 @@ func newRootCmd() *cobra.Command {
 		sparkBin       string
 		fcSecurityPath string
 		vmDiskDir      string
+		runtimeDir     string
+		releaseCgroup  bool
+		releaseGrace   time.Duration
 		jerboaKernel   string
 		nativePeering  string
 		vmLogMaxBytes  int64
@@ -90,6 +93,17 @@ func newRootCmd() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if releaseCgroup {
+				// The ExecStopPost= of the systemd service install.sh
+				// writes: once the daemon has exited, the VMs with
+				// resource limits, which cannot outlive it, are stopped,
+				// and the service's cgroup is readied so that systemd can
+				// start the next daemon (vm.ReleaseServiceCgroup).
+				if err := vm.ReleaseServiceCgroup(releaseGrace); err != nil {
+					return fmt.Errorf("jerboad: %w", err)
+				}
+				return nil
+			}
 			if err := checkLogFormat(logFormat); err != nil {
 				return err
 			}
@@ -155,6 +169,11 @@ func newRootCmd() *cobra.Command {
 				filepath.Join(filepath.Dir(storePath), "blobs"), vmDiskDir, snapshotDir, vmsDir(), networksDir()); err != nil {
 				return fmt.Errorf("jerboad: %w", err)
 			}
+			if runtimeDir != "" {
+				if err := vm.SetRuntimeDir(runtimeDir); err != nil {
+					return fmt.Errorf("jerboad: --runtime-dir: %w", err)
+				}
+			}
 			fcOpts = append(fcOpts, snapshotStoreOption(snapshotDir, snapshot.Limits{MaxCount: snapshotCount, MaxBytes: snapshotBytes}))
 			switch nativePeering {
 			case "auto", "":
@@ -200,6 +219,10 @@ func newRootCmd() *cobra.Command {
 		"image store root directory")
 	root.Flags().StringVar(&vmDiskDir, "vm-disk-dir", defaultVMDiskPath(),
 		"directory for per-VM private boot disks; place it on the image store's filesystem so disks are cloned instead of copied")
+	root.Flags().StringVar(&runtimeDir, "runtime-dir", "",
+		"private directory, kept across daemon restarts, for the sockets, consoles and Spark configs of running VMs: "+
+			"with it, VMs keep running when the daemon stops, and the next daemon given the same directory takes them over "+
+			"(the systemd unit of install.sh uses /run/jerboa); without it they are in <TMPDIR>/jerboa-run-<uid> and end with the daemon")
 	root.Flags().StringVar(&vmStoreType, "vm-store", "file",
 		"VM state store backend: file (default) or sqlite")
 	root.Flags().Int64Var(&vmLogMaxBytes, "vm-log-max-bytes", 0,
@@ -222,6 +245,12 @@ func newRootCmd() *cobra.Command {
 		"file holding the observability token (mode 0600); alternative to JERBOA_OBSERVABILITY_TOKEN")
 	root.Flags().StringVar(&nativePeering, "native-peering", "auto",
 		"direct VM-to-VM links on macOS networks: auto (when Spark supports them) or off (every frame crosses the switch)")
+	root.Flags().BoolVar(&releaseCgroup, "release-service-cgroup", false,
+		"run as the systemd service's ExecStopPost=: stop the VMs with resource limits and ready the service's cgroup for the next daemon, then exit")
+	root.Flags().DurationVar(&releaseGrace, "release-grace", 45*time.Second,
+		"with --release-service-cgroup, how long a VM with resource limits gets to shut down before it is killed")
+	_ = root.Flags().MarkHidden("release-service-cgroup")
+	_ = root.Flags().MarkHidden("release-grace")
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return removedFlagError(err) })
 	return root
 }

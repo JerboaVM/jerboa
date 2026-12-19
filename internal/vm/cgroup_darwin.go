@@ -29,6 +29,10 @@ func restoreLimits([]*VM) {}
 // EnterDaemonCgroup does nothing: only Linux limits VMs with cgroups.
 func EnterDaemonCgroup() {}
 
+// ReleaseServiceCgroup does nothing: only the Linux service delegates a
+// cgroup to the daemon.
+func ReleaseServiceCgroup(time.Duration) error { return nil }
+
 // Limits apply to the running process (defaultApplyLimits): nothing to ready.
 func defaultPrepareLimits(*VM, *exec.Cmd) (func(), error) { return func() {}, nil }
 

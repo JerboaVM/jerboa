@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/xml"
@@ -141,6 +142,70 @@ func (j launchdJob) plist() string {
  <key>RunAtLoad</key><true/><key>StandardOutPath</key><string>` + xmlText(j.log) + `</string><key>StandardErrorPath</key><string>` + xmlText(j.log) + `</string></dict></plist>`
 }
 
+// launchctl runs /bin/launchctl with args and returns its combined output;
+// tests replace it with a simulated launchd.
+var launchctl = func(ctx context.Context, args ...string) ([]byte, error) {
+	return exec.CommandContext(ctx, "/bin/launchctl", args...).CombinedOutput()
+}
+
+// serviceGoneTimeout bounds the wait for launchd to forget a service after
+// bootout: launchd sends SIGTERM and, after its default exit timeout of 20
+// seconds, SIGKILL, so a job that is still registered well past that is stuck.
+// serviceGonePoll is how often launchd is asked meanwhile. Tests shorten both.
+var (
+	serviceGoneTimeout = 30 * time.Second
+	serviceGonePoll    = 25 * time.Millisecond
+)
+
+// serviceRegistered reports whether launchd knows service.
+func serviceRegistered(ctx context.Context, service string) bool {
+	_, err := launchctl(ctx, "print", service)
+	return err == nil
+}
+
+// bootoutGone reports whether a failed bootout failed only because the
+// service is already on its way out: launchd answers ESRCH ("Boot-out
+// failed: 3: No such process") for a job it has already sent SIGTERM.
+func bootoutGone(out []byte, err error) bool {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 3 {
+		return true
+	}
+	return bytes.Contains(out, []byte("No such process"))
+}
+
+// bootoutService removes service from launchd, if it is there, and waits until
+// launchd no longer knows it. bootout returns as soon as launchd has sent the
+// job SIGTERM, while the job is still registered and exiting; a bootstrap or a
+// second bootout in that window fails, which made "daemon restart" fail about
+// half the time and leave the daemon stopped.
+func bootoutService(ctx context.Context, service string) error {
+	if !serviceRegistered(ctx, service) {
+		return nil
+	}
+	if out, err := launchctl(ctx, "bootout", service); err != nil && !bootoutGone(out, err) {
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+	}
+	deadline := time.Now().Add(serviceGoneTimeout)
+	for serviceRegistered(ctx, service) {
+		if time.Now().After(deadline) {
+			return fmt.Errorf("launchd still has %s %s after bootout; check it with launchctl print %s", service, serviceGoneTimeout, service)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(serviceGonePoll):
+		}
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("wait for launchd to remove %s: %w", service, err)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		// print failed because the context ended, not because the job went.
+		return fmt.Errorf("wait for launchd to remove %s: %w", service, err)
+	}
+	return nil
+}
+
 func nativeDomain() string { return "gui/" + strconv.Itoa(os.Getuid()) }
 
 func xmlText(s string) string {
@@ -175,10 +240,8 @@ func nativeDaemonCommand(cmd *cobra.Command, action string, opts daemonOpts) err
 	service := nativeDomain() + "/" + label
 	if action == "stop" || action == "restart" {
 		// Only stop the named launchd service; never signal a PID from a stale file.
-		if exec.CommandContext(cmd.Context(), "/bin/launchctl", "print", service).Run() == nil {
-			if out, err := exec.CommandContext(cmd.Context(), "/bin/launchctl", "bootout", service).CombinedOutput(); err != nil {
-				return fmt.Errorf("stop native daemon: %w: %s", err, out)
-			}
+		if err := bootoutService(cmd.Context(), service); err != nil {
+			return fmt.Errorf("stop native daemon: %w", err)
 		}
 		if action == "stop" {
 			// What the stopped daemon and its VMs left in their own
@@ -279,13 +342,11 @@ func nativeDaemonCommand(cmd *cobra.Command, action string, opts daemonOpts) err
 		return err
 	}
 	// Replace a registered but dead service left by a failed start.
-	if exec.CommandContext(cmd.Context(), "/bin/launchctl", "print", service).Run() == nil {
-		if out, err := exec.CommandContext(cmd.Context(), "/bin/launchctl", "bootout", service).CombinedOutput(); err != nil {
-			return fmt.Errorf("replace native service: %w: %s", err, out)
-		}
+	if err := bootoutService(cmd.Context(), service); err != nil {
+		return fmt.Errorf("replace native service: %w", err)
 	}
-	if out, err := exec.CommandContext(cmd.Context(), "/bin/launchctl", "bootstrap", nativeDomain(), plistPath).CombinedOutput(); err != nil {
-		return fmt.Errorf("start native daemon: %w: %s", err, out)
+	if out, err := launchctl(cmd.Context(), "bootstrap", nativeDomain(), plistPath); err != nil {
+		return fmt.Errorf("start native daemon: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	deadline := time.Now().Add(20 * time.Second)
 	for !daemonfile.Healthy(cmd.Context(), endpoint, token) {

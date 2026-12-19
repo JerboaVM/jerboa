@@ -61,9 +61,8 @@ func (m *FirecrackerManager) RestoreHostRuntime(ctx context.Context) error {
 			_ = os.Remove(socket)
 			_ = os.Remove(m.rootfsPath(v.ID))
 			_ = os.Remove(m.vmmLogPath(v.ID))
-			paths, _ := filepath.Glob(filepath.Join(os.TempDir(), "jerboa-fc-"+v.ID+"-*", "config.json"))
-			for _, p := range paths {
-				cleanupFCConfig(p)
+			for _, d := range fcConfigDirs(v.ID) {
+				cleanupFCConfig(filepath.Join(d, "config.json"))
 			}
 		}
 		proc := v.proc
@@ -668,7 +667,11 @@ type nativeFCConfig struct {
 }
 
 func (m *FirecrackerManager) writeNativeFCConfig(id string, cfg Config, rootfs string) (path string, err error) {
-	dir, err := os.MkdirTemp("", "jerboa-fc-"+id+"-")
+	base, err := fcConfigBase()
+	if err != nil {
+		return "", fmt.Errorf("create Spark config directory: %w", err)
+	}
+	dir, err := os.MkdirTemp(base, "jerboa-fc-"+id+"-")
 	if err != nil {
 		return "", fmt.Errorf("create Spark config directory: %w", err)
 	}
