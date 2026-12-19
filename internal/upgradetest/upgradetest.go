@@ -185,6 +185,13 @@ func (f *Fixture) Before(version string) bool {
 	return f.CKernel() && versionLess(f.Version, version)
 }
 
+// Since reports whether the fixture is of a release of the 0.1 line at or
+// after version ("v0.1.2"), for what a later release of that line changed on
+// purpose. A fixture of the line before 0.1.0 is before all of them.
+func (f *Fixture) Since(version string) bool {
+	return !f.CKernel() && !versionLess(f.Version, version)
+}
+
 // VMNames returns the recorded VM names, sorted.
 func (f *Fixture) VMNames() []string {
 	names := make([]string, 0, len(f.Expected.VMs))
