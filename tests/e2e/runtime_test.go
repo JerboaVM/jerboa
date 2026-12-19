@@ -156,3 +156,31 @@ func TestRestartKeepsTheVMID(t *testing.T) {
 	require.Equal(t, "running", rows[0].State)
 	require.Contains(t, e.logs(g.id), "PROBE_JOURNAL", "the console of both runs stays under the one ID")
 }
+
+// TestStopReturnsWithTheVMStopped: stop --force (of one VM or several), and
+// a stop whose guest outlives the grace, return once the VMs are stopped,
+// network torn down included, so a rm right after them succeeds. On Linux
+// stop --force used to return with the VMs still stopping, and the rm failed
+// with "vm is stopping, must be stopped first".
+func TestStopReturnsWithTheVMStopped(t *testing.T) {
+	e := newEnv(t)
+	e.buildProbe()
+	netName, _ := e.network()
+	a := e.startGuest(guestOpts{name: "fa", network: netName})
+	b := e.startGuest(guestOpts{name: "fb", network: netName})
+	e.ok("stop", "--force", a.id, b.id)
+	require.Equal(t, "stopped", e.vmState(a.id))
+	require.Equal(t, "stopped", e.vmState(b.id))
+	e.ok("rm", a.id, b.id)
+
+	c := e.startGuest(guestOpts{name: "fc", network: netName})
+	e.ok("stop", "--force", c.id)
+	e.ok("rm", c.id)
+
+	// A guest that ignores the polite stop is killed after the grace.
+	d := e.startGuest(guestOpts{name: "fd", network: netName, env: []string{"PROBE_IGNORE_TERM=1"}})
+	e.ok("stop", d.id)
+	require.Equal(t, "stopped", e.vmState(d.id))
+	e.ok("rm", d.id)
+	require.Empty(t, e.ps())
+}

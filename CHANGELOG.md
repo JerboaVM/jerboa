@@ -72,6 +72,19 @@ upgraded in place: their history is in the git history of this file.
   it, with the VM's Spark configuration, until the next Spark started. Only
   that Spark's own private directory is removed, never another process's or
   another user's.
+- **`run --attach --rm` interrupted twice.** The second Ctrl-C now leaves
+  with status 130 (143 after SIGTERM) and `left <vm>: the daemon stops it and
+  removes it`, instead of status 1 and the error of the console stream it cut
+  short. Without `--rm`, Ctrl-C says the VM keeps running.
+- **`run --attach --rm` whose command dies before it attaches.** The daemon
+  now stops and removes the VM when the command goes away while the VM boots
+  or before it attaches to the console; until now such a VM went on running.
+  It needs this CLI and daemon: an older CLI, or a 0.1.3 daemon, behaves as
+  before.
+- **`stop --force` returns with the VM stopped.** On Linux, `stop --force`
+  (and a stop whose guest outlived the grace) returned while the VM was still
+  `stopping`, and a `jerboa rm` right after it failed with `vm is stopping,
+  must be stopped first`. `stop` now returns once the VM is `stopped`.
 
 ## [0.1.3] - 2026-12-19
 

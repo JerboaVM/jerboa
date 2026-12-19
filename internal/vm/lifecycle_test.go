@@ -18,10 +18,15 @@ type mockProcess struct {
 	signalErr error
 	killed    bool
 	signaled  bool
+	// onKill, when set, runs on every kill.
+	onKill func()
 }
 
 func (m *mockProcess) kill() error {
 	m.killed = true
+	if m.onKill != nil {
+		m.onKill()
+	}
 	if m.killErr != nil {
 		return m.killErr
 	}
