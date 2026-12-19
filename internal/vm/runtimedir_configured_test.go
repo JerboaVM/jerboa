@@ -142,6 +142,6 @@ func TestVMMContextOutlivesTheDaemonOnlyWithARuntimeDir(t *testing.T) {
 
 	require.NoError(t, SetRuntimeDir(filepath.Join(base, "svc")))
 	got := vmmContext(ctx)
-	assert.NoError(t, got.Err(), "a daemon shutting down must not end the VMs it leaves to the next one")
+	require.NoError(t, got.Err(), "a daemon shutting down must not end the VMs it leaves to the next one")
 	assert.Equal(t, "v", got.Value(key{}))
 }
