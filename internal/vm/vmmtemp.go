@@ -42,10 +42,10 @@ func vmmTempDir() (string, error) {
 	}
 	dir := filepath.Join(base, vmmTempDirName)
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-		return "", fmt.Errorf("make VMM temp dir: %w", err)
+		return "", fmt.Errorf("make the temp dir for Spark: %w", err)
 	}
 	if err := checkPrivateDir(dir); err != nil {
-		return "", fmt.Errorf("VMM temp dir: %w", err)
+		return "", fmt.Errorf("the temp dir for Spark cannot be used: %w", err)
 	}
 	return dir, nil
 }

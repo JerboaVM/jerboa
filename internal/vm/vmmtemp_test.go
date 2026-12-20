@@ -79,6 +79,7 @@ func TestVMMTempDirRefusesWhatIsNotPrivate(t *testing.T) {
 	require.NoError(t, os.Symlink(target, filepath.Join(runDir, "spark")))
 	_, err := vmmTempDir()
 	require.Error(t, err)
+	assertNamesSparksDir(t, err, filepath.Join(runDir, "spark"))
 
 	require.NoError(t, os.Remove(filepath.Join(runDir, "spark")))
 	require.NoError(t, os.Mkdir(filepath.Join(runDir, "spark"), 0o755))
@@ -88,6 +89,33 @@ func TestVMMTempDirRefusesWhatIsNotPrivate(t *testing.T) {
 	fi, err := os.Stat(dir)
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o700), fi.Mode().Perm(), "a wide VMM temp dir is narrowed")
+}
+
+// v0.1.4: an error about <runtime-dir>/spark said "runtime dir", as if the
+// runtime directory itself were wrong. It names Spark's directory.
+func TestVMMTempDirErrorsNameSparksDir(t *testing.T) {
+	base := isolateRuntimeDir(t)
+	runDir := filepath.Join(base, "run")
+	require.NoError(t, SetRuntimeDir(runDir))
+	spark := filepath.Join(runDir, "spark")
+	require.NoError(t, os.WriteFile(spark, nil, 0o600))
+	_, err := vmmTempDir()
+	require.Error(t, err)
+	assertNamesSparksDir(t, err, spark)
+
+	// The check itself names the directory it was given, whatever it is.
+	missing := filepath.Join(base, "missing", "spark")
+	err = checkPrivateDir(missing)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), missing)
+	assert.NotContains(t, err.Error(), "runtime dir")
+}
+
+func assertNamesSparksDir(t *testing.T, err error, dir string) {
+	t.Helper()
+	assert.Contains(t, err.Error(), "temp dir for Spark", "the error does not say the directory is Spark's")
+	assert.Contains(t, err.Error(), dir)
+	assert.NotContains(t, err.Error(), "runtime dir", "the error blames the runtime dir: %v", err)
 }
 
 func TestWithTempDirReplacesEveryTempVariable(t *testing.T) {
