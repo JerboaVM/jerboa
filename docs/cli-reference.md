@@ -300,6 +300,12 @@ guest-side sync.
 down, with or without `--force` and on every platform: a `jerboa rm` right
 after it succeeds.
 
+A VM started with `run --rm` is removed when it stops, and `stop` returns once
+it has been removed, so a `jerboa run --rm --name <same name>` right after it
+succeeds. `stop` waits at most 10 seconds for the removal (a `run --attach
+--rm` client still collecting the result can hold it); past that it returns
+with the VM `stopped`, and the VM is removed as soon as nothing holds it.
+
 Flag:
 
 - `--force`: immediate kill
@@ -583,9 +589,14 @@ longer, with free room for the program to write into (at least 64 MiB), but
 that room is not stored; `--output json` gives both, `stored_size` and
 `disk_size`. `jerboa build` prints the same size.
 
-### `jerboa rmi <ref>`
+### `jerboa rmi <ref>...`
 
-Remove an image from the daemon store. Refused with an error if any VM (running
+Remove images from the daemon store, printing each one removed. As with
+`rm`, one that fails does not stop the others: each failure is printed on its
+own line, and the command fails (`rmi: 1 of 3 images failed`, exit status 1)
+when any did. With one image, its error is the command's.
+
+Each image is refused with an error if any VM (running
 or stopped) still uses what would be removed: the tag it was run by, or the
 disk when no other tag keeps it; remove those VMs first. Removing another tag
 of the same disk is allowed. This mirrors `docker rmi` and prevents leaving a

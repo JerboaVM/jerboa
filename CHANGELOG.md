@@ -48,6 +48,28 @@ upgraded in place: their history is in the git history of this file.
   only once every VM it stopped is recorded stopped (and a `--rm` VM is
   removed), and a daemon that starts removes the temporary files that
   interrupted writes left in its VM records.
+### Added
+
+- **`jerboa rmi` takes several images,** as `rm`, `network rm` and
+  `volume rm` do: one that fails does not stop the others, each failure is
+  printed on its own line, and the command fails when any did.
+- **Compose accepts `environment:` as a mapping** (`PORT: 8080`), as Docker
+  Compose does, with string, number, boolean and null values, and
+  `depends_on:` in its long form (`db: {condition: service_started}`). A
+  variable without a value is left unset: the host's environment is not
+  passed to compose services.
+
+### Fixed
+
+- **A compose field of the wrong type is named in the error.** A service's
+  `environment:` written as a mapping failed with `decode service networks:
+  … cannot unmarshal !!map into []string`, blaming `networks`; a decoding
+  error now names the field (`service field "ports": …`).
+- **Docs:** the PostgreSQL recipe in Getting Started pulls `jerboa/postgres`
+  and sets `POSTGRES_PASSWORD`, as the image's README does, instead of
+  running a local `postgresql` image that does not exist; `jerboa stop` says
+  that it returns once a `--rm` VM has been removed, waiting at most 10
+  seconds.
 
 ## [0.1.4] - 2026-12-20
 

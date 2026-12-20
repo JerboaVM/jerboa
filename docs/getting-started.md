@@ -604,14 +604,25 @@ jerboa volume inspect data
 ```
 
 A fresh volume is empty — mounting it over a path that has baked data (e.g. a
-pre-initialized database) shadows that data. Create and seed in one step:
+pre-initialized database) shadows that data. Create and seed in one step, with
+the package of the same version as the image (here the official
+`jerboa/postgres`, PostgreSQL 19.0):
 
 ```bash
-jerboa volume create pgdata --size 1G \
-  --seed-pkg postgresql:18.7 --pkg-source jerboa --src /var/lib/postgresql/data
+jerboa pull jerboa/postgres
+jerboa volume create pgdata --size 2G \
+  --seed-pkg postgresql:19.0 --pkg-source jerboa --src /var/lib/postgresql/data
 jerboa network create pgnet
-jerboa run postgresql -v pgdata:/var/lib/postgresql/data --network pgnet -p 127.0.0.1:5432:5432
+echo 'POSTGRES_PASSWORD=change-me' > postgres.env
+jerboa run -d --name pg jerboa/postgres --network pgnet -p 127.0.0.1:5432:5432 \
+  -v pgdata:/var/lib/postgresql/data --env-file postgres.env
+psql -h 127.0.0.1 -U postgres     # password: POSTGRES_PASSWORD
 ```
+
+`POSTGRES_PASSWORD` (and `POSTGRES_USER`, `POSTGRES_DB`) apply once, on the
+first run on the volume, as in the official Docker image; the image's
+[README](https://github.com/AitorConS/jerboa-images/tree/main/images/postgres)
+has the details.
 
 See [Build Concepts → Volumes And Seeding]({% link build-concepts.md %}#volumes-and-seeding) for
 why seeding is needed.
