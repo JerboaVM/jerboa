@@ -242,6 +242,12 @@ type LogsResponse struct {
 	// follower uses it to tell new output once the buffer is full. Daemons
 	// before v0.1.5 leave it out.
 	Start int64 `json:"start,omitempty"`
+	// Run names what Start counts in. Two answers with the same Run count
+	// alike, also across a restart of the daemon, which goes on with the
+	// count of the daemon before it while the VM runs on: what follows the
+	// end of what was printed is new, and nothing else is. An answer without
+	// one, or with another, counts anew. Daemons before v0.1.5 leave it out.
+	Run string `json:"run,omitempty"`
 }
 
 // IDParams carries a single VM identifier.

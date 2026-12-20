@@ -284,6 +284,10 @@ type safeBuffer struct {
 	// dropped counts the bytes discarded so far: where buf starts in all
 	// that was written.
 	dropped int64
+	// run names the numbering dropped belongs to: the run of the VM's
+	// console it was given with (startRun), which a daemon that takes the
+	// VM over goes on with. Empty when none was.
+	run string
 }
 
 // logLineCutMax bounds how far past what it must discard safeBuffer looks
@@ -365,11 +369,36 @@ func (b *safeBuffer) Bytes() []byte {
 // Tail returns a copy of what is retained and where it starts in all that
 // was written.
 func (b *safeBuffer) Tail() (int64, []byte) {
+	_, start, cp := b.RunTail()
+	return start, cp
+}
+
+// RunTail is Tail with the run its start counts in.
+func (b *safeBuffer) RunTail() (string, int64, []byte) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	cp := make([]byte, len(b.buf))
 	copy(cp, b.buf)
-	return b.dropped, cp
+	return b.run, b.dropped, cp
+}
+
+// End returns where the end of what is retained is in all that was written.
+func (b *safeBuffer) End() int64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.dropped + int64(len(b.buf))
+}
+
+// startRun names run the count of what is written, and makes it go on from
+// start when nothing was written yet: what the buffer holds already was
+// counted from where it was.
+func (b *safeBuffer) startRun(run string, start int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.run = run
+	if len(b.buf) == 0 && b.dropped == 0 {
+		b.dropped = start
+	}
 }
 
 // RuntimeStats holds runtime resource usage for a VM.
@@ -502,10 +531,12 @@ func (v *VM) Logs() []byte {
 	return v.logBuf.Bytes()
 }
 
-// LogsTail is Logs with where they start in all the console output the
-// daemon captured for v: what its log buffer has dropped from their front.
-func (v *VM) LogsTail() (int64, []byte) {
-	return v.logBuf.Tail()
+// LogsTail is Logs with where they start in all the console output
+// captured for v (what its log buffer has dropped from their front), and the
+// run that count belongs to: one that goes on across daemon restarts while
+// the VM's VMM runs, empty when the log has none.
+func (v *VM) LogsTail() (string, int64, []byte) {
+	return v.logBuf.RunTail()
 }
 
 // AttachReader returns a reader that streams QEMU serial console output.

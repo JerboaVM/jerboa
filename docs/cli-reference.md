@@ -250,6 +250,19 @@ bytes`, which the next daemon then shows. With Spark 0.3.0, and on Windows,
 nothing bounds it while no daemon runs, so a guest that prints without pause
 makes it grow until the daemon is started again.
 
+`--follow` outlives a restart of the daemon (`jerboa daemon restart`,
+`systemctl restart jerboad`, or a daemon that was killed and started again):
+it waits up to 60 seconds for the daemon to answer again and goes on where it
+was, printing what the guest printed while no daemon ran, the note of the
+restart and what follows, without printing again what it already printed or
+leaving anything out (unless the guest printed more than the daemon keeps
+while none ran: then it goes on with the oldest the daemon still has). A VM
+the new daemon no longer knows (one started with `--rm` that ended meanwhile),
+or a daemon that does not answer within 60 seconds, ends `--follow` with an
+error that says so. For a VM started by a daemon before Jerboa 0.1.5,
+`--follow` finds where it was by what it printed last, which can miss or
+repeat lines when they are all the same.
+
 When the program ends because the VM was stopped (`jerboa stop`, with or
 without `--force`), the console ends with `[jerboa] stopped on request`. The
 status the program ended with is then the stop's signal (`jk: exit 143` for a
