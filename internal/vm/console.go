@@ -51,6 +51,7 @@ var (
 	consolePollMax        = 100 * time.Millisecond
 	consoleReadSize       = 32 << 10
 	consoleLockWait       = 5 * time.Second
+	consoleNoteWait       = 2 * time.Second
 )
 
 // consoleLaunch is a console file opened for a VMM about to be launched.
@@ -104,6 +105,12 @@ func (c *consoleLaunch) launched(v *VM, out io.Writer) {
 // log at once, then note, then what the VMM goes on writing. False when it
 // has none (a VMM launched by a version that piped its console to the
 // daemon).
+//
+// The note goes between two lines of the guest's: when the guest was in the
+// middle of one, it follows the end of that line, once the guest prints it.
+// A guest that leaves the line unfinished for consoleNoteWait (a prompt, or
+// one that went quiet) gets the note on a line of its own after what it
+// printed so far, and the rest of its line after the note.
 func adoptConsole(v *VM, note string) bool {
 	r, offset, ok := openConsoleTail(v.ID)
 	if !ok {
@@ -111,12 +118,11 @@ func adoptConsole(v *VM, note string) bool {
 	}
 	t := newConsoleTail(v.ID, r, consolePath(v.ID), offset, &v.logBuf)
 	t.drain(make([]byte, consoleReadSize))
-	if note != "" && t.last != 0 && t.last != '\n' {
-		// The guest was in the middle of a line: the note is a line of
-		// its own, not the end of the guest's.
-		note = "\n" + note
+	if t.last == 0 || t.last == '\n' {
+		_, _ = io.WriteString(&v.logBuf, note)
+	} else if note != "" {
+		t.note, t.noteBy = note, time.Now().Add(consoleNoteWait)
 	}
-	_, _ = io.WriteString(&v.logBuf, note)
 	v.setConsole(t)
 	go t.run()
 	return true
@@ -207,6 +213,11 @@ type consoleTail struct {
 	offset int64 // what has been read of the file
 	last   byte  // the last byte copied, 0 before any
 	out    io.Writer
+	// note waits for the end of the guest's line to be written after it,
+	// until noteBy (adoptConsole). Only run's goroutine touches them once
+	// it has started.
+	note   string
+	noteBy time.Time
 	stop   chan struct{}
 	done   chan struct{}
 	once   sync.Once
@@ -227,11 +238,17 @@ func (t *consoleTail) run() {
 		} else {
 			wait = min(2*wait, consolePollMax)
 		}
+		if t.note != "" && !time.Now().Before(t.noteBy) {
+			t.writeNote()
+		}
 		t.trim()
 		select {
 		case <-t.stop:
 			// The VMM has exited: everything it wrote is in the file.
 			t.drain(buf)
+			if t.note != "" {
+				t.writeNote()
+			}
 			return
 		case <-time.After(wait):
 		}
@@ -256,8 +273,7 @@ func (t *consoleTail) drain(buf []byte) int64 {
 	for {
 		n, err := t.f.Read(buf)
 		if n > 0 {
-			// The log and the attach pipe never block and never fail.
-			_, _ = t.out.Write(buf[:n])
+			t.copyOut(buf[:n])
 			t.last = buf[n-1]
 			t.offset += int64(n)
 			total += int64(n)
@@ -269,6 +285,34 @@ func (t *consoleTail) drain(buf []byte) int64 {
 			return total
 		}
 	}
+}
+
+// copyOut writes p, read from the file, to out, and a waiting note after
+// the first line break in it.
+func (t *consoleTail) copyOut(p []byte) {
+	if t.note != "" {
+		if i := bytes.IndexByte(p, '\n'); i >= 0 {
+			// The log and the attach pipe never block and never fail.
+			_, _ = t.out.Write(p[:i+1])
+			_, _ = io.WriteString(t.out, t.note)
+			t.note = ""
+			p = p[i+1:]
+		}
+	}
+	if len(p) > 0 {
+		_, _ = t.out.Write(p)
+	}
+}
+
+// writeNote writes the waiting note on a line of its own, the line the
+// guest left unfinished cut before it.
+func (t *consoleTail) writeNote() {
+	note := t.note
+	if t.last != '\n' {
+		note = "\n" + note
+	}
+	_, _ = io.WriteString(t.out, note)
+	t.note = ""
 }
 
 // trim empties the file once it is all read and holds more than

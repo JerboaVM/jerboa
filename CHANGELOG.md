@@ -21,6 +21,23 @@ upgraded in place: their history is in the git history of this file.
 
 ### Fixed
 
+- **`jerboa logs` starts at a line once a VM has printed more than 4 MiB.**
+  The daemon dropped its oldest console output by bytes, so the log of a
+  VM past 4 MiB began with the end of a line (after a daemon restart too,
+  as soon as the guest printed a little more). It now drops whole lines; a
+  line longer than 32 KiB can still be cut.
+- **`jerboa logs -f` goes on printing once the 4 MiB are full.** It stopped
+  showing new output of a VM that had printed more than the daemon keeps.
+  When the daemon restarts, it goes on after what it already printed
+  instead of printing the whole log again.
+- **The note of a daemon restart no longer splits a line of the guest's.**
+  `[jerboa] the daemon restarted at … and took over this running VM` waits
+  for the end of the line the guest was printing (2 seconds at most) instead
+  of cutting it in two.
+- **An error about Spark's temporary directory names it.** With a runtime
+  directory (the Linux service), a problem with `<runtime-dir>/spark` was
+  reported as one with the runtime directory; it now says `the temp dir for
+  Spark` and its path.
 - **A daemon that stops no longer leaves a VM recorded as `stopping`
   (macOS and Linux).** `jerboa daemon stop`, a SIGTERM, quitting Jerboa
   Desktop or `systemctl stop jerboad` could exit while it was still writing
