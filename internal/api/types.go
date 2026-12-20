@@ -237,6 +237,11 @@ type VMDetail struct {
 type LogsResponse struct {
 	ID   string `json:"id"`
 	Logs string `json:"logs"`
+	// Start is where Logs begins in all the output the daemon captured for
+	// the VM: how much its bounded buffer has dropped from the front. A
+	// follower uses it to tell new output once the buffer is full. Daemons
+	// before v0.1.5 leave it out.
+	Start int64 `json:"start,omitempty"`
 }
 
 // IDParams carries a single VM identifier.

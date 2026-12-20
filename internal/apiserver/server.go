@@ -1458,7 +1458,8 @@ func (s *Server) handleLogs(params json.RawMessage) (any, *api.RPCError) {
 	if err != nil {
 		return nil, &api.RPCError{Code: -32000, Message: err.Error()}
 	}
-	return api.LogsResponse{ID: v.ID, Logs: string(v.Logs())}, nil
+	start, logs := v.LogsTail()
+	return api.LogsResponse{ID: v.ID, Logs: string(logs), Start: start}, nil
 }
 
 func (s *Server) handleDaemonVersion() (any, *api.RPCError) {
