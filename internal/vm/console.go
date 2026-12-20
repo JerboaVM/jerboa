@@ -211,8 +211,11 @@ type consoleTail struct {
 	f      *os.File
 	path   string
 	offset int64 // what has been read of the file
-	last   byte  // the last byte copied, 0 before any
-	out    io.Writer
+	// max is consoleFileMax when the tail was made: a tail reads only its
+	// own copy, so a test that lowers the limit races no other VM's tail.
+	max  int64
+	last byte // the last byte copied, 0 before any
+	out  io.Writer
 	// note waits for the end of the guest's line to be written after it,
 	// until noteBy (adoptConsole). Only run's goroutine touches them once
 	// it has started.
@@ -224,7 +227,7 @@ type consoleTail struct {
 }
 
 func newConsoleTail(vmID string, f *os.File, path string, offset int64, out io.Writer) *consoleTail {
-	return &consoleTail{vmID: vmID, f: f, path: path, offset: offset, out: out, stop: make(chan struct{}), done: make(chan struct{})}
+	return &consoleTail{vmID: vmID, f: f, path: path, offset: offset, max: consoleFileMax, out: out, stop: make(chan struct{}), done: make(chan struct{})}
 }
 
 func (t *consoleTail) run() {
@@ -320,7 +323,7 @@ func (t *consoleTail) writeNote() {
 // truncation is lost: a guest that never pauses its output can lose a
 // little of it at that point, once per consoleFileMax bytes.
 func (t *consoleTail) trim() {
-	if t.offset < consoleFileMax {
+	if t.offset < t.max {
 		return
 	}
 	fi, err := t.f.Stat()
