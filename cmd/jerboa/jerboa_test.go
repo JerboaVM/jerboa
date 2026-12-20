@@ -311,6 +311,30 @@ func TestRmi(t *testing.T) {
 	require.Contains(t, out, "hello:latest")
 }
 
+// rmi takes several images, as rm does: one that fails does not stop the
+// others, each failure has its own line, and the command fails.
+func TestRmi_SeveralImages(t *testing.T) {
+	storePath, _ := makeStore(t)
+	_, socketPath := startDaemonWithStore(t, storePath)
+
+	root := newRootCmd()
+	var out, errOut bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&errOut)
+	root.SetArgs([]string{"--host", socketPath, "--store", storePath, "rmi", "nosuch", "hello:latest"})
+	err := root.Execute()
+	require.EqualError(t, err, "rmi: 1 of 2 images failed")
+	require.Equal(t, "hello:latest\n", out.String())
+	require.Contains(t, errOut.String(), `Error: rmi nosuch: image "nosuch" not found`)
+
+	images := execRoot(t, socketPath, storePath, "images")
+	require.NotContains(t, images, "hello")
+
+	// One image keeps the single-image error and exit status.
+	msg := execRootExpectError(t, socketPath, storePath, "rmi", "nosuch")
+	require.Equal(t, `rmi: image "nosuch" not found`, msg)
+}
+
 // --- build error paths ---
 
 // execRootExpectError runs the command and returns the error string.
