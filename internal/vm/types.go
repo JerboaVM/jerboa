@@ -406,7 +406,8 @@ type VM struct {
 	cgroupMgr     *CgroupManager
 }
 
-// Done returns a channel that is closed when the VM reaches StateStopped.
+// Done returns a channel that is closed when the VM reaches StateStopped. A
+// VM whose process exited is recorded stopped before it is closed.
 // A restart or snapshot restore renews it under mu: read it there.
 func (v *VM) Done() <-chan struct{} {
 	v.mu.RLock()
@@ -540,6 +541,32 @@ func (v *VM) transition(to State) error {
 	if to == StateStopped {
 		close(v.done)
 	}
+	return nil
+}
+
+// stopAndRecord moves v to stopped as transition does, then runs record,
+// which persists the stopped VM, and only then closes done. Whoever waits on
+// Done (a stop, the daemon stopping its VMs before it exits, the removal of a
+// --rm VM) so finds the stopped state already on disk: a daemon that exits
+// once its VMs are done cannot cut the last record short and leave the VM
+// recorded as stopping. On an invalid edge nothing changes and record is not
+// run.
+func (v *VM) stopAndRecord(record func()) error {
+	v.mu.Lock()
+	if !slices.Contains(validTransitions[v.State], StateStopped) {
+		from := v.State
+		v.mu.Unlock()
+		return fmt.Errorf("%w %s → %s", ErrInvalidTransition, from, StateStopped)
+	}
+	from := v.State
+	v.State = StateStopped
+	// The done of this run: a restore that renews v.done once the VM is
+	// stopped leaves this one to be closed here.
+	done := v.done
+	v.mu.Unlock()
+	slog.Info("vm state transition", "vm_id", v.ID, "from", from, "to", StateStopped)
+	defer close(done)
+	record()
 	return nil
 }
 

@@ -19,6 +19,19 @@ upgraded in place: their history is in the git history of this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A daemon that stops no longer leaves a VM recorded as `stopping`
+  (macOS and Linux).** `jerboa daemon stop`, a SIGTERM, quitting Jerboa
+  Desktop or `systemctl stop jerboad` could exit while it was still writing
+  the stopped state of the last VM it stopped: that VM was left recorded as
+  `stopping`, with an empty `.state.json.tmp-*` file in its directory, and
+  the next daemon reported it as `stopped (daemon restart)`, as if a recovery
+  had stopped it, in `jerboa ps` and `jerboa inspect`. The daemon now exits
+  only once every VM it stopped is recorded stopped (and a `--rm` VM is
+  removed), and a daemon that starts removes the temporary files that
+  interrupted writes left in its VM records.
+
 ## [0.1.4] - 2026-12-20
 
 ### Changed

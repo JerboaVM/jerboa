@@ -4,7 +4,9 @@ package vm
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -98,8 +100,18 @@ func (s *FileStore) Restore() error {
 		if !e.IsDir() {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(s.root, e.Name(), "state.json"))
+		dir := filepath.Join(s.root, e.Name())
+		// A daemon that died in the middle of a record leaves its temporary
+		// file behind; nothing writes here until Restore returns.
+		if n, _ := durable.RemoveTemps(dir); n > 0 {
+			slog.Info("restore: removed interrupted writes", "id", e.Name(), "count", n)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "state.json"))
 		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) && os.Remove(dir) == nil {
+				// The first record of a VM was cut short: nothing is left of it.
+				continue
+			}
 			slog.Warn("restore: skip vm", "id", e.Name(), "err", err)
 			continue
 		}
