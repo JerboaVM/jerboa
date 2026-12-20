@@ -6,9 +6,20 @@
 # networks are a switch in user space.
 #
 # Usage: scripts/upgrade/make-fixture-docker.sh v0.1.0
+#        scripts/upgrade/make-fixture-docker.sh v0.1.5 /path/to/release-candidate
+#
+# With a second argument it records that release candidate (the
+# release-candidate artifact of its run, see make-fixture.py --candidate)
+# instead of the published release, mounted read-only into the container.
 set -euo pipefail
 version="${1:?released version, e.g. v0.1.0}"
+candidate="${2:-}"
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
+extra=()
+if [ -n "${candidate}" ]; then
+	[ -d "${candidate}" ] || { echo "error: ${candidate} is not a directory" >&2; exit 1; }
+	extra=(-v "$(cd "${candidate}" && pwd -P):/candidate:ro")
+fi
 [ -c /dev/kvm ] || { echo "error: /dev/kvm is missing: record the fixture on a Linux host with KVM" >&2; exit 1; }
 image=jerboa-upgrade-fixture
 # No bubblewrap: an unprivileged container cannot create its namespaces, and
@@ -22,5 +33,6 @@ DOCKERFILE
 # As the invoking user, so the fixture it writes into the checkout is theirs,
 # with the group that owns /dev/kvm.
 docker run --rm --device /dev/kvm --group-add "$(stat -c %g /dev/kvm)" --user "$(id -u):$(id -g)" \
-	-v "${repo}:/repo:ro" -v "${repo}/internal/upgradetest/testdata:/out" \
-	"${image}" python3 /repo/scripts/upgrade/make-fixture.py --version "${version}" --out /out
+	-v "${repo}:/repo:ro" -v "${repo}/internal/upgradetest/testdata:/out" ${extra[@]+"${extra[@]}"} \
+	"${image}" python3 /repo/scripts/upgrade/make-fixture.py --version "${version}" --out /out \
+	${candidate:+--candidate /candidate}

@@ -3,8 +3,10 @@
 package vm
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,11 +101,32 @@ func TestStatsCollector_LinuxCountsTheVMMGrandchild(t *testing.T) {
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
 	s := newTreeStatsCollector(cmd.Process.Pid, &VM{ID: "tree", State: StateRunning}).(*treeStats)
 	s.tree = true // the test's root is not a Spark supervisor
+	// Wait for the tree to settle: until tail runs and its memory shows. A
+	// process reads 0 RSS in /proc from its fork until it has faulted a
+	// batch of pages after each exec (the counters are per CPU and /proc
+	// reads only their flushed total), so a child seen earlier, between fork
+	// and exec, would add nothing yet and the tree would read as the root
+	// alone.
 	var usages []hostUsage
 	require.Eventually(t, func() bool {
 		var err error
 		usages, err = s.readUsages()
-		return err == nil && len(usages) >= 2
+		if err != nil {
+			return false
+		}
+		for _, u := range usages[1:] {
+			// The name and the memory from one read: a child read as sh
+			// with memory may be tail with none a moment later.
+			data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", u.pid))
+			if err != nil {
+				continue
+			}
+			now, err := parseProcStat(u.pid, data)
+			if err == nil && strings.Contains(string(data), " (tail) ") && now.rss > 0 {
+				return true
+			}
+		}
+		return false
 	}, 5*time.Second, 20*time.Millisecond, "the grandchild must be found")
 	root := usages[0]
 	first := s.Collect()
