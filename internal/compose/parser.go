@@ -61,6 +61,12 @@ func validate(f File) error {
 				return fmt.Errorf("compose: service %q depends_on unknown service %q", name, dep)
 			}
 		}
+		for _, kv := range svc.Environment {
+			key, _, _ := strings.Cut(kv, "=")
+			if err := naming.CheckEnvName(key); err != nil {
+				return fmt.Errorf("compose: service %q environment: %w", name, err)
+			}
+		}
 		if len(svc.Networks) > 1 {
 			return fmt.Errorf("compose: service %q supports only one network interface", name)
 		}

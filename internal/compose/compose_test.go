@@ -491,3 +491,106 @@ networks:
 	require.Equal(t, "172.25.0.10", f.Services["backend"].IP)
 	require.Equal(t, "172.25.0.0/24", f.Networks["app"].Subnet)
 }
+
+// Docker Compose writes environment either as a list of NAME=VALUE or as a
+// mapping; both must give the service the same variables.
+func TestParse_EnvironmentMapping(t *testing.T) {
+	f, err := compose.Parse([]byte(`services:
+  app:
+    image: sample
+    environment:
+      LISTEN: "1"
+      PORT: 8080
+      RATIO: 1.5
+      DEBUG: true
+      QUIET: false
+      EMPTY: ""
+      UNSET:
+      URL: http://x/?a=b
+`))
+	require.NoError(t, err)
+	require.Equal(t, []string{
+		"LISTEN=1", "PORT=8080", "RATIO=1.5", "DEBUG=true", "QUIET=false",
+		"EMPTY=", "URL=http://x/?a=b",
+	}, f.Services["app"].Environment)
+}
+
+func TestParse_EnvironmentListStillWorks(t *testing.T) {
+	f, err := compose.Parse([]byte(`services:
+  app:
+    image: sample
+    environment:
+      - PORT=8080
+      - UNSET
+`))
+	require.NoError(t, err)
+	require.Equal(t, []string{"PORT=8080"}, f.Services["app"].Environment)
+}
+
+func TestParse_EnvironmentMappingRejectsNestedValues(t *testing.T) {
+	_, err := compose.Parse([]byte(`services:
+  app:
+    image: sample
+    environment:
+      PORT: [1, 2]
+`))
+	require.ErrorContains(t, err, "environment")
+	require.ErrorContains(t, err, "PORT")
+	require.NotContains(t, err.Error(), "networks")
+}
+
+func TestParse_EnvironmentInvalidName(t *testing.T) {
+	_, err := compose.Parse([]byte(`services:
+  app:
+    image: sample
+    environment:
+      "BAD NAME": x
+`))
+	require.ErrorContains(t, err, `service "app" environment`)
+}
+
+// A decoding error names the field that is wrong, not one the decoder
+// happened to be wrapped in.
+func TestParse_DecodeErrorNamesTheField(t *testing.T) {
+	for field, yaml := range map[string]string{
+		"ports":   "    ports: {a: b}\n",
+		"volumes": "    volumes: 3\n",
+		"cpus":    "    cpus: many\n",
+	} {
+		_, err := compose.Parse([]byte("services:\n  app:\n    image: sample\n" + yaml))
+		require.Error(t, err, field)
+		require.Contains(t, err.Error(), `"`+field+`"`, field)
+		require.NotContains(t, err.Error(), "networks", field)
+	}
+}
+
+func TestParse_DependsOnMapping(t *testing.T) {
+	f, err := compose.Parse([]byte(`services:
+  db:
+    image: db
+  cache:
+    image: cache
+  app:
+    image: sample
+    depends_on:
+      db:
+        condition: service_started
+      cache: {}
+`))
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"db", "cache"}, f.Services["app"].DependsOn)
+}
+
+func TestParse_DependsOnUnsupportedCondition(t *testing.T) {
+	_, err := compose.Parse([]byte(`services:
+  db:
+    image: db
+  app:
+    image: sample
+    depends_on:
+      db:
+        condition: service_completed_successfully
+`))
+	require.ErrorContains(t, err, "depends_on")
+	require.ErrorContains(t, err, "service_completed_successfully")
+}
