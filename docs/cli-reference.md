@@ -229,13 +229,17 @@ of the cause and the fix is printed after the logs. The same detection runs on
 `jerboa run --attach` output. See
 [Troubleshooting]({% link troubleshooting.md %}) for the full catalogue.
 
-The daemon keeps the last 4 MiB of each VM's console. Spark writes the
+The daemon keeps the last 4 MiB of each VM's console, from the start of a
+line (a line longer than 32 KiB can still be cut). `--follow` shows what the
+guest prints after that too, once the 4 MiB are full. Spark writes the
 console to a file in the daemon's private runtime directory, which the daemon
 follows, so a VM that keeps running while the daemon restarts keeps its
 console: the new daemon shows what the file holds (up to the last 4 MiB,
 from the start of a line, including what the guest printed while no daemon
 ran), a line of its own saying when it took the VM over, and what the guest
-prints afterwards. A VM that ended while
+prints afterwards. When the guest was in the middle of a line, that line is
+finished first; one it leaves unfinished for 2 seconds is cut before the
+note. A VM that ended while
 no daemon ran shows what it printed last. VMs started by Jerboa 0.1.2 or
 earlier sent their console to the daemon that started them: after a restart
 `jerboa logs` says their console is not available. The daemon keeps that file

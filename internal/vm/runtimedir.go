@@ -154,11 +154,12 @@ func SetRuntimeDir(dir string) error {
 }
 
 // checkPrivateDir reports an error unless dir is a real directory owned by
-// this user and closed to others.
+// this user and closed to others. Its errors name dir, not what it is for:
+// the caller says that.
 func checkPrivateDir(dir string) error {
 	fi, err := os.Lstat(dir)
 	if err != nil {
-		return fmt.Errorf("stat runtime dir: %w", err)
+		return fmt.Errorf("check private dir: %w", err)
 	}
 	if !fi.IsDir() {
 		return fmt.Errorf("%s is not a directory", dir)
@@ -168,7 +169,7 @@ func checkPrivateDir(dir string) error {
 	}
 	if fi.Mode().Perm()&0o077 != 0 {
 		if err := os.Chmod(dir, 0o700); err != nil {
-			return fmt.Errorf("restrict runtime dir: %w", err)
+			return fmt.Errorf("restrict %s to its owner: %w", dir, err)
 		}
 	}
 	return nil

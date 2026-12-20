@@ -314,7 +314,10 @@ func TestFaults_LogBufferStaysBoundedUnderAFlood(t *testing.T) {
 		require.Equal(t, 12, n, "a short write would make the hypervisor's output pipe stall")
 	}
 	got := b.Bytes()
-	assert.Len(t, got, 1024)
+	// What is dropped ends at a line break: the 1024 bytes kept are cut to
+	// whole lines of 12 bytes.
+	assert.Len(t, got, 1020)
+	assert.True(t, bytes.HasPrefix(got, []byte("line ")), "the log starts in the middle of a line")
 	assert.True(t, bytes.HasSuffix(got, []byte("line 004999\n")), "the newest output must be what is kept")
 	assert.NotContains(t, string(got), "line 000000")
 

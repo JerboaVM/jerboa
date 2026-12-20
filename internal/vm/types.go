@@ -3,6 +3,7 @@
 package vm
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -273,11 +274,22 @@ func SetVMLogMaxBytes(n int64) {
 // safeBuffer is a concurrency-safe, write-only ring buffer used for VM log
 // capture. It retains only the most recent max bytes written; older bytes are
 // discarded so memory usage stays bounded regardless of guest output volume.
+// What it discards ends at a line break when there is one close enough
+// (logLineCutMax), so the log begins with a whole line rather than with the
+// end of one: the retained tail can then be a little shorter than max.
 type safeBuffer struct {
 	mu  sync.Mutex
 	buf []byte // retained tail, never longer than max
 	max int    // capacity in bytes; resolved lazily on first write
+	// dropped counts the bytes discarded so far: where buf starts in all
+	// that was written.
+	dropped int64
 }
+
+// logLineCutMax bounds how far past what it must discard safeBuffer looks
+// for the end of the line it cut: a longer line stays cut, and a guest that
+// prints no line breaks costs at most this much more per write.
+const logLineCutMax = 32 << 10
 
 func (b *safeBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
@@ -299,27 +311,65 @@ func (b *safeBuffer) Write(p []byte) (int, error) {
 		copy(grown, b.buf)
 		b.buf = grown
 	}
-	// If this chunk alone exceeds capacity, keep only its tail.
-	if n >= b.max {
-		b.buf = b.buf[:b.max]
-		copy(b.buf, p[n-b.max:])
-		return n, nil
-	}
-	// Drop the oldest bytes first so the append never exceeds the capped array.
-	if len(b.buf)+n > b.max {
-		overflow := len(b.buf) + n - b.max
-		b.buf = b.buf[:copy(b.buf, b.buf[overflow:])]
+	if total := len(b.buf) + n; total > b.max {
+		// Drop the oldest bytes of buf followed by p first, so that what is
+		// kept never exceeds the capped array.
+		drop := lineCut(b.buf, p, total-b.max)
+		b.dropped += int64(drop)
+		if drop >= len(b.buf) {
+			b.buf = append(b.buf[:0], p[drop-len(b.buf):]...)
+			return n, nil
+		}
+		b.buf = b.buf[:copy(b.buf, b.buf[drop:])]
 	}
 	b.buf = append(b.buf, p...)
 	return n, nil
 }
 
+// lineCut returns how many of the oldest bytes of a followed by b to drop,
+// at least drop: drop itself when a line break precedes that point, else up
+// to the end of the line it falls in, when that line ends within
+// logLineCutMax bytes and something follows it.
+func lineCut(a, b []byte, drop int) int {
+	at := func(i int) byte {
+		if i < len(a) {
+			return a[i]
+		}
+		return b[i-len(a)]
+	}
+	total := len(a) + len(b)
+	if drop == 0 || drop >= total || at(drop-1) == '\n' {
+		return drop
+	}
+	// The line break may end no later than the next-to-last byte: one that
+	// ends the data would leave nothing.
+	end := min(drop+logLineCutMax, total-1)
+	if drop < len(a) {
+		if i := bytes.IndexByte(a[drop:min(end, len(a))], '\n'); i >= 0 {
+			return drop + i + 1
+		}
+	}
+	if start := max(drop, len(a)); start < end {
+		if i := bytes.IndexByte(b[start-len(a):end-len(a)], '\n'); i >= 0 {
+			return start + i + 1
+		}
+	}
+	return drop
+}
+
 func (b *safeBuffer) Bytes() []byte {
+	_, cp := b.Tail()
+	return cp
+}
+
+// Tail returns a copy of what is retained and where it starts in all that
+// was written.
+func (b *safeBuffer) Tail() (int64, []byte) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	cp := make([]byte, len(b.buf))
 	copy(cp, b.buf)
-	return cp
+	return b.dropped, cp
 }
 
 // RuntimeStats holds runtime resource usage for a VM.
@@ -450,6 +500,12 @@ func (v *VM) GetState() State {
 // Logs returns a snapshot of captured QEMU serial console output.
 func (v *VM) Logs() []byte {
 	return v.logBuf.Bytes()
+}
+
+// LogsTail is Logs with where they start in all the console output the
+// daemon captured for v: what its log buffer has dropped from their front.
+func (v *VM) LogsTail() (int64, []byte) {
+	return v.logBuf.Tail()
 }
 
 // AttachReader returns a reader that streams QEMU serial console output.
