@@ -8,7 +8,7 @@ type File struct {
 	// Version must be "1".
 	Version string `yaml:"version"`
 	// Services maps service name to its definition.
-	Services map[string]Service `yaml:"services"`
+	Services ServiceMap `yaml:"services"`
 	// Networks maps network name to its definition.
 	Networks map[string]Network `yaml:"networks"`
 	// Volumes maps volume name to its configuration.

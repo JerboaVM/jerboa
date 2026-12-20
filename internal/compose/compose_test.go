@@ -594,3 +594,18 @@ func TestParse_DependsOnUnsupportedCondition(t *testing.T) {
 	require.ErrorContains(t, err, "depends_on")
 	require.ErrorContains(t, err, "service_completed_successfully")
 }
+
+// v0.1.5 rc1 (nit): a decoding error said `service field "ports"` without
+// saying which service; with several, the name is what tells.
+func TestParse_DecodeErrorNamesTheService(t *testing.T) {
+	for want, body := range map[string]string{
+		`service "api": field "ports"`:                          "  api:\n    image: a\n    ports: {a: b}\n",
+		`service "api": field "environment"`:                    "  api:\n    image: a\n    environment:\n      PORT: [1]\n",
+		`service "api": field "depends_on"`:                     "  api:\n    image: a\n    depends_on:\n      web: {condition: service_healthy}\n",
+		`service "api": not a mapping: yaml: unmarshal errors:`: "  api: 3\n",
+	} {
+		_, err := compose.Parse([]byte("services:\n  web:\n    image: w\n" + body))
+		require.Error(t, err, want)
+		require.Contains(t, err.Error(), want)
+	}
+}
