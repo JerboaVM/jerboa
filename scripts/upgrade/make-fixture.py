@@ -39,6 +39,7 @@ import re
 import secrets
 import shutil
 import signal
+import socket
 import stat
 import subprocess
 import sys
@@ -231,7 +232,15 @@ class Old:
         of this home are left, as systemd does to the rest of the unit's
         control group: the next version finds VMs recorded as running whose
         processes are gone.
+
+        A daemon whose VMs outlive it (keep_vms, 0.1.4 on macOS) stops them
+        on SIGTERM, as `jerboa daemon stop` does; an upgrade replaces it
+        with `daemon restart`, which asks it to leave them to the next
+        daemon. The recorder asks the same before the SIGTERM, so the VMs it
+        then kills are recorded as running, as with every earlier release.
         """
+        if self.rpc('Daemon.Version').get('keep_vms') == '1':
+            self.rpc('Daemon.Shutdown', {'keep_vms': True})
         self.daemon.send_signal(signal.SIGTERM)
         self.daemon.wait(timeout=60)
         self.daemon = None
@@ -246,9 +255,39 @@ class Old:
             time.sleep(0.2)
         raise SystemExit(f'VM processes survived SIGKILL: {self.vmm_processes()}')
 
+    def rpc(self, method, params=None):
+        """One JSON-RPC call to the daemon, on the unix socket of macOS.
+
+        On Linux the daemon wants the token's handshake, and its VMs do not
+        outlive it here (no --runtime-dir): an empty answer, as from a
+        daemon that does not know keep_vms.
+        """
+        if LINUX:
+            return {}
+        request = {'jsonrpc': '2.0', 'id': 1, 'method': method}
+        if params is not None:
+            request['params'] = params
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(30)
+            conn.connect(self.endpoint.removeprefix('unix://'))
+            conn.sendall(json.dumps(request).encode() + b'\n')
+            reply = conn.makefile('rb').readline()
+        answer = json.loads(reply)
+        if answer.get('error'):
+            raise SystemExit(f'{method} failed: {answer["error"]}')
+        return answer.get('result') or {}
+
     def vmm_processes(self):
-        out = subprocess.run(['pgrep', '-f', str(self.home / '.jerboa')], capture_output=True, text=True).stdout
-        return [int(pid) for pid in out.split() if int(pid) != os.getpid()]
+        """The VM processes of this recording: those that name the home, and
+        the release's Spark, whose command line names only the runtime
+        directory once it outlives the daemon (in its own process group since
+        0.1.4). The scenarios run one daemon at a time."""
+        pids = set()
+        for pattern in (str(self.home / '.jerboa'), str(self.bindir / 'spark')):
+            out = subprocess.run(['pgrep', '-f', pattern], capture_output=True, text=True).stdout
+            pids.update(int(pid) for pid in out.split())
+        pids.discard(os.getpid())
+        return sorted(pids)
 
     def run(self, *args, check=True, cwd=None, stdin=None):
         result = subprocess.run([str(self.bindir / 'jerboa'), *args], env=self.env, capture_output=True, text=True,
