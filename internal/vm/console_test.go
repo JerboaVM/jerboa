@@ -135,42 +135,83 @@ func TestConsoleTailEmptiesAFullFile(t *testing.T) {
 	assert.True(t, os.IsNotExist(err))
 }
 
-// A restarted daemon reads only the last part of a long console file, by
-// bytes, so the log of the VM it takes over began in the middle of a line;
-// and when the guest was in the middle of a line, the note of the restart
-// was glued to it. The log starts at the beginning of a line, has room for
-// the note, and the note is a line of its own.
+// The log of an adopted VM starts at a line, and the note of the restart
+// goes between two lines of the guest's: after the end of the line the guest
+// was in the middle of, once it prints it (v0.1.4 rc1 F-C: the note split
+// that line in two), or on a line of its own when the guest leaves it
+// unfinished, or ends, before it does.
 func TestFaults_AdoptedConsoleStartsAtALineAndNotesOnItsOwnLine(t *testing.T) {
 	vmLogMaxBytes.Store(4096)
 	t.Cleanup(func() { vmLogMaxBytes.Store(defaultVMLogMaxBytes) })
-	store := NewMemoryStore()
-	v, err := store.Create(Config{Name: "app", ImagePath: "a.img"})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.Remove(consolePath(v.ID)) })
-	var text strings.Builder
-	for i := range 100 {
-		fmt.Fprintf(&text, "line %03d %s\n", i, strings.Repeat("x", 60))
-	}
-	text.WriteString("half a line")
-	appendConsole(t, v.ID, text.String())
-	pid, _ := survivingHypervisor(t, v.ID)
-	v.mu.Lock()
-	v.State = StateRunning
-	v.mu.Unlock()
+	wait := consoleNoteWait
+	t.Cleanup(func() { consoleNoteWait = wait })
+	const note = "[jerboa] the daemon restarted at"
+	for name, tc := range map[string]struct {
+		noteWait time.Duration
+		rest     string // what the guest prints after the restart
+		want     string
+		kill     bool // the VMM ends with the note still waiting
+	}{
+		"guest ends its line": {noteWait: time.Minute, rest: " and its end\nnext\n", want: "half a line and its end\n" + note},
+		"guest leaves it":     {noteWait: 200 * time.Millisecond, want: "half a line\n" + note},
+		"guest ends":          {noteWait: time.Minute, kill: true, want: "half a line\n" + note},
+	} {
+		t.Run(name, func(t *testing.T) {
+			consoleNoteWait = tc.noteWait
+			store := NewMemoryStore()
+			v, err := store.Create(Config{Name: "app", ImagePath: "a.img"})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = os.Remove(consolePath(v.ID)) })
+			var text strings.Builder
+			for i := range 100 {
+				fmt.Fprintf(&text, "line %03d %s\n", i, strings.Repeat("x", 60))
+			}
+			text.WriteString("half a line")
+			appendConsole(t, v.ID, text.String())
+			pid, _ := survivingHypervisor(t, v.ID)
+			v.mu.Lock()
+			v.State = StateRunning
+			v.mu.Unlock()
+			stopped := false
+			defer func() {
+				if !stopped {
+					killPID(pid)
+					<-v.Done()
+				}
+			}()
 
-	require.False(t, recoverVM(store, v, pid))
-	logs := string(v.Logs())
-	require.True(t, strings.HasPrefix(logs, "line "), "the log starts in the middle of a line: %q", logs[:min(len(logs), 80)])
-	read, _, found := strings.Cut(logs, "half a line")
-	require.True(t, found, "the log lost the end of the console: %q", logs)
-	assert.True(t, strings.HasSuffix(text.String(), read+"half a line"), "the log is not the end of the console file")
-	assert.Contains(t, logs, "half a line\n[jerboa] the daemon restarted at", "the note is not on its own line")
+			require.False(t, recoverVM(store, v, pid))
+			logs := string(v.Logs())
+			require.True(t, strings.HasPrefix(logs, "line "), "the log starts in the middle of a line: %q", logs[:min(len(logs), 80)])
+			read, _, found := strings.Cut(logs, "half a line")
+			require.True(t, found, "the log lost the end of the console: %q", logs)
+			assert.True(t, strings.HasSuffix(text.String(), read+"half a line"), "the log is not the end of the console file")
+			if tc.noteWait == time.Minute {
+				assert.NotContains(t, logs, note, "the note did not wait for the end of the guest's line")
+			}
 
-	killPID(pid)
-	select {
-	case <-v.Done():
-	case <-time.After(30 * time.Second):
-		t.Fatal("the adopted VM did not stop")
+			if tc.rest != "" {
+				appendConsole(t, v.ID, tc.rest)
+			}
+			if tc.kill {
+				killPID(pid)
+				select {
+				case <-v.Done():
+				case <-time.After(30 * time.Second):
+					t.Fatal("the adopted VM did not stop")
+				}
+				stopped = true
+			}
+			require.Eventually(t, func() bool { return strings.Contains(string(v.Logs()), note) },
+				10*time.Second, 10*time.Millisecond, "the note never came")
+			logs = string(v.Logs())
+			assert.Contains(t, logs, tc.want, "the note is not between two lines of the guest's")
+			assert.Equal(t, 1, strings.Count(logs, note), "the note is in the log more than once")
+			if tc.rest != "" {
+				require.Eventually(t, func() bool { return strings.HasSuffix(string(v.Logs()), "\nnext\n") },
+					10*time.Second, 10*time.Millisecond, "what the guest printed after the line is lost")
+			}
+		})
 	}
 }
 
