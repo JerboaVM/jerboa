@@ -23,6 +23,9 @@ func FuzzParse(f *testing.F) {
 		"networks:\n  n:\n    external: true\n    subnet: 10.0.0.0/24\nservices:\n  a:\n    image: a\n",
 		"volumes:\n  v:\n    size: 9223372036854775807G\nservices:\n  a:\n    image: a\n",
 		"a: &a [*a]\n", "services:\n  web:\n    image: web\n    networks:\n      front: 7\n", "\x00", "{", "- - - -",
+		"services:\n  web:\n    image: web\n    environment: {A: 1, B: true, C: , D: \"x=y\"}\n",
+		"services:\n  web:\n    image: web\n    environment: [A=1, B]\n    depends_on: {db: {condition: service_started}}\n  db:\n    image: db\n",
+		"services:\n  web:\n    image: web\n    environment: {? [a] : b, C: {d: e}}\n",
 		"services:\n  web:\n    <<: {image: x}\n", "services:\n  web:\n    image: web\n    networks:\n      ? [a]\n      : b\n",
 	} {
 		f.Add([]byte(seed))
@@ -51,6 +54,11 @@ func FuzzParse(f *testing.F) {
 			for _, dep := range svc.DependsOn {
 				if _, ok := file.Services[dep]; !ok {
 					t.Fatalf("service %q depends on unknown %q", name, dep)
+				}
+			}
+			for _, kv := range svc.Environment {
+				if !strings.Contains(kv, "=") {
+					t.Fatalf("service %q keeps %q, a variable without a value", name, kv)
 				}
 			}
 			for _, vol := range svc.Volumes {

@@ -16,8 +16,8 @@ import (
 // store's "not found" of nothing.
 func TestRmiRefusesAnEmptyName(t *testing.T) {
 	e := afIsolate(t)
-	for _, name := range []string{"", " "} {
-		res := e.run("rmi", name)
+	for _, args := range [][]string{{""}, {" "}, {"web:latest", ""}} {
+		res := e.run(append([]string{"rmi"}, args...)...)
 		afCleanError(t, res.err, "rmi: the image name is empty")
 	}
 	require.Zero(t, e.dials.Load())
@@ -36,8 +36,7 @@ func TestEveryCommandChecksItsArgumentCount(t *testing.T) {
 		{[]string{"build"}, "accepts 1 arg(s), received 0"},
 		{[]string{"build", "a", "b"}, "accepts 1 arg(s), received 2"},
 		{[]string{"init", "a", "b"}, "accepts at most 1 arg(s), received 2"},
-		{[]string{"rmi"}, "accepts 1 arg(s), received 0"},
-		{[]string{"rmi", "a", "b"}, "accepts 1 arg(s), received 2"},
+		{[]string{"rmi"}, "requires at least 1 arg(s), only received 0"},
 		{[]string{"tag", "web:latest"}, "accepts 2 arg(s), received 1"},
 		{[]string{"tag", "a", "b", "c"}, "accepts 2 arg(s), received 3"},
 		{[]string{"push"}, "accepts 1 arg(s), received 0"},

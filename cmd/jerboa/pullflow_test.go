@@ -224,7 +224,7 @@ func TestArgumentCountErrorsExplainThemselves(t *testing.T) {
 		},
 		{
 			// No flag was given a value: there is no flag to blame.
-			args: []string{"rmi", "a", "b"},
+			args: []string{"logs", "a", "b"},
 			want: []string{`accepts 1 arg(s), received 2: "a", "b"`},
 			not:  []string{"a flag takes one value"},
 		},

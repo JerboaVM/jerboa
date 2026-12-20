@@ -99,12 +99,14 @@ func newImagesCmd(endpoint *string, outputFmt *string) *cobra.Command {
 
 func newRmiCmd(endpoint *string) *cobra.Command {
 	return &cobra.Command{
-		Use:   "rmi <ref>",
-		Short: "Remove a unikernel image from the daemon store",
-		Args:  cobra.ExactArgs(1),
+		Use:   "rmi <ref>...",
+		Short: "Remove one or more unikernel images from the daemon store",
+		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if strings.TrimSpace(args[0]) == "" {
-				return fmt.Errorf("rmi: the image name is empty: a shell variable that is not set?")
+			for _, ref := range args {
+				if strings.TrimSpace(ref) == "" {
+					return fmt.Errorf("rmi: the image name is empty: a shell variable that is not set?")
+				}
 			}
 			client, err := api.Dial(*endpoint)
 			if err != nil {
@@ -112,11 +114,13 @@ func newRmiCmd(endpoint *string) *cobra.Command {
 			}
 			defer func() { _ = client.Close() }()
 
-			if err := client.ImageRemove(cmd.Context(), args[0]); err != nil {
-				return fmt.Errorf("rmi: %w", err)
-			}
-			fmt.Fprintln(cmd.OutOrStdout(), args[0])
-			return nil
+			return eachNamed(cmd, "rmi", "images", args, func(ref string) error {
+				if err := client.ImageRemove(cmd.Context(), ref); err != nil {
+					return err
+				}
+				fmt.Fprintln(cmd.OutOrStdout(), termField(ref))
+				return nil
+			})
 		},
 	}
 }

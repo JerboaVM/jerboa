@@ -79,6 +79,29 @@ services is answered with all of them (see
 A network's `driver:` (`bridge` in many Docker Compose files) is accepted and
 ignored: every network is the daemon's own switch.
 
+As in Docker Compose, `environment` can also be a mapping, and `depends_on`
+can name its services as mapping keys:
+
+```yaml
+services:
+  api:
+    image: api:latest
+    depends_on:
+      db:
+        condition: service_started
+    environment:
+      PORT: 8080        # numbers and booleans are passed as written: PORT=8080
+      DEBUG: true
+      GREETING: ""      # set, and empty
+      TOKEN:            # no value: left unset
+```
+
+A variable named without a value (`TOKEN:` in a mapping, `- TOKEN` in a list)
+takes its value from the host in Docker Compose; Jerboa does not pass the
+host's environment to a compose service, so such a variable is left unset.
+`depends_on` starts services in order, which is Compose's `service_started`
+condition; other conditions are refused.
+
 A `health_check` is probed every 10 seconds with a 3-second timeout, and
 three failures in a row mark the service unhealthy. An HTTP check passes on
 any 2xx or 3xx status and does not follow redirects.
@@ -94,6 +117,7 @@ file the caller owns; see [`jerboa run`]({% link cli-reference.md %}#jerboa-run-
 - at least one service is required
 - every service must define `image`
 - `depends_on` targets must exist
+- `environment` names are letters, digits and `_`, not starting with a digit
 - referenced networks must exist in the top-level `networks` map
 - every named volume a service mounts must be declared in the top-level `volumes` map;
   a host folder (`./dir:/path[:ro]`, `/abs/dir:/path`) is not a volume and is not declared
