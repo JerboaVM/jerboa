@@ -117,6 +117,31 @@ publicar si no nombra ese candidate_run, el hash exacto de la app, la version y
 "result": "pass". No uses resultados de otra compilacion aunque tenga el mismo
 numero de version.
 
+5b. GRABAR LAS FIXTURES DE ACTUALIZACION CON EL CANDIDATO
+
+Antes de promocionar, graba las fixtures de esta version con el candidato, en
+el Mac y en Linux x86_64 con /dev/kvm, y pasa las pruebas que las restauran.
+Usa el directorio donde descargaste release-candidate en el paso 5.
+
+Mac (desde el checkout de Jerboa, con un TMPDIR corto y un HOME propio):
+  mkdir -p /tmp/jf/home /tmp/jf/tmp
+  HOME=/tmp/jf/home TMPDIR=/tmp/jf/tmp GOPATH=$(go env GOPATH) \
+    GOCACHE=$(go env GOCACHE) GOMODCACHE=$(go env GOMODCACHE) \
+    python3 scripts/upgrade/make-fixture.py --version vX.Y.Z \
+    --candidate /tmp/jerboa-candidate --out internal/upgradetest/testdata
+
+Linux x86_64 con KVM y Docker (copia alli el checkout y release-candidate):
+  scripts/upgrade/make-fixture-docker.sh vX.Y.Z RUTA_A_RELEASE_CANDIDATE
+
+El grabador comprueba las firmas del inventario y del manifiesto del candidato
+(que nombren esa version) y el SHA-256 de cada archivo que toma. Despues, en
+los dos sistemas:
+  go test -count=1 ./internal/upgradetest/... ./internal/release/... ./cmd/jerboad/...
+
+Sube las fixtures a main con una PR. Si la grabacion o las pruebas fallan, es
+un fallo del candidato: arreglalo, construye un candidato nuevo y repite la
+prueba de Mac y este paso. No promociones un candidato cuyas fixtures fallan.
+
 6. PUBLICAR
 
 Abre:

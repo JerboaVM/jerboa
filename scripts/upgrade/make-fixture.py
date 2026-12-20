@@ -3,7 +3,8 @@
 
 Downloads the jerboa, jerboad, Spark, Rust kernel and burrow of one released
 version of the 0.1 line, checks them against that release's signed manifest,
-drives them through a fixed scenario (images, tags, a signature, volumes,
+or takes them from a release candidate on disk (--candidate, before it is
+promoted), drives them through a fixed scenario (images, tags, a signature, volumes,
 networks, VMs in every resting state, a compose project, a registry login and
 a snapshot), stops the daemon the way an upgrade does and packs what is left
 of ~/.jerboa and the compose project. internal/upgradetest restores that
@@ -20,6 +21,19 @@ Apple Silicon):
 
     python3 scripts/upgrade/make-fixture.py --version v0.1.0 \
         --out internal/upgradetest/testdata
+
+To record a candidate before it is promoted, give the directory
+`gh run download <run> -n release-candidate` wrote (or the directory holding
+it as release-candidate/, as the Mac test of the candidate keeps it):
+
+    python3 scripts/upgrade/make-fixture.py --version v0.1.5 \
+        --candidate /path/to/release-candidate --out internal/upgradetest/testdata
+
+The recorder then checks the candidate's signed inventory and manifest (and
+that they name this version) and the SHA-256 of every file it takes against
+both, and copies the files from the candidate's payload instead of
+downloading them. Promotion publishes those same bytes under the same
+manifest components, so the fixture is the one the release would give.
 
 It needs go (the scenario builds a Go guest), zstd, curl, and minisign or the
 Go toolchain of this checkout to check the manifest's signature.
@@ -127,35 +141,106 @@ def fetch(url, path):
                     '--retry', '3', '--output', str(path), url], check=True)
 
 
-def verify_signature(manifest):
-    """Check the manifest's detached signature against the embedded release key."""
+def verify_signature(document, comment):
+    """Check a document's detached signature against the embedded release key,
+    and that it was signed for this purpose: its trusted comment (which the
+    signature covers) must match the regular expression `comment`."""
+    signature = Path(f'{document}.minisig')
     if shutil.which('minisign'):
         key = re.search(r'PublicKeyB64 = "([^"]+)"', (REPO / 'internal/release/config.go').read_text()).group(1)
-        subprocess.run(['minisign', '-Vm', str(manifest), '-x', f'{manifest}.minisig', '-P', key],
-                       check=True, stdout=subprocess.DEVNULL)
+        command = ['minisign', '-Vm', str(document), '-x', str(signature), '-P', key]
     else:
-        subprocess.run(['go', 'run', './cmd/jerboa-verify', str(manifest)], check=True, cwd=REPO)
+        command = ['go', 'run', './cmd/jerboa-verify', str(document)]
+    if subprocess.run(command, cwd=REPO, stdout=subprocess.DEVNULL).returncode != 0:
+        raise SystemExit(f'{document.name}: its signature by the release key does not verify')
+    trusted = [line.removeprefix('trusted comment: ') for line in signature.read_text().splitlines()
+               if line.startswith('trusted comment: ')]
+    if len(trusted) != 1 or not re.fullmatch(comment, trusted[0]):
+        raise SystemExit(f'{document.name} is signed for {trusted}, not for {comment!r}')
 
 
-def download_release(version, dest):
-    """Download what a release runs on this host and check it against its signed manifest.
+class Published:
+    """The release as published: its manifest and files, downloaded."""
+
+    def __init__(self, version):
+        self.version = version
+
+    def manifest(self, dest):
+        fetch(f'{BASE}/releases/{self.version}/manifest.json', dest)
+        fetch(f'{BASE}/releases/{self.version}/manifest.json.minisig', f'{dest}.minisig')
+        verify_signature(dest, re.escape(f'release:{self.version}'))
+
+    def get(self, asset, path):
+        fetch(asset['url'], path)
+
+
+class Candidate:
+    """A release candidate on disk, as the candidate run's release-candidate
+    artifact holds it: manifest.json (signed for the candidate channel),
+    inventory.json (signed for the run and version) and payload/, whose paths
+    are those of the manifest's URLs under BASE, which promotion publishes
+    unchanged."""
+
+    def __init__(self, version, directory):
+        self.version = version
+        directory = directory.resolve()
+        if not (directory / 'inventory.json').is_file() and (directory / 'release-candidate').is_dir():
+            directory = directory / 'release-candidate'
+        if not (directory / 'inventory.json').is_file():
+            raise SystemExit(f'{directory} is not a release candidate (no inventory.json)')
+        self.root, self.payload = directory, directory / 'payload'
+
+    def manifest(self, dest):
+        inventory = self.root / 'inventory.json'
+        verify_signature(inventory, rf'candidate:\d+ version:{re.escape(self.version)}')
+        self.inventory = json.loads(inventory.read_text())
+        if self.inventory.get('version') != self.version:
+            raise SystemExit(f'the candidate is of {self.inventory.get("version")}, not {self.version}')
+        source = self.root / 'manifest.json'
+        verify_signature(source, re.escape(f'candidate-manifest:{self.version}'))
+        shutil.copyfile(source, dest)
+        if {'sha256': sha256(dest), 'size': dest.stat().st_size} != self.inventory.get('manifest'):
+            raise SystemExit('the candidate manifest is not the one its inventory names')
+        if json.loads(dest.read_text()).get('channel') != 'candidate':
+            raise SystemExit('the candidate manifest is not of the candidate channel')
+        log(f'recording candidate run {self.inventory.get("run_id")} of {self.version} from {self.root}')
+
+    def get(self, asset, path):
+        if not asset['url'].startswith(BASE + '/'):
+            raise SystemExit(f'{asset["url"]} is not published under {BASE}')
+        key = asset['url'][len(BASE) + 1:]
+        if self.inventory['assets'].get(key) != {'sha256': asset['sha256'], 'size': asset['size']}:
+            raise SystemExit(f'{key} is not in the candidate inventory as the manifest names it')
+        source = self.payload / key
+        # Only a regular file of the payload: no symlink anywhere on the way.
+        for part in [source, *source.parents]:
+            if part == self.payload.parent:
+                break
+            if part.is_symlink():
+                raise SystemExit(f'{key} goes through a symlink in the candidate')
+        if not source.resolve().is_relative_to(self.payload) or not source.is_file():
+            raise SystemExit(f'{key} is missing from the candidate payload')
+        shutil.copyfile(source, path)
+
+
+def download_release(source, dest):
+    """Take what a release runs on this host and check it against its signed manifest.
 
     jerboa and jerboad are of the release; Spark, the Rust kernel and burrow
     are the ones it pinned (spark.lock and rust-kernel.lock of its commit),
     which its manifest names with their digests.
     """
+    version = source.version
     dest.mkdir(parents=True)
     manifest = dest / 'manifest.json'
-    fetch(f'{BASE}/releases/{version}/manifest.json', manifest)
-    fetch(f'{BASE}/releases/{version}/manifest.json.minisig', f'{manifest}.minisig')
-    verify_signature(manifest)
+    source.manifest(manifest)
     components = json.loads(manifest.read_text())['components']
     if 'spark' not in components:
         raise SystemExit(f'{version} is not of the 0.1 line (its manifest names no Spark): its fixture is not recorded any more')
     digests = {}
 
     def take(asset, name, mode):
-        fetch(asset['url'], dest / name)
+        source.get(asset, dest / name)
         digests[name] = sha256(dest / name)
         if digests[name] != asset['sha256']:
             raise SystemExit(f'{name} of {version} does not match its signed checksum')
@@ -510,10 +595,14 @@ def pack(out, version, meta):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--version', required=True, help='released version to record, e.g. v0.1.0')
+    parser.add_argument('--candidate', type=Path,
+                        help='record a release candidate from this directory (its release-candidate artifact) '
+                             'instead of the published release')
     parser.add_argument('--out', required=True, type=Path, help='fixture directory (internal/upgradetest/testdata)')
     args = parser.parse_args()
     if not re.fullmatch(r'v\d+\.\d+\.\d+', args.version):
         raise SystemExit('--version must be vMAJOR.MINOR.PATCH')
+    source = Candidate(args.version, args.candidate) if args.candidate else Published(args.version)
     # The platforms a release publishes jerboad for (Windows aside).
     if PLATFORM not in ('linux-amd64', 'darwin-arm64'):
         raise SystemExit('fixtures are recorded on Linux x86_64 or macOS Apple Silicon')
@@ -538,7 +627,7 @@ def main():
         work = ROOT / 'work'
         work.mkdir()
         bindir = work / 'release'
-        digests, runtime = download_release(args.version, bindir)
+        digests, runtime = download_release(source, bindir)
         daemon_args = ['--spark-bin', str(bindir / 'spark'), '--jerboa-kernel', str(bindir / 'jkernel'),
                        '--burrow', str(bindir / 'burrow')]
         for home in ('home', 'home-sqlite'):

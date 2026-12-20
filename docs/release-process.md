@@ -100,7 +100,8 @@ Two layers show that an installed machine survives the next release.
 **State compatibility, with the unit tests.** `internal/upgradetest/testdata`
 holds what released versions left on disk: `scripts/upgrade/make-fixture.py`
 runs the released `jerboa` and `jerboad` (downloaded and checked against that
-release's signed manifest) through a fixed scenario and packs their home
+release's signed manifest, or taken from the release candidate before it is
+promoted) through a fixed scenario and packs their home
 directories together with what that version reported about them. The tests in
 `internal/upgradetest`, `internal/release` and `cmd/jerboad` restore that state
 and require the current stores, daemon and CLI to show the same images, names,
@@ -109,17 +110,36 @@ also after a first start interrupted at every write, a half-finished migration
 and damaged files. A fixture is restored where it was recorded
 (`/var/tmp/jerboa-upgrade-fixture`), because the state names absolute paths.
 
-Record a fixture for every release, once it is published, on both
-platforms. The recorder downloads the release's `jerboa`, `jerboad`, Spark,
-Rust kernel and `burrow` and checks them against its signed manifest; it runs
-as an ordinary user and needs `go`, `zstd`, `curl`, and `minisign` or the Go
+Record a fixture for every release on both platforms, **from its candidate,
+before it is promoted** (step 8 of [Prepare a candidate](#prepare-a-candidate)):
+the recorder runs the version that will be published through everything a
+user leaves on disk, and in 0.1.4, recorded only after publication, it found
+a fault that had already shipped. Given `--candidate`, the recorder takes the
+candidate's `jerboa`, `jerboad`, Spark, Rust kernel and `burrow` from the
+payload of its `release-candidate` artifact: it verifies the signatures of the
+inventory (trusted comment `candidate:<run> version:<v>`) and of the manifest
+(`candidate-manifest:<v>`), that the inventory names that manifest, and the
+SHA-256 of every file against both. Promotion publishes those bytes under the
+same manifest components, so the fixture is the one the published release
+would give. Without `--candidate` it downloads a published release and checks
+it against its manifest signed `release:<v>`. It runs as an ordinary user and
+needs `go`, `zstd`, `curl` (for a published release), and `minisign` or the Go
 toolchain:
 
 ```sh
-scripts/upgrade/make-fixture-docker.sh v0.1.0      # Linux x86_64 with /dev/kvm, in a container
-python3 scripts/upgrade/make-fixture.py --version v0.1.0 \
-    --out internal/upgradetest/testdata             # Linux x86_64 with /dev/kvm, or macOS 26 on Apple Silicon
+# The candidate, as `gh run download <run> -n release-candidate -D <dir>` wrote it:
+scripts/upgrade/make-fixture-docker.sh v0.1.5 <dir>  # Linux x86_64 with /dev/kvm, in a container
+python3 scripts/upgrade/make-fixture.py --version v0.1.5 --candidate <dir> \
+    --out internal/upgradetest/testdata               # Linux x86_64 with /dev/kvm, or macOS 26 on Apple Silicon
+
+# A release already published:
+scripts/upgrade/make-fixture-docker.sh v0.1.0
+python3 scripts/upgrade/make-fixture.py --version v0.1.0 --out internal/upgradetest/testdata
 ```
+
+On macOS, give the recorder a short `TMPDIR` (Spark's sockets live there and a
+Unix socket path is limited to 104 bytes) and a `HOME` of its own; it never
+touches `~/.jerboa`, but the Go toolchain it runs writes its caches under `HOME`.
 
 The Linux fixture needs KVM, because Spark runs the guests: record it on the
 KVM runner's host or another Linux x86_64 machine with `/dev/kvm`, not in
@@ -197,6 +217,14 @@ before that is upgraded in place.
    (with its log and the record of the release, which links to the changelog
    entry instead of repeating the notes). Promotion reads it from there. A hosted
    Mac VM does not provide Hypervisor.framework.
+8. Record the upgrade fixtures of the version from the candidate, on macOS
+   and on Linux x86_64 with KVM (see [Upgrade tests](#upgrade-tests)), and
+   run the tests that restore them:
+   `go test -count=1 ./internal/upgradetest/... ./internal/release/... ./cmd/jerboad/...`
+   on both. Commit the fixtures to main in a pull request before promoting.
+   A failure here is a fault of the candidate, not of the fixture: fix it and
+   build a new candidate (and repeat the Mac test and this step with it), as
+   for any other test that fails on the candidate.
 
 ### What the candidate decides by itself
 
