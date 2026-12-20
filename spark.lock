@@ -7,10 +7,10 @@
 # an annotated tag object): a release candidate records it as the Spark
 # source of the release and refuses a lock whose commit is not the tag's.
 repo=JerboaVM/Spark
-version=0.3.1
-commit=e2912f6b99ec9c7982744b62a38bca7a360bb7eb
-asset spark-aarch64-apple-darwin.tar.gz 13dd5aef9c1b6e6476d49031cfdd61af4cb69798c4148aaf4179498161381be8
-asset spark-aarch64-pc-windows-msvc.tar.gz 19c64627345de20dea994c7e2c9eb4161b1da771cdd79edcb28ea14452c25771
-asset spark-aarch64-unknown-linux-musl.tar.gz 292e9f88095eb6646cc480f03c5479ecda4340a42704ff7557f0708ba77e730d
-asset spark-x86_64-pc-windows-msvc.tar.gz 94170820c145500f38603dc13a55da706946ebb90c4e61c66244934b84558307
-asset spark-x86_64-unknown-linux-musl.tar.gz e1020cfa634f3bdfaca4201018dec8c633d840dc5d1808f01f48f7d01e54083b
+version=0.3.2
+commit=3f56b618ebf3d049a330103b0e9566196a9e06f1
+asset spark-aarch64-apple-darwin.tar.gz 2a1c3a20883f7d2b3c78951e93937bef4411666599531a841c0b71bdc1931131
+asset spark-aarch64-pc-windows-msvc.tar.gz a3abb8f0ca9e4e62bb5f3e4f7ec54c609b3a2656f7a03907bd2eee9726616002
+asset spark-aarch64-unknown-linux-musl.tar.gz b345af1f160f20fc341e764089cb074d560b3a72f97d179f6e7a3b2c5b5fdee6
+asset spark-x86_64-pc-windows-msvc.tar.gz 508c9f553e57ca48b8d29946ccd56854c2368c945de009f9ff2b1be5bd80aab4
+asset spark-x86_64-unknown-linux-musl.tar.gz 26fbf3218a837aa2b8bd51fb93cd6cb49afc1b2485b07459d72489147b32fa5a

@@ -45,8 +45,8 @@ LIBEXEC=/usr/local/libexec/jerboa
 # versions this Jerboa is built and tested with: each download is refused
 # unless its SHA-256 is the one pinned here. scripts/release/test_workflows.py
 # keeps these lines equal to the lock files.
-SPARK_URL=https://github.com/JerboaVM/Spark/releases/download/v0.3.1/spark-x86_64-unknown-linux-musl.tar.gz
-SPARK_SHA256=e1020cfa634f3bdfaca4201018dec8c633d840dc5d1808f01f48f7d01e54083b
+SPARK_URL=https://github.com/JerboaVM/Spark/releases/download/v0.3.2/spark-x86_64-unknown-linux-musl.tar.gz
+SPARK_SHA256=26fbf3218a837aa2b8bd51fb93cd6cb49afc1b2485b07459d72489147b32fa5a
 KERNEL_URL=https://github.com/JerboaVM/jerboa-kernel/releases/download/v0.2.0/jerboa-kernel-0.2.0-x86_64.boot
 KERNEL_SHA256=a4011943e2e37c4c9aee211a3deca1fa73ebcfed165aa05119f8f6f8c0260ef2
 BURROW_URL=https://github.com/JerboaVM/jerboa-kernel/releases/download/v0.2.0/burrow-0.2.0-linux-x86_64

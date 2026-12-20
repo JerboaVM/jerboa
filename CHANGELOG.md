@@ -32,6 +32,16 @@ upgraded in place: their history is in the git history of this file.
   variable without a value is left unset: the host's environment is not
   passed to compose services.
 
+### Changed
+
+- **Spark 0.3.2.** The release ships Spark 0.3.2 (`spark.lock`). On Linux, a
+  VM running while an update replaces Spark's file keeps working on the build
+  it started with: snapshots, a restart of its VMM, and user networking no
+  longer fail with `…/spark (deleted): No such file or directory`. On macOS
+  the build a snapshot records is the one that took it. VMs started by an
+  earlier Spark keep its behaviour: restart one to snapshot it after the
+  update.
+
 ### Fixed
 
 - **`jerboa logs` starts at a line once a VM has printed more than 4 MiB.**
