@@ -3,9 +3,9 @@ name: CI
   push:
     branches:
     - main
+  # Every pull request, also one stacked on another pull request's branch:
+  # its checks run before it reaches main.
   pull_request:
-    branches:
-    - main
   workflow_dispatch: {}
 permissions:
   contents: read
