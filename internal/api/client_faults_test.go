@@ -542,8 +542,20 @@ func TestClientFaults_ConcurrentCallersEachGetTheirOwnAnswer(t *testing.T) {
 func TestClientFaults_ConcurrentCallersAllFailWhenTheDaemonDies(t *testing.T) {
 	// The daemon answers a few requests and is then killed. Every caller,
 	// whether writing or waiting, must come back with an error.
+	//
+	// Over loopback TCP on Windows, as TestClientFaults_DaemonDropsTheConnection:
+	// there the fake daemon's close of an AF_UNIX connection in this same
+	// process left the caller waiting in its Read in about 1 run of 125 on
+	// windows-latest (4 of 500, the goroutine dump showing it in
+	// net.(*conn).Read with the daemon's side gone). A daemon that dies as
+	// a process is seen at once: a daemon process exiting with a request
+	// pending was noticed by the client in 300 of 300 runs there.
+	network := "unix"
+	if runtime.GOOS == "windows" {
+		network = "tcp"
+	}
 	var served int
-	endpoint, _ := fakeDaemon(t, func(conn net.Conn) {
+	endpoint, _ := fakeDaemonOn(t, network, func(conn net.Conn) {
 		dec, enc := json.NewDecoder(conn), json.NewEncoder(conn)
 		for {
 			var req api.Request
@@ -576,6 +588,7 @@ func TestClientFaults_ConcurrentCallersAllFailWhenTheDaemonDies(t *testing.T) {
 		case err := <-results:
 			require.Error(t, err, "a caller kept succeeding against a dead daemon")
 		case <-time.After(patience):
+			_ = pprof.Lookup("goroutine").WriteTo(os.Stderr, 2)
 			t.Fatal("a caller is still waiting on a dead daemon")
 		}
 	}
