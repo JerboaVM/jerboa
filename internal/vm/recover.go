@@ -155,11 +155,16 @@ func adoptMonitor(s Store, v *VM) {
 		releaseLimits(v)
 		removeVMRuntimeFiles(v.ID)
 		removeSparkWorkspaces(pid)
-		if err := v.transition(StateStopped); err != nil {
-			slog.Debug("adopt monitor: transition to stopped", "vm_id", v.ID, "err", err)
+		record := func() {
+			v.SetHealthStatus("")
+			if err := s.Save(v); err != nil {
+				slog.Warn("adopt monitor: record stopped state", "vm_id", v.ID, "err", err)
+			}
 		}
-		v.SetHealthStatus("")
-		_ = s.Save(v)
+		if err := v.stopAndRecord(record); err != nil {
+			slog.Debug("adopt monitor: transition to stopped", "vm_id", v.ID, "err", err)
+			record()
+		}
 		return
 	}
 }
