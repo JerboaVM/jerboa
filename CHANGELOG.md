@@ -77,9 +77,9 @@ upgraded in place: their history is in the git history of this file.
   the next daemon took it for a VM whose VMM had died while no daemon ran:
   it logged `restore: marking vm as stopped (daemon restart)`, and `jerboa
   inspect` showed `daemon_recovered: true` (`jerboa ps` showed `stopped`).
-  The daemon now exits only once every VM it stopped is recorded stopped (and a `--rm` VM is
-  removed), and a daemon that starts removes the temporary files that
-  interrupted writes left in its VM records.
+  The daemon now exits only once every VM it stopped is recorded stopped
+  (and a `--rm` VM is removed), and a daemon that starts removes the
+  temporary files that interrupted writes left in its VM records.
 
 - **A compose field of the wrong type is named in the error.** A service's
   `environment:` written as a mapping failed with `decode service networks:
