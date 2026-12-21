@@ -6,6 +6,11 @@ Raw results of [`jerboa-bench`](../../benchmarks.md) on 2026-12-21. The tool com
 - `bench.txt`: the printed summary;
 - `host.txt`: the host.
 
+Directories:
+- `linux/`: the Linux host.
+- `mac/`: the Mac, with Docker Desktop on the Apple Virtualization framework. That is the virtual machine manager Docker Desktop 4.95.0 used by default on this Mac; the setting had never been changed.
+- `mac-docker-vmm/`: the same Mac run again the same day, with Docker Desktop set to Docker VMM (`libkrun`). The Docker Desktop log showed the `linux/libkrun` engine and its `com.docker.krun` process for the whole run.
+
 Host names and local paths have been replaced.
 
 ## Setup
@@ -28,18 +33,20 @@ jerboa-bench --jerboa jerboa --app-binary testapp \
 |---|---|---|
 | Host | Intel Xeon E5-2620 (2012), 2 vCPU and 4 GB, a KVM guest itself, Ubuntu 26.04.1, kernel 7.0.0 | Apple M5, 10 cores, 16 GB, macOS 27.2.1 |
 | Jerboa | Spark on KVM, VM on network `benchq` | Spark on Hypervisor.framework |
-| Docker | Docker Engine 29.1.3 | Docker Desktop 4.95.0 (Engine 29.8.2), its Linux VM with 10 CPUs and 11.7 GiB |
+| Docker | Docker Engine 29.1.3 | Docker Desktop 4.95.0 (Engine 29.8.2), its Linux VM with 10 CPUs and 11.7 GiB: Apple Virtualization framework in `mac/`, Docker VMM in `mac-docker-vmm/` |
 
 ## Results (medians)
 
-| | Linux: Jerboa | Linux: Docker | macOS: Jerboa | macOS: Docker |
-|---|---|---|---|---|
-| `create_ms`: `run` returns | 66.6 | 1831.9 | 37.5 | 86.7 |
-| `ready_ms`: first `200` from `/ready` through the published port, from the start of `run` | 479.1 | 1834.4 | 51.3 | 87.6 |
-| `mem_ready_mib` / `mem_idle_mib` (after 10 s) | 15.9 / 15.9 | 1.6 / 1.5 | 42.0 / 42.5 | 6.0 / 6.0 |
-| Image, logical | 71.0 MiB | 2.4 MiB | 71.0 MiB | 7.4 MiB |
-| Image, allocated on disk | 5.7 MiB | — | 6.3 MiB | — |
-| Image, gzip / zstd | 2.6 / 2.0 MiB | 2.4 / 2.4 MiB | 2.4 / 1.8 MiB | 2.2 / 2.2 MiB |
+| | Linux: Jerboa | Linux: Docker | macOS: Jerboa | macOS: Docker (Apple VF) | macOS: Jerboa, 2nd run | macOS: Docker (Docker VMM) |
+|---|---|---|---|---|---|---|
+| `create_ms`: `run` returns | 66.6 | 1831.9 | 37.5 | 86.7 | 37.8 | 73.8 |
+| `ready_ms`: first `200` from `/ready` through the published port, from the start of `run` | 479.1 | 1834.4 | 51.3 | 87.6 | 51.4 | 74.6 |
+| `mem_ready_mib` / `mem_idle_mib` (after 10 s) | 15.9 / 15.9 | 1.6 / 1.5 | 42.0 / 42.5 | 6.0 / 6.0 | 42.0 / 42.5 | 6.0 / 5.9 |
+| Image, logical | 71.0 MiB | 2.4 MiB | 71.0 MiB | 7.4 MiB | 71.0 MiB | 7.4 MiB |
+| Image, allocated on disk | 5.7 MiB | — | 6.3 MiB | — | 6.3 MiB | — |
+| Image, gzip / zstd | 2.6 / 2.0 MiB | 2.4 / 2.4 MiB | 2.4 / 1.8 MiB | 2.2 / 2.2 MiB | 2.4 / 1.8 MiB | 2.2 / 2.2 MiB |
+
+The two Mac runs use the same commands, binaries, seed and settings; only Docker Desktop's virtual machine manager differs. Jerboa's figures hardly move between them, which bounds the run-to-run noise on this host.
 
 The tables in `bench.txt` also have the stop, remove and HTTP load figures.
 
