@@ -1,6 +1,6 @@
 # Jerboa v0.1.5
 
-Validation evidence. The [changelog entry](../../../CHANGELOG.md#015---2026-12-20) says what changes.
+Validation evidence. The [changelog entry](../../../CHANGELOG.md#015---2026-12-21) says what changes.
 
 Candidate: [50740162262](https://github.com/JerboaVM/jerboa/actions/runs/50740162262).
 

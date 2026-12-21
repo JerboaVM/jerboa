@@ -19,7 +19,7 @@ upgraded in place: their history is in the git history of this file.
 
 ## [Unreleased]
 
-## [0.1.5] - 2026-12-20
+## [0.1.5] - 2026-12-21
 
 ### Added
 
