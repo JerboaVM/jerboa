@@ -1,0 +1,1898 @@
+{
+  "meta": {
+    "app_sha256": "ca5d45191c08e6d092b168f73eb98bc98b05ad2461fadc2e14d00489c44e24e4",
+    "date": "2026-12-21T14:34:19Z",
+    "host_arch": "arm64",
+    "host_cpus": 10,
+    "host_os": "darwin",
+    "load_cmd": "",
+    "load_conc": 16,
+    "load_duration": "10s",
+    "note": "Docker Desktop runs containers inside a Linux VM on macOS; compare against Linux hosts for publishable numbers",
+    "ready_probe": "http:/ready",
+    "runs": 30,
+    "seed": 1,
+    "uname": "Darwin mac 27.2.0 Darwin Kernel Version 27.2.0: Wed Oct 14 23:48:06 PDT 2026; root:xnu-13432.41.4~25/RELEASE_ARM64_T8142 arm64",
+    "versions": {
+      "docker": "29.8.2 linux/arm64 kernel=7.0.14-linuxkit",
+      "jerboa": "jerboa CLI:  v0.1.5\ndaemon:      v0.1.5\n\nLatest release (channel stable):\n  cli:     v0.1.5\n  daemon:  v0.1.5\n  desktop: v0.1.5\n  spark:   v0.3.2\n  kernel:  v0.2.0\n  burrow:  v0.2.0"
+    },
+    "warmup": 3
+  },
+  "runtimes": [
+    {
+      "label": "jerboa",
+      "kind": "jerboa",
+      "options": {
+        "host": "unix:///tmp/jb/jb.sock",
+        "store": "/tmp/jb/home/.jerboa/images"
+      }
+    },
+    {
+      "label": "docker",
+      "kind": "docker"
+    }
+  ],
+  "images": {
+    "docker": {
+      "ref": "jerboa-bench-docker:ca5d45191c08",
+      "binary_sha256": "ca5d45191c08e6d092b168f73eb98bc98b05ad2461fadc2e14d00489c44e24e4",
+      "logical_bytes": 7745442,
+      "gzip_bytes": 2301970,
+      "zstd_bytes": 2297994,
+      "compression_note": "compressed sizes are of `docker save` output"
+    },
+    "jerboa": {
+      "ref": "jerboa-bench-jerboa:ca5d45191c08",
+      "binary_sha256": "ca5d45191c08e6d092b168f73eb98bc98b05ad2461fadc2e14d00489c44e24e4",
+      "logical_bytes": 74448896,
+      "allocated_bytes": 6651904,
+      "gzip_bytes": 2470790,
+      "zstd_bytes": 1901665
+    }
+  },
+  "summaries": {
+    "docker": {
+      "create_ms": {
+        "n": 30,
+        "mean": 77.55376666666666,
+        "stddev": 17.612902619040852,
+        "min": 57.861,
+        "median": 73.77850000000001,
+        "p90": 92.8649,
+        "p99": 122.56652,
+        "max": 122.773,
+        "median_ci95": [
+          63.7435,
+          86.531
+        ]
+      },
+      "load_published_p99_ms": {
+        "n": 30,
+        "mean": 0.976314,
+        "stddev": 0.24144158846110317,
+        "min": 0.909,
+        "median": 0.9275,
+        "p90": 0.9507,
+        "p99": 1.8935899999999997,
+        "max": 2.25,
+        "median_ci95": [
+          0.9245000000000001,
+          0.938
+        ]
+      },
+      "load_published_rps": {
+        "n": 30,
+        "mean": 29033.643155288653,
+        "stddev": 761.0288371058739,
+        "min": 25543.188867338074,
+        "median": 29299.56828028788,
+        "p90": 29491.710189923713,
+        "p99": 29582.100400225216,
+        "max": 29589.465352123483,
+        "median_ci95": [
+          29047.761330749963,
+          29365.43885136023
+        ]
+      },
+      "mem_idle_mib": {
+        "n": 30,
+        "mean": 5.502632840474447,
+        "stddev": 0.9633595278209865,
+        "min": 3.679999351501465,
+        "median": 5.944999694824219,
+        "p90": 6.215799236297608,
+        "p99": 6.434519701004028,
+        "max": 6.437999725341797,
+        "median_ci95": [
+          5.7089996337890625,
+          6.183999061584473
+        ]
+      },
+      "mem_ready_mib": {
+        "n": 30,
+        "mean": 5.521299521128337,
+        "stddev": 0.9710360783473655,
+        "min": 3.6839990615844727,
+        "median": 5.97499942779541,
+        "p90": 6.232399559020996,
+        "p99": 6.509679298400879,
+        "max": 6.511999130249023,
+        "median_ci95": [
+          5.7089996337890625,
+          6.1934990882873535
+        ]
+      },
+      "ready_ms": {
+        "n": 30,
+        "mean": 78.42773333333334,
+        "stddev": 17.7220578180342,
+        "min": 58.795,
+        "median": 74.613,
+        "p90": 93.7944,
+        "p99": 123.8802,
+        "max": 123.944,
+        "median_ci95": [
+          64.622,
+          87.42099999999999
+        ]
+      },
+      "remove_ms": {
+        "n": 30,
+        "mean": 25.0018,
+        "stddev": 0.8186865174125585,
+        "min": 23.893,
+        "median": 24.7825,
+        "p90": 25.926000000000002,
+        "p99": 27.2481,
+        "max": 27.628,
+        "median_ci95": [
+          24.694000000000003,
+          25.220287499999998
+        ]
+      },
+      "stop_ms": {
+        "n": 30,
+        "mean": 105.62993333333334,
+        "stddev": 4.971908874614585,
+        "min": 94.096,
+        "median": 105.48400000000001,
+        "p90": 112.1039,
+        "p99": 113.52049000000001,
+        "max": 114.019,
+        "median_ci95": [
+          103.344,
+          108.33
+        ]
+      },
+      "stopped_ms": {
+        "n": 30,
+        "mean": 0,
+        "stddev": 0,
+        "min": 0,
+        "median": 0,
+        "p90": 0,
+        "p99": 0,
+        "max": 0,
+        "median_ci95": [
+          0,
+          0
+        ]
+      }
+    },
+    "jerboa": {
+      "create_ms": {
+        "n": 30,
+        "mean": 39.281200000000005,
+        "stddev": 12.43212155279413,
+        "min": 32.124,
+        "median": 37.8445,
+        "p90": 42.587200000000024,
+        "p99": 75.79299,
+        "max": 76.045,
+        "median_ci95": [
+          32.733000000000004,
+          38.143
+        ]
+      },
+      "load_published_p99_ms": {
+        "n": 30,
+        "mean": 0.4531666666666668,
+        "stddev": 0.05418937631812278,
+        "min": 0.421,
+        "median": 0.443,
+        "p90": 0.46280000000000004,
+        "p99": 0.6548899999999999,
+        "max": 0.73,
+        "median_ci95": [
+          0.436,
+          0.4545
+        ]
+      },
+      "load_published_rps": {
+        "n": 30,
+        "mean": 72107.10215874382,
+        "stddev": 3440.57426662308,
+        "min": 54986.096381270494,
+        "median": 72538.25696239388,
+        "p90": 74275.06363139163,
+        "p99": 75156.73201499888,
+        "max": 75175.3556495741,
+        "median_ci95": [
+          71881.59220566062,
+          72943.33375782777
+        ]
+      },
+      "mem_idle_mib": {
+        "n": 30,
+        "mean": 42.48020833333333,
+        "stddev": 0.06289387384965323,
+        "min": 42.375,
+        "median": 42.46875,
+        "p90": 42.5796875,
+        "p99": 42.638125,
+        "max": 42.65625,
+        "median_ci95": [
+          42.453125,
+          42.4921875
+        ]
+      },
+      "mem_ready_mib": {
+        "n": 30,
+        "mean": 41.97864583333333,
+        "stddev": 0.07615880699500419,
+        "min": 41.875,
+        "median": 41.96875,
+        "p90": 42.0953125,
+        "p99": 42.16484375,
+        "max": 42.1875,
+        "median_ci95": [
+          41.9453125,
+          42
+        ]
+      },
+      "ready_ms": {
+        "n": 30,
+        "mean": 54.78573333333333,
+        "stddev": 12.443801733457875,
+        "min": 48.415,
+        "median": 51.4415,
+        "p90": 57.07110000000002,
+        "p99": 91.84102,
+        "max": 92.265,
+        "median_ci95": [
+          49.6095,
+          52.3885
+        ]
+      },
+      "remove_ms": {
+        "n": 30,
+        "mean": 8.740866666666667,
+        "stddev": 0.29061880867215567,
+        "min": 7.639,
+        "median": 8.720500000000001,
+        "p90": 8.9841,
+        "p99": 9.32156,
+        "max": 9.332,
+        "median_ci95": [
+          8.66,
+          8.8365375
+        ]
+      },
+      "stop_ms": {
+        "n": 30,
+        "mean": 93.41783333333333,
+        "stddev": 2.768888300300361,
+        "min": 87.94,
+        "median": 93.445,
+        "p90": 96.2882,
+        "p99": 99.78137,
+        "max": 99.853,
+        "median_ci95": [
+          92.51050000000001,
+          94.588
+        ]
+      },
+      "stopped_ms": {
+        "n": 30,
+        "mean": 10.096133333333334,
+        "stddev": 0.3454993121739082,
+        "min": 8.6,
+        "median": 10.1465,
+        "p90": 10.333400000000001,
+        "p99": 10.597760000000001,
+        "max": 10.643,
+        "median_ci95": [
+          10.077,
+          10.247
+        ]
+      }
+    }
+  },
+  "runs": [
+    {
+      "runtime": "jerboa",
+      "iteration": 0,
+      "order": 0,
+      "warmup": true,
+      "create_ms": 32.908,
+      "ready_ms": 49.104,
+      "stop_ms": 119.436,
+      "stopped_ms": 13.726,
+      "remove_ms": 8.163,
+      "mem_ready_bytes": 43941888,
+      "mem_idle_bytes": 44433408,
+      "mem_source": "vmm-rss:darwin-libproc-tree"
+    },
+    {
+      "runtime": "docker",
+      "iteration": 0,
+      "order": 1,
+      "warmup": true,
+      "create_ms": 80.652,
+      "ready_ms": 82.213,
+      "stop_ms": 143.819,
+      "stopped_ms": 0,
+      "remove_ms": 33.34,
+      "mem_ready_bytes": 6545211,
+      "mem_idle_bytes": 6516899,
+      "mem_source": "cgroup:docker-stats"
+    },
+    {
+      "runtime": "jerboa",
+      "iteration": 1,
+      "order": 2,
+      "warmup": true,
+      "create_ms": 80.291,
+      "ready_ms": 94.352,
+      "stop_ms": 119.176,
+      "stopped_ms": 18.306,
+      "remove_ms": 13.263,
+      "mem_ready_bytes": 44007424,
+      "mem_idle_bytes": 44515328,
+      "mem_source": "vmm-rss:darwin-libproc-tree"
+    },
+    {
+      "runtime": "docker",
+      "iteration": 1,
+      "order": 3,
+      "warmup": true,
+      "create_ms": 99.453,
+      "ready_ms": 100.139,
+      "stop_ms": 132.609,
+      "stopped_ms": 0,
+      "remove_ms": 34.568,
+      "mem_ready_bytes": 6226444,
+      "mem_idle_bytes": 6209667,
+      "mem_source": "cgroup:docker-stats"
+    },
+    {
+      "runtime": "jerboa",
+      "iteration": 2,
+      "order": 4,
+      "warmup": true,
+      "create_ms": 50.574,
+      "ready_ms": 64.484,
+      "stop_ms": 119.978,
+      "stopped_ms": 17.225,
+      "remove_ms": 13.531,
+      "mem_ready_bytes": 44105728,
+      "mem_idle_bytes": 44580864,
+      "mem_source": "vmm-rss:darwin-libproc-tree"
+    },
+    {
+      "runtime": "docker",
+      "iteration": 2,
+      "order": 5,
+      "warmup": true,
+      "create_ms": 95.571,
+      "ready_ms": 96.639,
+      "stop_ms": 138.329,
+      "stopped_ms": 0,
+      "remove_ms": 36.187,
+      "mem_ready_bytes": 4161798,
+      "mem_idle_bytes": 4157603,
+      "mem_source": "cgroup:docker-stats"
+    },
+    {
+      "runtime": "docker",
+      "iteration": 3,
+      "order": 6,
+      "warmup": false,
+      "create_ms": 70.542,
+      "ready_ms": 71.266,
+      "stop_ms": 104.003,
+      "stopped_ms": 0,
+      "remove_ms": 26.318,
+      "mem_ready_bytes": 3891265,
+      "mem_idle_bytes": 3858759,
+      "mem_source": "cgroup:docker-stats",
+      "load": [
+        {
+          "target": "http://127.0.0.1:50651/",
+          "requests": 295009,
+          "errors": 0,
+          "rps": 29497.091556766376,
+          "latency_p50_ms": 0.529,
+          "latency_p90_ms": 0.694,
+          "latency_p99_ms": 0.915
+        }
+      ]
+    },
+    {
+      "runtime": "jerboa",
+      "iteration": 12,
+      "order": 7,
+      "warmup": false,
+      "create_ms": 38.072,
+      "ready_ms": 52.573,
+      "stop_ms": 94.501,
+      "stopped_ms": 10.373,
+      "remove_ms": 8.906,
+      "mem_ready_bytes": 44072960,
+      "mem_idle_bytes": 44548096,
+      "mem_source": "vmm-rss:darwin-libproc-tree",
+      "load": [
+        {
+          "target": "http://127.0.0.1:50681/",
+          "requests": 751937,
+          "errors": 0,
+          "rps": 75175.3556495741,
+          "latency_p50_ms": 0.202,
+          "latency_p90_ms": 0.289,
+          "latency_p99_ms": 0.421
+        }
+      ]
+    },
+    {
+      "runtime": "docker",
+      "iteration": 6,
+      "order": 8,
+      "warmup": false,
+      "create_ms": 122.773,
+      "ready_ms": 123.724,
+      "stop_ms": 102.708,
+      "stopped_ms": 0,
+      "remove_ms": 24.716,
+      "mem_ready_bytes": 6828326,
+      "mem_idle_bytes": 6750732,
+      "mem_source": "cgroup:docker-stats",
+      "load": [
+        {
+          "target": "http://127.0.0.1:50709/",
+          "requests": 295680,
+          "errors": 0,
+          "rps": 29564.06896626739,
+          "latency_p50_ms": 0.529,
+          "latency_p90_ms": 0.694,
+          "latency_p99_ms": 0.909
+        }
+      ]
+    },
+    {
+      "runtime": "docker",
+      "iteration": 15,
+      "order": 9,
+      "warmup": false,
+      "create_ms": 61.074,
+      "ready_ms": 62.082,
+      "stop_ms": 103.601,
+      "stopped_ms": 0,
+      "remove_ms": 24.672,
+      "mem_ready_bytes": 6512705,
+      "mem_idle_bytes": 6512705,
+      "mem_source": "cgroup:docker-stats",
+      "load": [
+        {
+          "target": "http://127.0.0.1:50736/",
+          "requests": 294948,
+          "errors": 0,
+          "rps": 29491.112260274527,
+          "latency_p50_ms": 0.528,
+          "latency_p90_ms": 0.697,
+          "latency_p99_ms": 0.917
+        }
+      ]
+    },
+    {
+      "runtime": "jerboa",
+      "iteration": 6,
+      "order": 10,
+      "warmup": false,
+      "create_ms": 73.882,
+      "ready_ms": 90.462,
+      "stop_ms": 88.244,
+      "stopped_ms": 9.772,
+      "remove_ms": 8.649,
+      "mem_ready_bytes": 44056576,
+      "mem_idle_bytes": 44564480,
+      "mem_source": "vmm-rss:darwin-libproc-tree",
+      "load": [
+        {
+          "target": "http://127.0.0.1:50768/",
+          "requests": 749003,
+          "errors": 0,
+          "rps": 74878.77235294854,
+          "latency_p50_ms": 0.202,
+          "latency_p90_ms": 0.291,
+          "latency_p99_ms": 0.424
+        }
+      ]
+    },
+    {
+      "runtime": "docker",
+      "iteration": 11,
+      "order": 11,
+      "warmup": false,
+      "create_ms": 83.009,
+      "ready_ms": 84.011,
+      "stop_ms": 103.023,
+      "stopped_ms": 0,
+      "remove_ms": 24.955,
+      "mem_ready_bytes": 6213861,
+      "mem_idle_bytes": 6213861,
+      "mem_source": "cgroup:docker-stats",
+      "load": [
+        {
+          "target": "http://127.0.0.1:50792/",
+          "requests": 293859,
+          "errors": 0,
+          "rps": 29381.58507036526,
+          "latency_p50_ms": 0.532,
+          "latency_p90_ms": 0.7,
+          "latency_p99_ms": 0.9204199999999975
+        }
+      ]
+    },
+    {
+      "runtime": "docker",
+      "iteration": 28,
+      "order": 12,
+      "warmup": false,
+      "create_ms": 61.307,
+      "ready_ms": 62.134,
+      "stop_ms": 110.056,
+      "stopped_ms": 0,
+      "remove_ms": 24.735,
+      "mem_ready_bytes": 4120903,
+      "mem_idle_bytes": 4120903,
+      "mem_source": "cgroup:docker-stats",
+      "load": [
+        {
+          "target": "http://127.0.0.1:50821/",
+          "requests": 294366,
+          "errors": 0,
+          "rps": 29432.753262766117,
+          "latency_p50_ms": 0.53,
+          "latency_p90_ms": 0.7,
+          "latency_p99_ms": 0.916
+        }
+      ]
+    },
+    {
+      "runtime": "docker",
+      "iteration": 20,
+      "order": 13,
+      "warmup": false,
+      "create_ms": 62.165,
+      "ready_ms": 62.926,
+      "stop_ms": 102.384,
+      "stopped_ms": 0,
+      "remove_ms": 25.905,
+      "mem_ready_bytes": 6278873,
+      "mem_idle_bytes": 6254755,
+      "mem_source": "cgroup:docker-stats",
+      "load": [
+        {
+          "target": "http://127.0.0.1:50848/",
+          "requests": 295935,
+          "errors": 0,
+          "rps": 29589.465352123483,
+          "latency_p50_ms": 0.528,
+          "latency_p90_ms": 0.694,
+          "latency_p99_ms": 0.909
+        }
+      ]
+    },
+    {
+      "runtime": "jerboa",
+      "iteration": 29,
+      "order": 14,
+      "warmup": false,
+      "create_ms": 38.435,
+      "ready_ms": 52.674,
+      "stop_ms": 90.674,
+      "stopped_ms": 10.132,
+      "remove_ms": 8.66,
+      "mem_ready_bytes": 44105728,
+      "mem_idle_bytes": 44613632,
+      "mem_source": "vmm-rss:darwin-libproc-tree",
+      "load": [
+        {
+          "target": "http://127.0.0.1:50878/",
+          "requests": 751308,
+          "errors": 0,
+          "rps": 75111.13622000438,
+          "latency_p50_ms": 0.202,
+          "latency_p90_ms": 0.288,
+          "latency_p99_ms": 0.421
+        }
+      ]
+    },
+    {
+      "runtime": "docker",
+      "iteration": 1,
+      "order": 15,
+      "warmup": false,
+      "create_ms": 88.215,
+      "ready_ms": 88.934,
+      "stop_ms": 105.973,
+      "stopped_ms": 0,
+      "remove_ms": 24.8,
+      "mem_ready_bytes": 4391436,
+      "mem_idle_bytes": 4383047,
+      "mem_source": "cgroup:docker-stats",
+      "load": [
+        {
+          "target": "http://127.0.0.1:50906/",
+          "requests": 294842,
+          "errors": 0,
+          "rps": 29479.777788649546,
+          "latency_p50_ms": 0.529,
+          "latency_p90_ms": 0.698,
+          "latency_p99_ms": 0.926
+        }
+      ]
+    },
+    {
+      "runtime": "jerboa",
+      "iteration": 24,
+      "order": 16,
+      "warmup": false,
+      "create_ms": 37.851,
+      "ready_ms": 52.272,
+      "stop_ms": 94.588,
+      "stopped_ms": 10.131,
+      "remove_ms": 8.795,
+      "mem_ready_bytes": 43958272,
+      "mem_idle_bytes": 44482560,
+      "mem_source": "vmm-rss:darwin-libproc-tree",
+      "load": [
+        {
+          "target": "http://127.0.0.1:50937/",
+          "requests": 742232,
+          "errors": 0,
+          "rps": 74207.98488455197,
+          "latency_p50_ms": 0.204,
+          "latency_p90_ms": 0.294,
+          "latency_p99_ms": 0.43
+        }
+      ]
+    },
+    {
+      "runtime": "docker",
+      "iteration": 17,
+      "order": 17,
+      "warmup": false,
+      "create_ms": 89.969,
+      "ready_ms": 90.77,
+      "stop_ms": 107.863,
+      "stopped_ms": 0,
+      "remove_ms": 24.758,
+      "mem_ready_bytes": 6529482,
+      "mem_idle_bytes": 6516899,
+      "mem_source": "cgroup:docker-stats",
+      "load": [
+        {
+          "target": "http://127.0.0.1:50962/",
+          "requests": 293802,
+          "errors": 0,
+          "rps": 29365.43885136023,
+          "latency_p50_ms": 0.531,
+          "latency_p90_ms": 0.7,
+          "latency_p99_ms": 0.926
+        }
+      ]
+    },
+    {
+      "runtime": "jerboa",
+      "iteration": 14,
+      "order": 18,
+      "warmup": false,
+      "create_ms": 38.465,
+      "ready_ms": 52.839,
+      "stop_ms": 93.531,
+      "stopped_ms": 10.239,
+      "remove_ms": 8.524,
+      "mem_ready_bytes": 44056576,
+      "mem_idle_bytes": 44564480,
+      "mem_source": "vmm-rss:darwin-libproc-tree",
+      "load": [
+        {
+          "target": "http://127.0.0.1:50993/",
+          "requests": 717522,
+          "errors": 0,
+          "rps": 71735.69391094743,
+          "latency_p50_ms": 0.209,
+          "latency_p90_ms": 0.312,
+          "latency_p99_ms": 0.458
+        }
+      ]
+    },
+    {
+      "runtime": "docker",
+      "iteration": 19,
+      "order": 19,
+      "warmup": false,
+      "create_ms": 101.216,
+      "ready_ms": 102.024,
+      "stop_ms": 107.634,
+      "stopped_ms": 0,
+      "remove_ms": 25.299,
+      "mem_ready_bytes": 6521094,
+      "mem_idle_bytes": 6491734,
+      "mem_source": "cgroup:docker-stats",
+      "load": [
+        {
+          "target": "http://127.0.0.1:51022/",
+          "requests": 294271,
+          "errors": 0,
+          "rps": 29422.55470371268,
+          "latency_p50_ms": 0.53,
+          "latency_p90_ms": 0.697,
+          "latency_p99_ms": 0.915
+        }
+      ]
+    },
+    {
+      "runtime": "jerboa",
+      "iteration": 20,
+      "order": 20,
+      "warmup": false,
+      "create_ms": 38,
+      "ready_ms": 52.39,
+      "stop_ms": 96.875,
+      "stopped_ms": 10.329,
+      "remove_ms": 8.852,
+      "mem_ready_bytes": 43925504,
+      "mem_idle_bytes": 44449792,
+      "mem_source": "vmm-rss:darwin-libproc-tree",
+      "load": [
+        {
+          "target": "http://127.0.0.1:51060/",
+          "requests": 739483,
+          "errors": 0,
+          "rps": 73932.50401739341,
+          "latency_p50_ms": 0.204,
+          "latency_p90_ms": 0.295,
+          "latency_p99_ms": 0.435
+        }
+      ]
+    },
+    {
+      "runtime": "docker",
+      "iteration": 29,
+      "order": 21,
+      "warmup": false,
+      "create_ms": 88.187,
+      "ready_ms": 88.992,
+      "stop_ms": 109.978,
+      "stopped_ms": 0,
+      "remove_ms": 24.358,
+      "mem_ready_bytes": 4185915,
+      "mem_idle_bytes": 4153409,
+      "mem_source": "cgroup:docker-stats",
+      "load": [
+        {
+          "target": "http://127.0.0.1:51092/",
+          "requests": 293576,
+          "errors": 0,
+          "rps": 29353.38925631118,
+          "latency_p50_ms": 0.53,
+          "latency_p90_ms": 0.702,
+          "latency_p99_ms": 0.94
+        }
+      ]
+    },
+    {
+      "runtime": "docker",
+      "iteration": 27,
+      "order": 22,
+      "warmup": false,
+      "create_ms": 65.785,
+      "ready_ms": 66.491,
+      "stop_ms": 112.3,
+      "stopped_ms": 0,
+      "remove_ms": 25.462,
+      "mem_ready_bytes": 3862953,
+      "mem_idle_bytes": 3862953,
+      "mem_source": "cgroup:docker-stats",
+      "load": [
+        {
+          "target": "http://127.0.0.1:51122/",
+          "requests": 294013,
+          "errors": 0,
+          "rps": 29396.986236264813,
+          "latency_p50_ms": 0.531,
+          "latency_p90_ms": 0.699,
+          "latency_p99_ms": 0.92
+        }
+      ]
+    },
+    {
+      "runtime": "docker",
+      "iteration": 13,
+      "order": 23,
+      "warmup": false,
+      "create_ms": 64.408,
+      "ready_ms": 65.093,
+      "stop_ms": 112.247,
+      "stopped_ms": 0,
+      "remove_ms": 25.694,
+      "mem_ready_bytes": 6315573,
+      "mem_idle_bytes": 6254755,
+      "mem_source": "cgroup:docker-stats",
+      "load": [
+        {
+          "target": "http://127.0.0.1:51155/",
+          "requests": 293039,
+          "errors": 0,
+          "rps": 29299.83830991429,
+          "latency_p50_ms": 0.532,
+          "latency_p90_ms": 0.701,
+          "latency_p99_ms": 0.935
+        }
+      ]
+    },
+    {
+      "runtime": "docker",
+      "iteration": 21,
+      "order": 24,
+      "warmup": false,
+      "create_ms": 60.096,
+      "ready_ms": 60.757,
+      "stop_ms": 109.489,
+      "stopped_ms": 0,
+      "remove_ms": 24.373,
+      "mem_ready_bytes": 6233784,
+      "mem_idle_bytes": 6209667,
+      "mem_source": "cgroup:docker-stats",
+      "load": [
+        {
+          "target": "http://127.0.0.1:51186/",
+          "requests": 288098,
+          "errors": 0,
+          "rps": 28805.32629086229,
+          "latency_p50_ms": 0.541,
+          "latency_p90_ms": 0.716,
+          "latency_p99_ms": 0.936
+        }
+      ]
+    },
+    {
+      "runtime": "docker",
+      "iteration": 24,
+      "order": 25,
+      "warmup": false,
+      "create_ms": 61.963,
+      "ready_ms": 62.856,
+      "stop_ms": 104.695,
+      "stopped_ms": 0,
+      "remove_ms": 26.115,
+      "mem_ready_bytes": 6270484,
+      "mem_idle_bytes": 6233784,
+      "mem_source": "cgroup:docker-stats",
+      "load": [
+        {
+          "target": "http://127.0.0.1:51221/",
+          "requests": 287307,
+          "errors": 0,
+          "rps": 28727.15327383893,
+          "latency_p50_ms": 0.542,
+          "latency_p90_ms": 0.719,
+          "latency_p99_ms": 0.95
+        }
+      ]
+    },
+    {
+      "runtime": "jerboa",
+      "iteration": 21,
+      "order": 26,
+      "warmup": false,
+      "create_ms": 76.045,
+      "ready_ms": 92.265,
+      "stop_ms": 87.94,
+      "stopped_ms": 9.71,
+      "remove_ms": 9.296,
+      "mem_ready_bytes": 43925504,
+      "mem_idle_bytes": 44515328,
+      "mem_source": "vmm-rss:darwin-libproc-tree",
+      "load": [
+        {
+          "target": "http://127.0.0.1:51250/",
+          "requests": 709681,
+          "errors": 0,
+          "rps": 70952.16029918971,
+          "latency_p50_ms": 0.211,
+          "latency_p90_ms": 0.315,
+          "latency_p99_ms": 0.47
+        }
+      ]
+    },
+    {
+      "runtime": "docker",
+      "iteration": 7,
+      "order": 27,
+      "warmup": false,
+      "create_ms": 122.061,
+      "ready_ms": 123.944,
+      "stop_ms": 95.109,
+      "stopped_ms": 0,
+      "remove_ms": 23.995,
+      "mem_ready_bytes": 6532628,
+      "mem_idle_bytes": 6491734,
+      "mem_source": "cgroup:docker-stats",
+      "load": [
+        {
+          "target": "http://127.0.0.1:51279/",
+          "requests": 290525,
+          "errors": 0,
+          "rps": 29047.445500484373,
+          "latency_p50_ms": 0.537,
+          "latency_p90_ms": 0.709,
+          "latency_p99_ms": 0.943
+        }
+      ]
+    },
+    {
+      "runtime": "docker",
+      "iteration": 26,
+      "order": 28,
+      "warmup": false,
+      "create_ms": 62.137,
+      "ready_ms": 63.009,
+      "stop_ms": 94.096,
+      "stopped_ms": 0,
+      "remove_ms": 24.046,
+      "mem_ready_bytes": 6263144,
+      "mem_idle_bytes": 6233784,
+      "mem_source": "cgroup:docker-stats",
+      "load": [
+        {
+          "target": "http://127.0.0.1:51317/",
+          "requests": 277515,
+          "errors": 0,
+          "rps": 27746.736692739894,
+          "latency_p50_ms": 0.552,
+          "latency_p90_ms": 0.729,
+          "latency_p99_ms": 1.021
+        }
+      ]
+    },
+    {
+      "runtime": "docker",
+      "iteration": 5,
+      "order": 29,
+      "warmup": false,
+      "create_ms": 64.088,
+      "ready_ms": 65.064,
+      "stop_ms": 102.089,
+      "stopped_ms": 0,
+      "remove_ms": 25.524,
+      "mem_ready_bytes": 6484393,
+      "mem_idle_bytes": 6484393,
+      "mem_source": "cgroup:docker-stats",
+      "load": [
+        {
+          "target": "http://127.0.0.1:51348/",
+          "requests": 255460,
+          "errors": 0,
+          "rps": 25543.188867338074,
+          "latency_p50_ms": 0.563,
+          "latency_p90_ms": 0.768,
+          "latency_p99_ms": 2.25
+        }
+      ]
+    },
+    {
+      "runtime": "docker",
+      "iteration": 2,
+      "order": 30,
+      "warmup": false,
+      "create_ms": 63.495,
+      "ready_ms": 64.38,
+      "stop_ms": 104.995,
+      "stopped_ms": 0,
+      "remove_ms": 25.518,
+      "mem_ready_bytes": 6267338,
+      "mem_idle_bytes": 6267338,
+      "mem_source": "cgroup:docker-stats",
+      "load": [
+        {
+          "target": "http://127.0.0.1:51378/",
+          "requests": 288537,
+          "errors": 0,
+          "rps": 28849.64205839246,
+          "latency_p50_ms": 0.54,
+          "latency_p90_ms": 0.713,
+          "latency_p99_ms": 0.945
+        }
+      ]
+    },
+    {
+      "runtime": "jerboa",
+      "iteration": 1,
+      "order": 31,
+      "warmup": false,
+      "create_ms": 75.176,
+      "ready_ms": 90.803,
+      "stop_ms": 99.853,
+      "stopped_ms": 8.6,
+      "remove_ms": 7.639,
+      "mem_ready_bytes": 44154880,
+      "mem_idle_bytes": 44662784,
+      "mem_source": "vmm-rss:darwin-libproc-tree",
+      "load": [
+        {
+          "target": "http://127.0.0.1:51406/",
+          "requests": 549969,
+          "errors": 0,
+          "rps": 54986.096381270494,
+          "latency_p50_ms": 0.262,
+          "latency_p90_ms": 0.422,
+          "latency_p99_ms": 0.73
+        }
+      ]
+    },
+    {
+      "runtime": "docker",
+      "iteration": 23,
+      "order": 32,
+      "warmup": false,
+      "create_ms": 77.015,
+      "ready_ms": 77.96,
+      "stop_ms": 98.747,
+      "stopped_ms": 0,
+      "remove_ms": 23.893,
+      "mem_ready_bytes": 4125097,
+      "mem_idle_bytes": 4120903,
+      "mem_source": "cgroup:docker-stats",
+      "load": [
+        {
+          "target": "http://127.0.0.1:51435/",
+          "requests": 291905,
+          "errors": 0,
+          "rps": 29186.159530668923,
+          "latency_p50_ms": 0.534,
+          "latency_p90_ms": 0.702,
+          "latency_p99_ms": 0.926
+        }
+      ]
+    },
+    {
+      "runtime": "jerboa",
+      "iteration": 2,
+      "order": 33,
+      "warmup": false,
+      "create_ms": 38.118,
+      "ready_ms": 51.318,
+      "stop_ms": 99.606,
+      "stopped_ms": 10.264,
+      "remove_ms": 8.897,
+      "mem_ready_bytes": 44040192,
+      "mem_idle_bytes": 44531712,
+      "mem_source": "vmm-rss:darwin-libproc-tree",
+      "load": [
+        {
+          "target": "http://127.0.0.1:51471/",
+          "requests": 718696,
+          "errors": 0,
+          "rps": 71854.16602692491,
+          "latency_p50_ms": 0.209,
+          "latency_p90_ms": 0.309,
+          "latency_p99_ms": 0.46
+        }
+      ]
+    },
+    {
+      "runtime": "jerboa",
+      "iteration": 28,
+      "order": 34,
+      "warmup": false,
+      "create_ms": 32.932,
+      "ready_ms": 49.25,
+      "stop_ms": 90.737,
+      "stopped_ms": 9.989,
+      "remove_ms": 8.884,
+      "mem_ready_bytes": 44007424,
+      "mem_idle_bytes": 44531712,
+      "mem_source": "vmm-rss:darwin-libproc-tree",
+      "load": [
+        {
+          "target": "http://127.0.0.1:51499/",
+          "requests": 719256,
+          "errors": 0,
+          "rps": 71909.01838439632,
+          "latency_p50_ms": 0.208,
+          "latency_p90_ms": 0.309,
+          "latency_p99_ms": 0.458
+        }
+      ]
+    },
+    {
+      "runtime": "jerboa",
+      "iteration": 18,
+      "order": 35,
+      "warmup": false,
+      "create_ms": 32.639,
+      "ready_ms": 50.304,
+      "stop_ms": 92.6,
+      "stopped_ms": 9.911,
+      "remove_ms": 8.59,
+      "mem_ready_bytes": 43991040,
+      "mem_idle_bytes": 44498944,
+      "mem_source": "vmm-rss:darwin-libproc-tree",
+      "load": [
+        {
+          "target": "http://127.0.0.1:51532/",
+          "requests": 737231,
+          "errors": 0,
+          "rps": 73705.4819280561,
+          "latency_p50_ms": 0.206,
+          "latency_p90_ms": 0.294,
+          "latency_p99_ms": 0.431
+        }
+      ]
+    },
+    {
+      "runtime": "jerboa",
+      "iteration": 4,
+      "order": 36,
+      "warmup": false,
+      "create_ms": 32.268,
+      "ready_ms": 48.522,
+      "stop_ms": 94.816,
+      "stopped_ms": 10.059,
+      "remove_ms": 8.877,
+      "mem_ready_bytes": 43925504,
+      "mem_idle_bytes": 44515328,
+      "mem_source": "vmm-rss:darwin-libproc-tree",
+      "load": [
+        {
+          "target": "http://127.0.0.1:51557/",
+          "requests": 723488,
+          "errors": 0,
+          "rps": 72333.52346364528,
+          "latency_p50_ms": 0.209,
+          "latency_p90_ms": 0.303,
+          "latency_p99_ms": 0.445
+        }
+      ]
+    },
+    {
+      "runtime": "jerboa",
+      "iteration": 0,
+      "order": 37,
+      "warmup": false,
+      "create_ms": 32.768,
+      "ready_ms": 48.956,
+      "stop_ms": 89.17,
+      "stopped_ms": 10.161,
+      "remove_ms": 8.423,
+      "mem_ready_bytes": 44154880,
+      "mem_idle_bytes": 44662784,
+      "mem_source": "vmm-rss:darwin-libproc-tree",
+      "load": [
+        {
+          "target": "http://127.0.0.1:51590/",
+          "requests": 729613,
+          "errors": 0,
+          "rps": 72943.33375782777,
+          "latency_p50_ms": 0.207,
+          "latency_p90_ms": 0.302,
+          "latency_p99_ms": 0.443
+        }
+      ]
+    },
+    {
+      "runtime": "jerboa",
+      "iteration": 17,
+      "order": 38,
+      "warmup": false,
+      "create_ms": 32.422,
+      "ready_ms": 49.815,
+      "stop_ms": 92.421,
+      "stopped_ms": 10.192,
+      "remove_ms": 8.66,
+      "mem_ready_bytes": 43958272,
+      "mem_idle_bytes": 44498944,
+      "mem_source": "vmm-rss:darwin-libproc-tree",
+      "load": [
+        {
+          "target": "http://127.0.0.1:51620/",
+          "requests": 736160,
+          "errors": 0,
+          "rps": 73600.07662342252,
+          "latency_p50_ms": 0.206,
+          "latency_p90_ms": 0.295,
+          "latency_p99_ms": 0.435
+        }
+      ]
+    },
+    {
+      "runtime": "docker",
+      "iteration": 10,
+      "order": 39,
+      "warmup": false,
+      "create_ms": 84.285,
+      "ready_ms": 85.291,
+      "stop_ms": 114.019,
+      "stopped_ms": 0,
+      "remove_ms": 24.868,
+      "mem_ready_bytes": 6229590,
+      "mem_idle_bytes": 6226444,
+      "mem_source": "cgroup:docker-stats",
+      "load": [
+        {
+          "target": "http://127.0.0.1:51648/",
+          "requests": 293549,
+          "errors": 0,
+          "rps": 29349.830794079688,
+          "latency_p50_ms": 0.531,
+          "latency_p90_ms": 0.697,
+          "latency_p99_ms": 0.923
+        }
+      ]
+    },
+    {
+      "runtime": "docker",
+      "iteration": 14,
+      "order": 40,
+      "warmup": false,
+      "create_ms": 62.418,
+      "ready_ms": 63.195,
+      "stop_ms": 103.087,
+      "stopped_ms": 0,
+      "remove_ms": 24.978,
+      "mem_ready_bytes": 6819938,
+      "mem_idle_bytes": 6738149,
+      "mem_source": "cgroup:docker-stats",
+      "load": [
+        {
+          "target": "http://127.0.0.1:51676/",
+          "requests": 285785,
+          "errors": 0,
+          "rps": 28574.485524809443,
+          "latency_p50_ms": 0.546,
+          "latency_p90_ms": 0.722,
+          "latency_p99_ms": 0.957
+        }
+      ]
+    },
+    {
+      "runtime": "jerboa",
+      "iteration": 7,
+      "order": 41,
+      "warmup": false,
+      "create_ms": 38.503,
+      "ready_ms": 52.466,
+      "stop_ms": 96.223,
+      "stopped_ms": 10.129,
+      "remove_ms": 8.789,
+      "mem_ready_bytes": 44056576,
+      "mem_idle_bytes": 44564480,
+      "mem_source": "vmm-rss:darwin-libproc-tree",
+      "load": [
+        {
+          "target": "http://127.0.0.1:51711/",
+          "requests": 718007,
+          "errors": 0,
+          "rps": 71785.5012147553,
+          "latency_p50_ms": 0.21,
+          "latency_p90_ms": 0.306,
+          "latency_p99_ms": 0.455
+        }
+      ]
+    },
+    {
+      "runtime": "docker",
+      "iteration": 22,
+      "order": 42,
+      "warmup": false,
+      "create_ms": 85.225,
+      "ready_ms": 86.245,
+      "stop_ms": 104.11,
+      "stopped_ms": 0,
+      "remove_ms": 24.744,
+      "mem_ready_bytes": 5964300,
+      "mem_idle_bytes": 5960105,
+      "mem_source": "cgroup:docker-stats",
+      "load": [
+        {
+          "target": "http://127.0.0.1:51738/",
+          "requests": 288247,
+          "errors": 0,
+          "rps": 28819.898725915835,
+          "latency_p50_ms": 0.541,
+          "latency_p90_ms": 0.715,
+          "latency_p99_ms": 0.936
+        }
+      ]
+    },
+    {
+      "runtime": "docker",
+      "iteration": 8,
+      "order": 43,
+      "warmup": false,
+      "create_ms": 57.861,
+      "ready_ms": 58.795,
+      "stop_ms": 112.088,
+      "stopped_ms": 0,
+      "remove_ms": 25.841,
+      "mem_ready_bytes": 5964300,
+      "mem_idle_bytes": 5964300,
+      "mem_source": "cgroup:docker-stats",
+      "load": [
+        {
+          "target": "http://127.0.0.1:51765/",
+          "requests": 290524,
+          "errors": 0,
+          "rps": 29048.077161015553,
+          "latency_p50_ms": 0.537,
+          "latency_p90_ms": 0.71,
+          "latency_p99_ms": 0.931
+        }
+      ]
+    },
+    {
+      "runtime": "jerboa",
+      "iteration": 11,
+      "order": 44,
+      "warmup": false,
+      "create_ms": 39.11,
+      "ready_ms": 52.051,
+      "stop_ms": 95.606,
+      "stopped_ms": 10.487,
+      "remove_ms": 8.715,
+      "mem_ready_bytes": 43909120,
+      "mem_idle_bytes": 44466176,
+      "mem_source": "vmm-rss:darwin-libproc-tree",
+      "load": [
+        {
+          "target": "http://127.0.0.1:51800/",
+          "requests": 726674,
+          "errors": 0,
+          "rps": 72651.16882074584,
+          "latency_p50_ms": 0.208,
+          "latency_p90_ms": 0.3,
+          "latency_p99_ms": 0.44
+        }
+      ]
+    },
+    {
+      "runtime": "docker",
+      "iteration": 4,
+      "order": 45,
+      "warmup": false,
+      "create_ms": 87.832,
+      "ready_ms": 88.597,
+      "stop_ms": 111.087,
+      "stopped_ms": 0,
+      "remove_ms": 24.099,
+      "mem_ready_bytes": 6008340,
+      "mem_idle_bytes": 6008340,
+      "mem_source": "cgroup:docker-stats",
+      "load": [
+        {
+          "target": "http://127.0.0.1:51827/",
+          "requests": 293068,
+          "errors": 0,
+          "rps": 29302.716909611197,
+          "latency_p50_ms": 0.532,
+          "latency_p90_ms": 0.699,
+          "latency_p99_ms": 0.927
+        }
+      ]
+    },
+    {
+      "runtime": "jerboa",
+      "iteration": 23,
+      "order": 46,
+      "warmup": false,
+      "create_ms": 38.332,
+      "ready_ms": 52.975,
+      "stop_ms": 93.432,
+      "stopped_ms": 9.966,
+      "remove_ms": 9.332,
+      "mem_ready_bytes": 43941888,
+      "mem_idle_bytes": 44515328,
+      "mem_source": "vmm-rss:darwin-libproc-tree",
+      "load": [
+        {
+          "target": "http://127.0.0.1:51857/",
+          "requests": 726645,
+          "errors": 0,
+          "rps": 72647.42876233371,
+          "latency_p50_ms": 0.208,
+          "latency_p90_ms": 0.301,
+          "latency_p99_ms": 0.443
+        }
+      ]
+    },
+    {
+      "runtime": "docker",
+      "iteration": 18,
+      "order": 47,
+      "warmup": false,
+      "create_ms": 85.23,
+      "ready_ms": 86.023,
+      "stop_ms": 107.191,
+      "stopped_ms": 0,
+      "remove_ms": 24.031,
+      "mem_ready_bytes": 6504316,
+      "mem_idle_bytes": 6491734,
+      "mem_source": "cgroup:docker-stats",
+      "load": [
+        {
+          "target": "http://127.0.0.1:51890/",
+          "requests": 293036,
+          "errors": 0,
+          "rps": 29299.298250661468,
+          "latency_p50_ms": 0.533,
+          "latency_p90_ms": 0.702,
+          "latency_p99_ms": 0.927
+        }
+      ]
+    },
+    {
+      "runtime": "docker",
+      "iteration": 25,
+      "order": 48,
+      "warmup": false,
+      "create_ms": 62.805,
+      "ready_ms": 63.436,
+      "stop_ms": 101.111,
+      "stopped_ms": 0,
+      "remove_ms": 24.591,
+      "mem_ready_bytes": 4423942,
+      "mem_idle_bytes": 4423942,
+      "mem_source": "cgroup:docker-stats",
+      "load": [
+        {
+          "target": "http://127.0.0.1:51919/",
+          "requests": 292044,
+          "errors": 0,
+          "rps": 29200.389571775588,
+          "latency_p50_ms": 0.535,
+          "latency_p90_ms": 0.703,
+          "latency_p99_ms": 0.928
+        }
+      ]
+    },
+    {
+      "runtime": "jerboa",
+      "iteration": 9,
+      "order": 49,
+      "warmup": false,
+      "create_ms": 38.398,
+      "ready_ms": 53.361,
+      "stop_ms": 93.352,
+      "stopped_ms": 9.921,
+      "remove_ms": 8.7,
+      "mem_ready_bytes": 43991040,
+      "mem_idle_bytes": 44498944,
+      "mem_source": "vmm-rss:darwin-libproc-tree",
+      "load": [
+        {
+          "target": "http://127.0.0.1:51949/",
+          "requests": 713585,
+          "errors": 0,
+          "rps": 71343.06581949827,
+          "latency_p50_ms": 0.21,
+          "latency_p90_ms": 0.315,
+          "latency_p99_ms": 0.462
+        }
+      ]
+    },
+    {
+      "runtime": "docker",
+      "iteration": 0,
+      "order": 50,
+      "warmup": false,
+      "create_ms": 87.924,
+      "ready_ms": 88.689,
+      "stop_ms": 107.472,
+      "stopped_ms": 0,
+      "remove_ms": 27.628,
+      "mem_ready_bytes": 6516899,
+      "mem_idle_bytes": 6484393,
+      "mem_source": "cgroup:docker-stats",
+      "load": [
+        {
+          "target": "http://127.0.0.1:51979/",
+          "requests": 288535,
+          "errors": 0,
+          "rps": 28848.719167180643,
+          "latency_p50_ms": 0.539,
+          "latency_p90_ms": 0.714,
+          "latency_p99_ms": 0.942
+        }
+      ]
+    },
+    {
+      "runtime": "docker",
+      "iteration": 16,
+      "order": 51,
+      "warmup": false,
+      "create_ms": 63.992,
+      "ready_ms": 64.864,
+      "stop_ms": 100.088,
+      "stopped_ms": 0,
+      "remove_ms": 24.945,
+      "mem_ready_bytes": 6557794,
+      "mem_idle_bytes": 6525288,
+      "mem_source": "cgroup:docker-stats",
+      "load": [
+        {
+          "target": "http://127.0.0.1:52008/",
+          "requests": 288785,
+          "errors": 0,
+          "rps": 28873.85491858997,
+          "latency_p50_ms": 0.541,
+          "latency_p90_ms": 0.714,
+          "latency_p99_ms": 0.939
+        }
+      ]
+    },
+    {
+      "runtime": "jerboa",
+      "iteration": 13,
+      "order": 52,
+      "warmup": false,
+      "create_ms": 37.931,
+      "ready_ms": 51.954,
+      "stop_ms": 94.017,
+      "stopped_ms": 10.266,
+      "remove_ms": 8.726,
+      "mem_ready_bytes": 44236800,
+      "mem_idle_bytes": 44728320,
+      "mem_source": "vmm-rss:darwin-libproc-tree",
+      "load": [
+        {
+          "target": "http://127.0.0.1:52041/",
+          "requests": 722058,
+          "errors": 0,
+          "rps": 72190.74371801331,
+          "latency_p50_ms": 0.21,
+          "latency_p90_ms": 0.301,
+          "latency_p99_ms": 0.437
+        }
+      ]
+    },
+    {
+      "runtime": "jerboa",
+      "iteration": 22,
+      "order": 53,
+      "warmup": false,
+      "create_ms": 33.122,
+      "ready_ms": 48.919,
+      "stop_ms": 93.061,
+      "stopped_ms": 10.095,
+      "remove_ms": 8.575,
+      "mem_ready_bytes": 43974656,
+      "mem_idle_bytes": 44548096,
+      "mem_source": "vmm-rss:darwin-libproc-tree",
+      "load": [
+        {
+          "target": "http://127.0.0.1:52068/",
+          "requests": 718151,
+          "errors": 0,
+          "rps": 71798.8103505266,
+          "latency_p50_ms": 0.21,
+          "latency_p90_ms": 0.305,
+          "latency_p99_ms": 0.448
+        }
+      ]
+    },
+    {
+      "runtime": "jerboa",
+      "iteration": 15,
+      "order": 54,
+      "warmup": false,
+      "create_ms": 32.698,
+      "ready_ms": 48.815,
+      "stop_ms": 91.888,
+      "stopped_ms": 10.247,
+      "remove_ms": 8.643,
+      "mem_ready_bytes": 43991040,
+      "mem_idle_bytes": 44515328,
+      "mem_source": "vmm-rss:darwin-libproc-tree",
+      "load": [
+        {
+          "target": "http://127.0.0.1:52096/",
+          "requests": 707837,
+          "errors": 0,
+          "rps": 70768.63925880632,
+          "latency_p50_ms": 0.211,
+          "latency_p90_ms": 0.317,
+          "latency_p99_ms": 0.471
+        }
+      ]
+    },
+    {
+      "runtime": "jerboa",
+      "iteration": 19,
+      "order": 55,
+      "warmup": false,
+      "create_ms": 32.124,
+      "ready_ms": 49.557,
+      "stop_ms": 93.458,
+      "stopped_ms": 10.258,
+      "remove_ms": 8.977,
+      "mem_ready_bytes": 44007424,
+      "mem_idle_bytes": 44515328,
+      "mem_source": "vmm-rss:darwin-libproc-tree",
+      "load": [
+        {
+          "target": "http://127.0.0.1:52128/",
+          "requests": 716465,
+          "errors": 0,
+          "rps": 71629.2510818167,
+          "latency_p50_ms": 0.21,
+          "latency_p90_ms": 0.309,
+          "latency_p99_ms": 0.459
+        }
+      ]
+    },
+    {
+      "runtime": "jerboa",
+      "iteration": 10,
+      "order": 56,
+      "warmup": false,
+      "create_ms": 32.611,
+      "ready_ms": 48.764,
+      "stop_ms": 90.441,
+      "stopped_ms": 10.044,
+      "remove_ms": 8.649,
+      "mem_ready_bytes": 44007424,
+      "mem_idle_bytes": 44498944,
+      "mem_source": "vmm-rss:darwin-libproc-tree",
+      "load": [
+        {
+          "target": "http://127.0.0.1:52157/",
+          "requests": 726604,
+          "errors": 0,
+          "rps": 72643.40991956476,
+          "latency_p50_ms": 0.208,
+          "latency_p90_ms": 0.301,
+          "latency_p99_ms": 0.441
+        }
+      ]
+    },
+    {
+      "runtime": "docker",
+      "iteration": 12,
+      "order": 57,
+      "warmup": false,
+      "create_ms": 87.599,
+      "ready_ms": 88.4,
+      "stop_ms": 108.33,
+      "stopped_ms": 0,
+      "remove_ms": 24.765,
+      "mem_ready_bytes": 4370464,
+      "mem_idle_bytes": 4370464,
+      "mem_source": "cgroup:docker-stats",
+      "load": [
+        {
+          "target": "http://127.0.0.1:52185/",
+          "requests": 292034,
+          "errors": 0,
+          "rps": 29198.763843635916,
+          "latency_p50_ms": 0.534,
+          "latency_p90_ms": 0.705,
+          "latency_p99_ms": 0.941
+        }
+      ]
+    },
+    {
+      "runtime": "jerboa",
+      "iteration": 27,
+      "order": 58,
+      "warmup": false,
+      "create_ms": 37.838,
+      "ready_ms": 52.311,
+      "stop_ms": 94.679,
+      "stopped_ms": 10.191,
+      "remove_ms": 8.792,
+      "mem_ready_bytes": 43909120,
+      "mem_idle_bytes": 44433408,
+      "mem_source": "vmm-rss:darwin-libproc-tree",
+      "load": [
+        {
+          "target": "http://127.0.0.1:52214/",
+          "requests": 735893,
+          "errors": 0,
+          "rps": 73572.77861455076,
+          "latency_p50_ms": 0.206,
+          "latency_p90_ms": 0.293,
+          "latency_p99_ms": 0.426
+        }
+      ]
+    },
+    {
+      "runtime": "jerboa",
+      "iteration": 16,
+      "order": 59,
+      "warmup": false,
+      "create_ms": 32.686,
+      "ready_ms": 49.007,
+      "stop_ms": 91.865,
+      "stopped_ms": 10.291,
+      "remove_ms": 8.671,
+      "mem_ready_bytes": 44007424,
+      "mem_idle_bytes": 44548096,
+      "mem_source": "vmm-rss:darwin-libproc-tree",
+      "load": [
+        {
+          "target": "http://127.0.0.1:52241/",
+          "requests": 719942,
+          "errors": 0,
+          "rps": 71978.01454859371,
+          "latency_p50_ms": 0.209,
+          "latency_p90_ms": 0.308,
+          "latency_p99_ms": 0.451
+        }
+      ]
+    },
+    {
+      "runtime": "jerboa",
+      "iteration": 5,
+      "order": 60,
+      "warmup": false,
+      "create_ms": 32.196,
+      "ready_ms": 48.415,
+      "stop_ms": 93.467,
+      "stopped_ms": 9.877,
+      "remove_ms": 8.55,
+      "mem_ready_bytes": 44007424,
+      "mem_idle_bytes": 44580864,
+      "mem_source": "vmm-rss:darwin-libproc-tree",
+      "load": [
+        {
+          "target": "http://127.0.0.1:52268/",
+          "requests": 715072,
+          "errors": 0,
+          "rps": 71490.69756636146,
+          "latency_p50_ms": 0.21,
+          "latency_p90_ms": 0.31,
+          "latency_p99_ms": 0.459
+        }
+      ]
+    },
+    {
+      "runtime": "jerboa",
+      "iteration": 8,
+      "order": 61,
+      "warmup": false,
+      "create_ms": 32.417,
+      "ready_ms": 50.249,
+      "stop_ms": 93.006,
+      "stopped_ms": 10.191,
+      "remove_ms": 8.994,
+      "mem_ready_bytes": 44040192,
+      "mem_idle_bytes": 44548096,
+      "mem_source": "vmm-rss:darwin-libproc-tree",
+      "load": [
+        {
+          "target": "http://127.0.0.1:52302/",
+          "requests": 725965,
+          "errors": 0,
+          "rps": 72579.99440202305,
+          "latency_p50_ms": 0.208,
+          "latency_p90_ms": 0.3,
+          "latency_p99_ms": 0.44
+        }
+      ]
+    },
+    {
+      "runtime": "jerboa",
+      "iteration": 3,
+      "order": 62,
+      "warmup": false,
+      "create_ms": 32.412,
+      "ready_ms": 49.662,
+      "stop_ms": 95.229,
+      "stopped_ms": 10.299,
+      "remove_ms": 8.983,
+      "mem_ready_bytes": 43974656,
+      "mem_idle_bytes": 44498944,
+      "mem_source": "vmm-rss:darwin-libproc-tree",
+      "load": [
+        {
+          "target": "http://127.0.0.1:52330/",
+          "requests": 736102,
+          "errors": 0,
+          "rps": 73591.67360525491,
+          "latency_p50_ms": 0.206,
+          "latency_p90_ms": 0.294,
+          "latency_p99_ms": 0.426
+        }
+      ]
+    },
+    {
+      "runtime": "docker",
+      "iteration": 9,
+      "order": 63,
+      "warmup": false,
+      "create_ms": 91.937,
+      "ready_ms": 92.88,
+      "stop_ms": 109.325,
+      "stopped_ms": 0,
+      "remove_ms": 24.428,
+      "mem_ready_bytes": 6495928,
+      "mem_idle_bytes": 6488588,
+      "mem_source": "cgroup:docker-stats",
+      "load": [
+        {
+          "target": "http://127.0.0.1:52358/",
+          "requests": 293179,
+          "errors": 0,
+          "rps": 29313.545962283522,
+          "latency_p50_ms": 0.532,
+          "latency_p90_ms": 0.699,
+          "latency_p99_ms": 0.919
+        }
+      ]
+    },
+    {
+      "runtime": "jerboa",
+      "iteration": 25,
+      "order": 64,
+      "warmup": false,
+      "create_ms": 38.143,
+      "ready_ms": 51.565,
+      "stop_ms": 94.868,
+      "stopped_ms": 10.643,
+      "remove_ms": 8.682,
+      "mem_ready_bytes": 44138496,
+      "mem_idle_bytes": 44646400,
+      "mem_source": "vmm-rss:darwin-libproc-tree",
+      "load": [
+        {
+          "target": "http://127.0.0.1:52390/",
+          "requests": 727356,
+          "errors": 0,
+          "rps": 72720.06365655204,
+          "latency_p50_ms": 0.208,
+          "latency_p90_ms": 0.301,
+          "latency_p99_ms": 0.444
+        }
+      ]
+    },
+    {
+      "runtime": "jerboa",
+      "iteration": 26,
+      "order": 65,
+      "warmup": false,
+      "create_ms": 32.842,
+      "ready_ms": 49.058,
+      "stop_ms": 92.387,
+      "stopped_ms": 10.117,
+      "remove_ms": 8.796,
+      "mem_ready_bytes": 44007424,
+      "mem_idle_bytes": 44564480,
+      "mem_source": "vmm-rss:darwin-libproc-tree",
+      "load": [
+        {
+          "target": "http://127.0.0.1:52415/",
+          "requests": 725136,
+          "errors": 0,
+          "rps": 72496.5195227647,
+          "latency_p50_ms": 0.209,
+          "latency_p90_ms": 0.299,
+          "latency_p99_ms": 0.432
+        }
+      ]
+    }
+  ]
+}

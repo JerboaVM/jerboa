@@ -8,3 +8,4 @@ docker 29.8.2
 docker vm 10 cpu 12526370816 mem
 Spark 0.3.2 (hvf backend, aarch64)
 /opt/homebrew/bin/zstd
+docker desktop vmm: apple-virtualization-framework (the 4.95.0 default on this Mac; engine linux/virtualization-framework in the Docker Desktop log)
