@@ -1,0 +1,94 @@
+preparing jerboa image...
+preparing docker image...
+[1/66] jerboa     warmup=true  create=   69.3ms ready=  592.4ms stop=  125.7ms stopped=   24.2ms rm=   22.6ms mem=15.8MiB 
+[2/66] docker     warmup=true  create= 2225.0ms ready= 2227.9ms stop= 1764.6ms stopped=    0.0ms rm=  317.9ms mem=1.6MiB 
+[3/66] jerboa     warmup=true  create=   73.3ms ready=  482.1ms stop=  140.6ms stopped=   23.2ms rm=   22.8ms mem=15.9MiB 
+[4/66] docker     warmup=true  create= 1742.1ms ready= 1745.0ms stop= 1073.8ms stopped=    0.0ms rm=  361.6ms mem=1.6MiB 
+[5/66] jerboa     warmup=true  create=   63.7ms ready=  458.6ms stop=  150.3ms stopped=   24.4ms rm=   24.2ms mem=16.0MiB 
+[6/66] docker     warmup=true  create= 2480.0ms ready= 2483.4ms stop=  943.1ms stopped=    0.0ms rm=  338.0ms mem=1.8MiB 
+[7/66] docker     warmup=false create= 1900.5ms ready= 1903.2ms stop=  940.7ms stopped=    0.0ms rm=  375.4ms mem=1.8MiB 
+[8/66] jerboa     warmup=false create=   62.9ms ready=  499.5ms stop=  124.3ms stopped=   23.1ms rm=   22.0ms mem=15.6MiB 
+[9/66] docker     warmup=false create= 1778.2ms ready= 1781.0ms stop= 1034.2ms stopped=    0.0ms rm=  401.2ms mem=1.8MiB 
+[10/66] docker     warmup=false create= 1736.0ms ready= 1738.5ms stop= 1066.5ms stopped=    0.0ms rm=  338.7ms mem=1.6MiB 
+[11/66] jerboa     warmup=false create=   71.5ms ready=  477.9ms stop=  156.3ms stopped=   23.2ms rm=   23.3ms mem=15.7MiB 
+[12/66] docker     warmup=false create= 2016.6ms ready= 2019.3ms stop= 1048.0ms stopped=    0.0ms rm=  381.8ms mem=1.6MiB 
+[13/66] docker     warmup=false create= 2157.6ms ready= 2160.2ms stop=  928.4ms stopped=    0.0ms rm=  408.5ms mem=1.3MiB 
+[14/66] docker     warmup=false create= 2238.2ms ready= 2240.6ms stop= 1113.9ms stopped=    0.0ms rm=  343.3ms mem=1.8MiB 
+[15/66] jerboa     warmup=false create=   65.8ms ready=  469.3ms stop=  168.0ms stopped=   22.9ms rm=   25.8ms mem=16.0MiB 
+[16/66] docker     warmup=false create= 2084.1ms ready= 2087.3ms stop=  875.5ms stopped=    0.0ms rm=  403.5ms mem=1.6MiB 
+[17/66] jerboa     warmup=false create=   67.3ms ready=  488.1ms stop=  147.7ms stopped=   23.4ms rm=   22.0ms mem=16.0MiB 
+[18/66] docker     warmup=false create= 1701.1ms ready= 1703.7ms stop=  956.8ms stopped=    0.0ms rm=  321.6ms mem=1.6MiB 
+[19/66] jerboa     warmup=false create=   74.3ms ready=  504.6ms stop=  140.1ms stopped=   24.5ms rm=   26.5ms mem=15.7MiB 
+[20/66] docker     warmup=false create= 2131.0ms ready= 2133.5ms stop=  940.2ms stopped=    0.0ms rm=  348.7ms mem=1.6MiB 
+[21/66] jerboa     warmup=false create=   62.4ms ready=  489.3ms stop=  186.4ms stopped=   23.5ms rm=   22.2ms mem=15.9MiB 
+[22/66] docker     warmup=false create= 1792.1ms ready= 1795.4ms stop=  992.2ms stopped=    0.0ms rm=  325.9ms mem=1.7MiB 
+[23/66] docker     warmup=false create= 1963.2ms ready= 1965.9ms stop=  925.6ms stopped=    0.0ms rm=  354.7ms mem=1.5MiB 
+[24/66] docker     warmup=false create= 1818.9ms ready= 1821.9ms stop=  954.5ms stopped=    0.0ms rm=  329.6ms mem=1.6MiB 
+[25/66] docker     warmup=false create= 2025.7ms ready= 2028.8ms stop=  914.5ms stopped=    0.0ms rm=  333.0ms mem=1.6MiB 
+[26/66] docker     warmup=false create= 1840.2ms ready= 1843.2ms stop=  894.8ms stopped=    0.0ms rm=  317.0ms mem=1.8MiB 
+[27/66] jerboa     warmup=false create=   64.0ms ready=  480.4ms stop=  152.5ms stopped=   22.4ms rm=   22.1ms mem=16.0MiB 
+[28/66] docker     warmup=false create= 1774.8ms ready= 1777.6ms stop=  853.9ms stopped=    0.0ms rm=  428.0ms mem=1.9MiB 
+[29/66] docker     warmup=false create= 1818.4ms ready= 1821.0ms stop= 1310.3ms stopped=    0.0ms rm=  338.9ms mem=1.6MiB 
+[30/66] docker     warmup=false create= 2225.3ms ready= 2227.8ms stop= 1215.2ms stopped=    0.0ms rm=  356.7ms mem=1.3MiB 
+[31/66] docker     warmup=false create= 1689.1ms ready= 1691.1ms stop=  844.3ms stopped=    0.0ms rm=  316.7ms mem=1.8MiB 
+[32/66] jerboa     warmup=false create=   68.5ms ready=  498.4ms stop=  146.6ms stopped=   23.8ms rm=   23.2ms mem=15.9MiB 
+[33/66] docker     warmup=false create= 1826.1ms ready= 1828.7ms stop=  906.8ms stopped=    0.0ms rm=  319.8ms mem=1.5MiB 
+[34/66] jerboa     warmup=false create=   62.1ms ready=  473.8ms stop=  148.5ms stopped=   25.0ms rm=   24.7ms mem=16.0MiB 
+[35/66] jerboa     warmup=false create=   58.9ms ready=  473.8ms stop=  154.7ms stopped=   22.9ms rm=   22.3ms mem=15.9MiB 
+[36/66] jerboa     warmup=false create=   69.7ms ready=  492.3ms stop=  153.3ms stopped=   22.9ms rm=   25.5ms mem=15.9MiB 
+[37/66] jerboa     warmup=false create=   64.5ms ready=  462.6ms stop=  119.6ms stopped=   22.0ms rm=   28.8ms mem=15.6MiB 
+[38/66] jerboa     warmup=false create=   73.2ms ready=  464.1ms stop=  122.4ms stopped=   22.3ms rm=   23.8ms mem=15.6MiB 
+[39/66] jerboa     warmup=false create=   78.8ms ready=  498.1ms stop=  146.1ms stopped=   25.4ms rm=   23.3ms mem=15.8MiB 
+[40/66] docker     warmup=false create= 1620.0ms ready= 1623.1ms stop= 1216.2ms stopped=    0.0ms rm=  354.1ms mem=1.8MiB 
+[41/66] docker     warmup=false create= 1766.9ms ready= 1769.0ms stop=  871.2ms stopped=    0.0ms rm=  364.3ms mem=1.6MiB 
+[42/66] jerboa     warmup=false create=   69.7ms ready=  485.8ms stop=  152.0ms stopped=   23.4ms rm=   23.8ms mem=15.9MiB 
+[43/66] docker     warmup=false create= 1753.2ms ready= 1756.0ms stop= 1450.0ms stopped=    0.0ms rm=  333.2ms mem=1.8MiB 
+[44/66] docker     warmup=false create= 1830.9ms ready= 1833.0ms stop=  912.6ms stopped=    0.0ms rm=  318.4ms mem=1.6MiB 
+[45/66] jerboa     warmup=false create=   85.6ms ready=  501.9ms stop=  150.0ms stopped=   22.8ms rm=   21.7ms mem=15.6MiB 
+[46/66] docker     warmup=false create= 1925.8ms ready= 1928.1ms stop= 1817.2ms stopped=    0.0ms rm=  323.1ms mem=1.6MiB 
+[47/66] jerboa     warmup=false create=   74.9ms ready=  482.4ms stop=  112.1ms stopped=   22.0ms rm=   20.9ms mem=15.7MiB 
+[48/66] docker     warmup=false create= 2409.5ms ready= 2412.1ms stop= 1094.3ms stopped=    0.0ms rm=  366.3ms mem=1.6MiB 
+[49/66] docker     warmup=false create= 1781.6ms ready= 1784.1ms stop=  890.0ms stopped=    0.0ms rm=  324.5ms mem=1.6MiB 
+[50/66] jerboa     warmup=false create=   70.4ms ready=  489.8ms stop=  153.6ms stopped=   33.7ms rm=   30.2ms mem=15.9MiB 
+[51/66] docker     warmup=false create= 1854.4ms ready= 1856.9ms stop=  886.6ms stopped=    0.0ms rm=  322.7ms mem=1.5MiB 
+[52/66] docker     warmup=false create= 1787.2ms ready= 1791.6ms stop=  924.8ms stopped=    0.0ms rm=  595.7ms mem=1.6MiB 
+[53/66] jerboa     warmup=false create=   64.9ms ready=  474.9ms stop=  167.2ms stopped=   29.8ms rm=   28.9ms mem=15.9MiB 
+[54/66] jerboa     warmup=false create=   78.7ms ready=  474.4ms stop=  115.4ms stopped=   24.0ms rm=   22.7ms mem=15.9MiB 
+[55/66] jerboa     warmup=false create=   64.5ms ready=  495.0ms stop=  128.5ms stopped=   22.4ms rm=   20.8ms mem=15.7MiB 
+[56/66] jerboa     warmup=false create=   67.4ms ready=  466.4ms stop=  128.2ms stopped=   23.4ms rm=   24.1ms mem=16.1MiB 
+[57/66] jerboa     warmup=false create=   70.9ms ready=  481.5ms stop=  149.8ms stopped=   23.9ms rm=   21.5ms mem=15.6MiB 
+[58/66] docker     warmup=false create= 1832.9ms ready= 1835.8ms stop= 1099.9ms stopped=    0.0ms rm=  354.5ms mem=1.5MiB 
+[59/66] jerboa     warmup=false create=   64.8ms ready=  467.1ms stop=  162.2ms stopped=   23.4ms rm=   22.9ms mem=15.9MiB 
+[60/66] jerboa     warmup=false create=   64.1ms ready=  485.9ms stop=  134.2ms stopped=   24.9ms rm=   22.7ms mem=15.6MiB 
+[61/66] jerboa     warmup=false create=   64.4ms ready=  476.1ms stop=  151.3ms stopped=   24.7ms rm=   22.1ms mem=15.8MiB 
+[62/66] jerboa     warmup=false create=   61.1ms ready=  468.0ms stop=  156.6ms stopped=   22.7ms rm=   22.1ms mem=16.0MiB 
+[63/66] jerboa     warmup=false create=   77.1ms ready=  455.2ms stop=  140.2ms stopped=   23.7ms rm=   22.9ms mem=15.6MiB 
+[64/66] docker     warmup=false create= 1959.2ms ready= 1962.1ms stop=  915.7ms stopped=    0.0ms rm=  321.7ms mem=1.6MiB 
+[65/66] jerboa     warmup=false create=   64.8ms ready=  474.9ms stop=  156.6ms stopped=   23.6ms rm=   22.8ms mem=15.9MiB 
+[66/66] jerboa     warmup=false create=   61.8ms ready=  466.7ms stop=  121.3ms stopped=   22.7ms rm=   24.1ms mem=15.5MiB 
+IMAGE   LOGICAL  ALLOCATED  GZIP    ZSTD    BINARY VERIFIED
+jerboa  71.0MiB  5.7MiB     2.6MiB  2.0MiB  true
+docker  2.4MiB   -          2.4MiB  2.4MiB  true
+
+RUNTIME  METRIC                 N   MEDIAN  95% CI            P90     P99     MEAN±SD
+jerboa   create_ms              30  66.6    [64.5, 70.3]      77.2    83.6    68.3±6.2
+jerboa   ready_ms               30  479.1   [474.1, 487.6]    498.5   503.8   480.6±13.1
+jerboa   stop_ms                30  149.2   [140.1, 153.1]    162.7   181.1   144.9±17.3
+jerboa   stopped_ms             30  23.4    [22.9, 23.8]      25.1    32.6    23.9±2.3
+jerboa   remove_ms              30  22.9    [22.2, 23.8]      26.7    29.8    23.7±2.3
+jerboa   mem_ready_mib          30  15.9    [15.7, 15.9]      16.0    16.1    15.8±0.2
+jerboa   mem_idle_mib           30  15.9    [15.8, 15.9]      16.0    16.1    15.8±0.2
+jerboa   load_published_p99_ms  30  19.6    [19.2, 20.0]      20.4    20.8    19.6±0.6
+jerboa   load_published_rps     30  2034.8  [2009.0, 2043.7]  2074.8  2089.4  2028.7±34.2
+docker   create_ms              30  1831.9  [1789.6, 1944.5]  2164.4  2359.8  1901.3±185.9
+docker   ready_ms               30  1834.4  [1793.5, 1947.0]  2167.0  2362.4  1904.0±185.9
+docker   stop_ms                30  940.4   [915.1, 1048.0]   1225.6  1710.7  1026.5±207.6
+docker   stopped_ms             30  0.0     [0.0, 0.0]        0.0     0.0     0.0±0.0
+docker   remove_ms              30  341.1   [327.7, 356.7]    404.0   547.1   357.4±54.3
+docker   mem_ready_mib          30  1.6     [1.6, 1.6]        1.8     1.9     1.6±0.1
+docker   mem_idle_mib           30  1.5     [1.4, 1.6]        1.6     1.8     1.5±0.1
+docker   load_direct_p99_ms     30  7.7     [7.5, 7.8]        8.0     8.2     7.7±0.3
+docker   load_direct_rps        30  6642.8  [6622.6, 6710.6]  6819.1  6859.3  6661.3±104.1
+docker   load_published_p99_ms  30  10.4    [10.2, 10.8]      11.1    11.3    10.5±0.4
+docker   load_published_rps     30  3959.8  [3875.6, 3991.5]  4013.6  4028.1  3922.9±91.3
+exit=0 secs=2088

@@ -1,0 +1,10 @@
+Mon Dec 21 10:55:54 UTC 2026
+Darwin mac 27.2.0 Darwin Kernel Version 27.2.0: Wed Oct 14 23:48:06 PDT 2026; root:xnu-13432.41.4~25/RELEASE_ARM64_T8142 arm64
+Apple M5
+10
+17179869184
+27.2.1
+docker 29.8.2
+docker vm 10 cpu 12526370816 mem
+Spark 0.3.2 (hvf backend, aarch64)
+/opt/homebrew/bin/zstd
