@@ -284,6 +284,9 @@ aliases and publications from the VM's own configuration.
 
 - Not portable: the same host, OS build, VMM build and device model are
   required, and the store is not an export format.
+  An update of Jerboa that ships a different Spark build leaves earlier
+  snapshots unusable: their restore is refused with `the snapshot was taken
+  with a different Spark build`. Take them again after the update.
 - No VMs without a named network, no cross-VM clone, no change of network
   or IP. A VM with volumes is restored only onto volumes that have not
   changed since the snapshot.

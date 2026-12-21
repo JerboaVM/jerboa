@@ -197,6 +197,9 @@ whenever it cannot tell. A daemon that takes VMs over shows them as they
 were: `jerboa ps`, `logs` (with what the guest printed meanwhile and a line
 `[jerboa] the daemon restarted at ... and took over this running VM`),
 `stop`, `rm`, `stats`, health checks, snapshots and `--rm` work as before.
+An upgrade that ships a different Spark build is the exception for
+snapshots: those taken before it are not restored after it (see
+[Snapshots]({% link snapshots.md %})).
 Their sockets, consoles and Spark's working files (in `/run/jerboa/spark`,
 Spark's `TMPDIR`) are in `/run/jerboa`, a directory only the `jerboa` user
 can enter, which the service keeps across restarts and the host empties

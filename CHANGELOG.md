@@ -40,7 +40,9 @@ upgraded in place: their history is in the git history of this file.
   longer fail with `…/spark (deleted): No such file or directory`. On macOS
   the build a snapshot records is the one that took it. VMs started by an
   earlier Spark keep its behaviour: restart one to snapshot it after the
-  update.
+  update. A snapshot records the Spark build that took it, so snapshots
+  taken with Spark 0.3.1 cannot be restored after the update (`the snapshot
+  was taken with a different Spark build`).
 
 ### Fixed
 
@@ -80,7 +82,6 @@ upgraded in place: their history is in the git history of this file.
   The daemon now exits only once every VM it stopped is recorded stopped
   (and a `--rm` VM is removed), and a daemon that starts removes the
   temporary files that interrupted writes left in its VM records.
-
 - **A compose field of the wrong type is named in the error.** A service's
   `environment:` written as a mapping failed with `decode service networks:
   … cannot unmarshal !!map into []string`, blaming `networks`; a decoding
