@@ -117,6 +117,7 @@ func endUnrecordedSupervisor(id string) {
 func removeVMRuntimeFiles(id string) {
 	_ = os.Remove(nativeFCSocketPath(id))
 	_ = os.Remove(consolePath(id))
+	removeConsoleAnchor(id)
 	// The socket of its network link (and its peer control socket), which
 	// the daemon that made them did not live to remove: a runtime dir that
 	// outlives the daemon would keep them until the host restarts.

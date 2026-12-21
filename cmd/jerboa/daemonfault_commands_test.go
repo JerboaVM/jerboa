@@ -153,12 +153,16 @@ func TestDaemonFault_LogsStripTerminalControlSequences(t *testing.T) {
 
 // Following logs polls the daemon. When the daemon dies between two polls the
 // command ends with an error, and what was already printed stays printed.
+//
+// v0.1.5 rc1 (F-2): following waits for the daemon to answer again, as one
+// that restarts does; a daemon that takes connections and never answers is
+// waited for no longer than one that is gone.
 func TestDaemonFault_LogsFollowDaemonDies(t *testing.T) {
 	d := fdNew(t).
 		on("VM.Logs", fdSeq(fdOK(api.LogsResponse{Logs: "line one\n"}), fdHangup())).
 		on("VM.Get", fdOK(api.VMInfo{ID: "vm-1", State: "running"}))
 	res := fdRun(t, d.endpoint, "logs", "--follow", "vm-1")
-	fdRequireCleanFailure(t, res, "logs")
+	fdRequireCleanFailure(t, res, "logs", "did not answer again within 200ms")
 	assert.Equal(t, "line one\n", res.stdout)
 }
 

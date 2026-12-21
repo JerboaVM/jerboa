@@ -56,6 +56,7 @@ var (
 
 // consoleLaunch is a console file opened for a VMM about to be launched.
 type consoleLaunch struct {
+	id   string
 	path string
 	w    *os.File // the VMM's stdout and stderr
 	r    *os.File // the daemon's handle, read and emptied
@@ -67,6 +68,8 @@ type consoleLaunch struct {
 // that handle.
 func openConsole(id string) (*consoleLaunch, error) {
 	path := consolePath(id)
+	// The count of a log the file held before is not this one's.
+	removeConsoleAnchor(id)
 	w, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_TRUNC|os.O_APPEND, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("console file: %w", err)
@@ -81,7 +84,7 @@ func openConsole(id string) (*consoleLaunch, error) {
 	if !shareConsole(r, 0) {
 		slog.Debug("vm: console file not locked for reading", "path", path)
 	}
-	return &consoleLaunch{path: path, w: w, r: r}, nil
+	return &consoleLaunch{id: id, path: path, w: w, r: r}, nil
 }
 
 // abandon closes and removes a console whose VMM was not launched.
@@ -89,13 +92,20 @@ func (c *consoleLaunch) abandon() {
 	_ = c.w.Close()
 	_ = c.r.Close()
 	_ = os.Remove(c.path)
+	removeConsoleAnchor(c.id)
 }
 
 // launched starts following the console of v, whose VMM now holds the file,
-// into out. The daemon's copy of the VMM's handle is closed.
+// into out, which writes v's log. The daemon's copy of the VMM's handle is
+// closed. The log's count starts a run that daemons taking the VM over go
+// on with.
 func (c *consoleLaunch) launched(v *VM, out io.Writer) {
 	_ = c.w.Close()
 	t := newConsoleTail(v.ID, c.r, c.path, 0, out)
+	t.log = &v.logBuf
+	t.anchor = consoleAnchor{Run: newConsoleRun()}
+	v.logBuf.startRun(t.anchor.Run, 0)
+	t.mark(0)
 	v.setConsole(t)
 	go t.run()
 }
@@ -117,12 +127,14 @@ func adoptConsole(v *VM, note string) bool {
 		return false
 	}
 	t := newConsoleTail(v.ID, r, consolePath(v.ID), offset, &v.logBuf)
+	t.countFrom(&v.logBuf, offset)
 	t.drain(make([]byte, consoleReadSize))
 	if t.last == 0 || t.last == '\n' {
 		_, _ = io.WriteString(&v.logBuf, note)
 	} else if note != "" {
 		t.note, t.noteBy = note, time.Now().Add(consoleNoteWait)
 	}
+	t.mark(t.offset)
 	v.setConsole(t)
 	go t.run()
 	return true
@@ -136,6 +148,7 @@ func recoverConsole(v *VM) {
 		return
 	}
 	t := newConsoleTail(v.ID, r, consolePath(v.ID), offset, &v.logBuf)
+	t.countFrom(&v.logBuf, offset)
 	t.drain(make([]byte, consoleReadSize))
 	t.close()
 }
@@ -224,6 +237,12 @@ type consoleTail struct {
 	stop   chan struct{}
 	done   chan struct{}
 	once   sync.Once
+	// log is the VM's log out writes to, and anchor where the console
+	// file was in it when last recorded (console_anchor.go). Without a
+	// log nothing is recorded.
+	log      *safeBuffer
+	anchor   consoleAnchor
+	anchored bool
 }
 
 func newConsoleTail(vmID string, f *os.File, path string, offset int64, out io.Writer) *consoleTail {
@@ -245,6 +264,8 @@ func (t *consoleTail) run() {
 			t.writeNote()
 		}
 		t.trim()
+		// After a note, or the file emptied: the next daemon counts from here.
+		t.mark(t.offset)
 		select {
 		case <-t.stop:
 			// The VMM has exited: everything it wrote is in the file.
@@ -293,16 +314,20 @@ func (t *consoleTail) drain(buf []byte) int64 {
 // copyOut writes p, read from the file, to out, and a waiting note after
 // the first line break in it.
 func (t *consoleTail) copyOut(p []byte) {
+	at := t.offset
 	if t.note != "" {
 		if i := bytes.IndexByte(p, '\n'); i >= 0 {
+			t.mark(at)
 			// The log and the attach pipe never block and never fail.
 			_, _ = t.out.Write(p[:i+1])
 			_, _ = io.WriteString(t.out, t.note)
 			t.note = ""
 			p = p[i+1:]
+			at += int64(i + 1)
 		}
 	}
 	if len(p) > 0 {
+		t.mark(at)
 		_, _ = t.out.Write(p)
 	}
 }
@@ -354,6 +379,7 @@ func (t *consoleTail) finish() {
 func (t *consoleTail) close() {
 	_ = t.f.Close()
 	_ = os.Remove(t.path)
+	removeConsoleAnchor(t.vmID)
 }
 
 // setConsole records the console v's VMM writes to.

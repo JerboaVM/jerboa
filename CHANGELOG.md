@@ -51,8 +51,16 @@ upgraded in place: their history is in the git history of this file.
   line longer than 32 KiB can still be cut.
 - **`jerboa logs -f` goes on printing once the 4 MiB are full.** It stopped
   showing new output of a VM that had printed more than the daemon keeps.
-  When the daemon restarts, it goes on after what it already printed
-  instead of printing the whole log again.
+- **`jerboa logs -f` goes on across a restart of the daemon.** It ended with
+  `logs: decode response: EOF` (or `broken pipe`) as soon as the daemon
+  restarted (`jerboa daemon restart`, `systemctl restart`, a daemon killed
+  and started again). It now waits up to 60 seconds for the daemon to answer
+  again and goes on after what it printed: what the guest printed while no
+  daemon ran, the note of the restart and what follows, each line once, also
+  when the lines are all the same. The daemon that takes a running VM over
+  now counts its log as the previous one did, from a small file it keeps
+  next to the VM's console file. A VM the new daemon no longer knows, or a
+  daemon that does not come back, ends `logs -f` with an error that says so.
 - **The note of a daemon restart no longer splits a line of the guest's.**
   `[jerboa] the daemon restarted at … and took over this running VM` waits
   for the end of the line the guest was printing (2 seconds at most) instead
@@ -66,16 +74,18 @@ upgraded in place: their history is in the git history of this file.
   Desktop or `systemctl stop jerboad` could exit while it was still writing
   the stopped state of the last VM it stopped: that VM was left recorded as
   `stopping`, with an empty `.state.json.tmp-*` file in its directory, and
-  the next daemon reported it as `stopped (daemon restart)`, as if a recovery
-  had stopped it, in `jerboa ps` and `jerboa inspect`. The daemon now exits
-  only once every VM it stopped is recorded stopped (and a `--rm` VM is
-  removed), and a daemon that starts removes the temporary files that
-  interrupted writes left in its VM records.
+  the next daemon took it for a VM whose VMM had died while no daemon ran:
+  it logged `restore: marking vm as stopped (daemon restart)`, and `jerboa
+  inspect` showed `daemon_recovered: true` (`jerboa ps` showed `stopped`).
+  The daemon now exits only once every VM it stopped is recorded stopped
+  (and a `--rm` VM is removed), and a daemon that starts removes the
+  temporary files that interrupted writes left in its VM records.
 
 - **A compose field of the wrong type is named in the error.** A service's
   `environment:` written as a mapping failed with `decode service networks:
   … cannot unmarshal !!map into []string`, blaming `networks`; a decoding
-  error now names the field (`service field "ports": …`).
+  error now names the service and the field (`service "api": field "ports":
+  …`).
 - **Docs:** the PostgreSQL recipe in Getting Started pulls `jerboa/postgres`
   and sets `POSTGRES_PASSWORD`, as the image's README does, instead of
   running a local `postgresql` image that does not exist; `jerboa stop` says

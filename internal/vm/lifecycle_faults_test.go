@@ -666,7 +666,9 @@ func TestFaults_RunningStateThatCannotBeSaved(t *testing.T) {
 					}
 				})
 
-				durabletest.Inject(t, f, nth, nil)
+				// The writes of the VM's state, not the anchor of its console
+				// log, which the start does not depend on.
+				durabletest.Inject(t, f, nth, func(path string) bool { return !strings.HasSuffix(path, "-console.pos") })
 				err = mgr.Start(context.Background(), v.ID)
 				durable.SetFault(nil)
 

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -433,6 +434,11 @@ type fdResult struct {
 // the tests, and clears everything that would choose a daemon for it.
 func fdIsolate(t *testing.T) string {
 	t.Helper()
+	// logs --follow waits for a daemon that went away to come back; the
+	// fake ones that hang up do not.
+	wait := followReconnectWait
+	followReconnectWait = 200 * time.Millisecond
+	t.Cleanup(func() { followReconnectWait = wait })
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
