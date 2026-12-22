@@ -390,6 +390,10 @@ func TestVolumeSeed_FromImageHermeticErrorsAndFallback(t *testing.T) {
 			VolumeName: vol.ID, DiskPath: vol.DiskPath, Label: vol.Label, SizeBytes: vol.SizeBytes,
 			Image: m.DiskDigest, Src: "/data",
 		}, bytes.NewReader(nil))
+		if runtime.GOOS == "windows" {
+			require.ErrorContains(t, err, "burrow dump requires Unix")
+			return
+		}
 		require.NoError(t, err)
 		require.NotEmpty(t, res.Warnings)
 		require.Contains(t, res.Warnings[0], "did not preserve per-file ownership")
