@@ -283,7 +283,12 @@ func TestVolumeSeed_FromImageHermeticErrorsAndFallback(t *testing.T) {
 		dir := t.TempDir()
 		volStore, err := volume.NewStore(filepath.Join(dir, "volumes"))
 		require.NoError(t, err)
-		sock := "unix://" + filepath.Join(dir, "j.sock")
+		// Keep the Unix socket path short so Windows (108-byte AF_UNIX limit)
+		// and macOS (104-byte limit) never reject bind on long subtest names.
+		sockDir, err := os.MkdirTemp("", "jv-*")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+		sock := "unix://" + filepath.Join(sockDir, "j.sock")
 		srv, err := NewServer(vm.NewMockManager(), nil, sock, nil, "test")
 		require.NoError(t, err)
 		var imgStore *image.Store

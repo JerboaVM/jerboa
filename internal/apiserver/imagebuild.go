@@ -297,7 +297,7 @@ func (s *Server) handleVolumeSeedFromImage(ctx context.Context, p api.VolumeSeed
 		seedFn = s.burrowSeedTar
 	} else {
 		warnings = append(warnings, "installed burrow does not support tar export; volume seed fell back to directory extraction and did not preserve per-file ownership or exact modes")
-		ex, err := image.ExtractTemp(ctx, s.burrow, pinnedImg)
+		ex, err := image.ExtractTempInDir(ctx, s.burrow, pinnedImg, workDir)
 		if err != nil {
 			<-drained
 			s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: fmt.Sprintf("extract seed image: %v", err)})

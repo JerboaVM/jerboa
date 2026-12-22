@@ -483,22 +483,25 @@ files a program reads (configuration, routes, a site):
 			if err != nil {
 				return fmt.Errorf("volume create: %w", err)
 			}
+			rollback := func(seedErr error) error {
+				if rmErr := client.VolumeRemove(cmd.Context(), name, ""); rmErr != nil {
+					fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not remove unseeded volume %q after failure (%v); remove it with 'jerboa volume rm %s'\n", name, rmErr, name)
+				}
+				return seedErr
+			}
 			if seedImage != "" {
 				if err := seedVolumeFromImage(cmd, endpoint, verbose, name, seedImage, src, platform, verify, identity, cmd.OutOrStdout()); err != nil {
-					if rmErr := client.VolumeRemove(cmd.Context(), name, ""); rmErr != nil {
-						fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not remove unseeded volume %q after failure (%v); remove it with 'jerboa volume rm %s'\n", name, rmErr, name)
-					}
-					return err
+					return rollback(err)
 				}
 			}
 			if len(seedPkgs) > 0 {
 				if err := seedVolumeFromPkgs(cmd, endpoint, verbose, name, seedPkgs, pkgSource, src); err != nil {
-					return err
+					return rollback(err)
 				}
 			}
 			if fromDir != "" {
 				if err := seedVolumeFromDir(cmd, endpoint, verbose, name, fromDir, dirFiles, cmd.OutOrStdout()); err != nil {
-					return err
+					return rollback(err)
 				}
 			}
 			fmt.Fprintln(cmd.OutOrStdout(), v.ID)
