@@ -165,18 +165,35 @@ func Extract(ctx context.Context, run BurrowFunc, diskPath, dstDir string) (*Ext
 	if dstDir == "" {
 		return nil, fmt.Errorf("extract image: destination directory is required")
 	}
+	if runtime.GOOS == "windows" {
+		return nil, fmt.Errorf("extract image %s: %w", diskPath, ErrExtractUnsupported)
+	}
+	existed := false
+	if entries, err := os.ReadDir(dstDir); err == nil {
+		existed = true
+		if len(entries) > 0 {
+			return nil, fmt.Errorf("extract image: destination directory %s is not empty", dstDir)
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, fmt.Errorf("extract image: check destination %s: %w", dstDir, err)
+	}
 	km, err := ReadKernelManifest(ctx, run, diskPath)
 	if err != nil {
 		return nil, fmt.Errorf("extract image: %w", err)
-	}
-	if runtime.GOOS == "windows" {
-		return nil, fmt.Errorf("extract image %s: %w", diskPath, ErrExtractUnsupported)
 	}
 	cmd := run(ctx, "dump", diskPath, dstDir)
 	said := &boundedBuffer{max: burrowSaidMax}
 	cmd.Stdout = io.Discard
 	cmd.Stderr = said
 	if err := cmd.Run(); err != nil {
+		// Remove any partial tree left behind by a failed dump.
+		if !existed {
+			_ = RemoveTree(dstDir)
+		} else if partial, rerr := os.ReadDir(dstDir); rerr == nil {
+			for _, p := range partial {
+				_ = RemoveTree(filepath.Join(dstDir, p.Name()))
+			}
+		}
 		if msg := burrowMessages(said.String()); msg != "" {
 			return nil, fmt.Errorf("burrow dump: %s: %w", msg, err)
 		}
@@ -437,7 +454,10 @@ func ensureDirInRoot(root, guestDir string) (string, error) {
 			continue
 		}
 		nextTrail := append(append([]string(nil), trail...), comp)
-		hostPath := joinInRoot(absRoot, nextTrail)
+		hostPath, err := joinInRoot(absRoot, nextTrail)
+		if err != nil {
+			return "", err
+		}
 		info, err := os.Lstat(hostPath)
 		if os.IsNotExist(err) {
 			if mkErr := os.Mkdir(hostPath, 0o755); mkErr != nil {
@@ -470,7 +490,7 @@ func ensureDirInRoot(root, guestDir string) (string, error) {
 		}
 		trail = nextTrail
 	}
-	return joinInRoot(absRoot, trail), nil
+	return joinInRoot(absRoot, trail)
 }
 
 func resolveInRoot(root, guestPath string, followLast bool) (string, string, error) {
@@ -497,7 +517,10 @@ func resolveInRoot(root, guestPath string, followLast bool) (string, string, err
 			continue
 		}
 		nextTrail := append(append([]string(nil), trail...), comp)
-		hostPath := joinInRoot(absRoot, nextTrail)
+		hostPath, err := joinInRoot(absRoot, nextTrail)
+		if err != nil {
+			return "", "", err
+		}
 		info, err := os.Lstat(hostPath)
 		if err != nil {
 			return "", "", fmt.Errorf("/%s: %w", strings.Join(nextTrail, "/"), err)
@@ -525,7 +548,11 @@ func resolveInRoot(root, guestPath string, followLast bool) (string, string, err
 		trail = nextTrail
 	}
 	resolvedGuest := "/" + strings.Join(trail, "/")
-	return joinInRoot(absRoot, trail), resolvedGuest, nil
+	finalHost, err := joinInRoot(absRoot, trail)
+	if err != nil {
+		return "", "", err
+	}
+	return finalHost, resolvedGuest, nil
 }
 
 func splitGuestPath(p string) []string {
@@ -538,14 +565,25 @@ func splitGuestPath(p string) []string {
 	return parts
 }
 
-func joinInRoot(absRoot string, trail []string) string {
+// joinInRoot joins trail components onto absRoot and verifies the result stays
+// strictly within absRoot.
+func joinInRoot(absRoot string, trail []string) (string, error) {
 	if len(trail) == 0 {
-		return absRoot
+		return absRoot, nil
 	}
 	elems := make([]string, 0, len(trail)+1)
 	elems = append(elems, absRoot)
-	elems = append(elems, trail...)
-	return filepath.Join(elems...)
+	for _, c := range trail {
+		if c == "" || c == "." || c == ".." || strings.ContainsAny(c, "/\\\x00") {
+			return "", fmt.Errorf("invalid guest path component %q", c)
+		}
+		elems = append(elems, c)
+	}
+	joined := filepath.Clean(filepath.Join(elems...))
+	if joined != absRoot && !strings.HasPrefix(joined, absRoot+string(filepath.Separator)) {
+		return "", fmt.Errorf("guest path %q escapes root", strings.Join(trail, "/"))
+	}
+	return joined, nil
 }
 
 func burrowMessages(stderr string) string {

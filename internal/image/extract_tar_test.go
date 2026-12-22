@@ -336,3 +336,82 @@ func TestBaseTar_ContentUUIDChangesOnOwner(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEqual(t, u1, u2)
 }
+
+// TestWriteMergedTar_HardlinkPromotionOrder is a hermetic test (no burrow
+// required) verifying that when an overlay replaces a hard-link primary whose
+// survivors are NOT in lexicographical order in the base tar (z-link appears
+// before a-link), z-link is promoted to TypeReg and a-link points back to the
+// earlier z-link entry, never forward to a later archive entry.
+func TestWriteMergedTar_HardlinkPromotionOrder(t *testing.T) {
+	baseTar := filepath.Join(t.TempDir(), "base.tar")
+	f, err := os.Create(baseTar)
+	require.NoError(t, err)
+	tw := tar.NewWriter(f)
+	stamp := time.Unix(1_700_000_000, 0).UTC()
+	require.NoError(t, tw.WriteHeader(&tar.Header{
+		Name: "orig.txt", Typeflag: tar.TypeReg, Mode: 0o640, Uid: 42, Gid: 43, Size: 5, ModTime: stamp, Format: tar.FormatPAX,
+	}))
+	_, err = tw.Write([]byte("hello"))
+	require.NoError(t, err)
+	// z-link intentionally precedes a-link in tar order!
+	require.NoError(t, tw.WriteHeader(&tar.Header{
+		Name: "z-link.txt", Typeflag: tar.TypeLink, Linkname: "orig.txt", Mode: 0o640, ModTime: stamp, Format: tar.FormatPAX,
+	}))
+	require.NoError(t, tw.WriteHeader(&tar.Header{
+		Name: "a-link.txt", Typeflag: tar.TypeLink, Linkname: "orig.txt", Mode: 0o640, ModTime: stamp, Format: tar.FormatPAX,
+	}))
+	require.NoError(t, tw.Close())
+	require.NoError(t, f.Close())
+
+	baseIdx, err := IndexTar(baseTar)
+	require.NoError(t, err)
+
+	// Verify O(1) seek ReadFile works on both primary and hard link.
+	gotOrig, err := baseIdx.ReadFile("/orig.txt", 1024)
+	require.NoError(t, err)
+	require.Equal(t, "hello", string(gotOrig))
+	gotZ, err := baseIdx.ReadFile("/z-link.txt", 1024)
+	require.NoError(t, err)
+	require.Equal(t, "hello", string(gotZ))
+
+	ovFile := filepath.Join(t.TempDir(), "new.txt")
+	require.NoError(t, os.WriteFile(ovFile, []byte("new"), 0o644))
+
+	mergedPath := filepath.Join(t.TempDir(), "merged.tar")
+	mf, err := os.Create(mergedPath)
+	require.NoError(t, err)
+	_, err = writeMergedTar(
+		mf,
+		BuildConfig{BaseTar: baseTar, Created: stamp},
+		baseIdx,
+		[]tarOverlayItem{{guestPath: "orig.txt", hostPath: ovFile}},
+		map[string]bool{"orig.txt": true},
+		map[string]bool{"orig.txt": true},
+		map[string]string{"z-link.txt": "orig.txt"},
+		map[string]string{"a-link.txt": "z-link.txt"},
+	)
+	require.NoError(t, err)
+	require.NoError(t, mf.Close())
+
+	// Walk merged tar in archive order and verify z-link.txt (TypeReg) precedes
+	// a-link.txt (TypeLink -> z-link.txt).
+	rf, err := os.Open(mergedPath)
+	require.NoError(t, err)
+	defer func() { _ = rf.Close() }()
+	tr := tar.NewReader(rf)
+	seen := map[string]byte{}
+	for {
+		hdr, err := tr.Next()
+		if err != nil {
+			break
+		}
+		if hdr.Name == "a-link.txt" {
+			require.Equal(t, byte(tar.TypeLink), hdr.Typeflag)
+			require.Equal(t, "z-link.txt", hdr.Linkname)
+			require.Equal(t, byte(tar.TypeReg), seen["z-link.txt"], "hard link target must appear earlier in archive")
+		}
+		seen[hdr.Name] = hdr.Typeflag
+	}
+	require.Equal(t, byte(tar.TypeReg), seen["z-link.txt"])
+	require.Equal(t, byte(tar.TypeReg), seen["orig.txt"])
+}

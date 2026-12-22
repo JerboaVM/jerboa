@@ -186,16 +186,22 @@ func SnapshotTar(tarPath string) ([]TreeEntry, error) {
 	return entries, nil
 }
 
+// maxTarEntries caps the number of entries IndexTar and SnapshotTar will
+// accept from a single base tar archive.
+const maxTarEntries = 1_000_000
+
 // TarEntryMeta is the indexed header metadata of one entry in a base tar.
 type TarEntryMeta struct {
-	Path     string // clean relative guest path (no leading slash)
-	Typeflag byte
-	Mode     int64
-	UID      int
-	GID      int
-	Size     int64
-	ModTime  time.Time
-	Linkname string
+	Path       string // clean relative guest path (no leading slash)
+	Typeflag   byte
+	Mode       int64
+	UID        int
+	GID        int
+	Size       int64
+	ModTime    time.Time
+	Linkname   string
+	Order      int   // 0-based order of appearance in the tar archive
+	DataOffset int64 // byte offset of payload start in tarPath (regular files)
 }
 
 // TarIndex indexes a POSIX tar archive in memory so Jerboa can resolve guest
@@ -218,6 +224,7 @@ func IndexTar(tarPath string) (*TarIndex, error) {
 		tarPath: tarPath,
 		entries: map[string]TarEntryMeta{},
 	}
+	order := 0
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -225,6 +232,10 @@ func IndexTar(tarPath string) (*TarIndex, error) {
 		}
 		if err != nil {
 			return nil, fmt.Errorf("index tar: %w", err)
+		}
+		order++
+		if order > maxTarEntries {
+			return nil, fmt.Errorf("index tar: archive exceeds %d entries", maxTarEntries)
 		}
 		rel, ok, err := cleanTarRel(hdr.Name)
 		if err != nil {
@@ -237,15 +248,23 @@ func IndexTar(tarPath string) (*TarIndex, error) {
 		if tf == 0 {
 			tf = tar.TypeReg
 		}
+		var dataOff int64
+		if tf == tar.TypeReg {
+			if off, serr := f.Seek(0, io.SeekCurrent); serr == nil {
+				dataOff = off
+			}
+		}
 		idx.entries[rel] = TarEntryMeta{
-			Path:     rel,
-			Typeflag: tf,
-			Mode:     hdr.Mode,
-			UID:      hdr.Uid,
-			GID:      hdr.Gid,
-			Size:     hdr.Size,
-			ModTime:  hdr.ModTime,
-			Linkname: hdr.Linkname,
+			Path:       rel,
+			Typeflag:   tf,
+			Mode:       hdr.Mode,
+			UID:        hdr.Uid,
+			GID:        hdr.Gid,
+			Size:       hdr.Size,
+			ModTime:    hdr.ModTime,
+			Linkname:   hdr.Linkname,
+			Order:      order,
+			DataOffset: dataOff,
 		}
 	}
 	return idx, nil
@@ -410,32 +429,20 @@ func (idx *TarIndex) ReadFile(guestPath string, maxBytes int64) ([]byte, error) 
 		return nil, fmt.Errorf("open base tar: %w", err)
 	}
 	defer func() { _ = f.Close() }()
-	tr := tar.NewReader(f)
-	for {
-		hdr, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			break
+	if meta.DataOffset > 0 {
+		if _, err := f.Seek(meta.DataOffset, io.SeekStart); err != nil {
+			return nil, fmt.Errorf("seek /%s in base tar: %w", resolved, err)
 		}
-		if err != nil {
-			return nil, fmt.Errorf("read base tar: %w", err)
-		}
-		rel, ok, err := cleanTarRel(hdr.Name)
-		if err != nil {
-			return nil, fmt.Errorf("read base tar: %w", err)
-		}
-		if !ok || rel != resolved {
-			continue
-		}
-		data, err := io.ReadAll(io.LimitReader(tr, maxBytes+1))
+		data, err := io.ReadAll(io.LimitReader(f, meta.Size))
 		if err != nil {
 			return nil, fmt.Errorf("read /%s from base tar: %w", resolved, err)
 		}
-		if int64(len(data)) > maxBytes {
-			return nil, fmt.Errorf("/%s exceeds %d bytes", resolved, maxBytes)
+		if int64(len(data)) != meta.Size {
+			return nil, fmt.Errorf("short read /%s from base tar: got %d, want %d", resolved, len(data), meta.Size)
 		}
 		return data, nil
 	}
-	return nil, fmt.Errorf("/%s not found in base tar", resolved)
+	return []byte{}, nil
 }
 
 // DefaultHome mirrors defaultHome for a base tar: the single directory under
@@ -638,48 +645,47 @@ func buildBurrowFromTar(ctx context.Context, cfg BuildConfig, img string, minDis
 	}
 
 	// If a base regular file is replaced AND another base entry is a hard link
-	// pointing to it, promote the first surviving hard link to a regular file
-	// holding the original bytes (matching POSIX unlink+create semantics).
-	promotedTarget := map[string]string{}  // oldTarget -> first surviving hardlink path
+	// pointing to it, promote the survivor that appears FIRST in tar order to a
+	// regular file holding the original bytes (matching POSIX unlink+create
+	// semantics and ensuring later hard links always name an earlier tar entry).
+	promotedTarget := map[string]string{}  // oldRegTarget -> first surviving hardlink path (in tar order)
 	repointHardlink := map[string]string{} // other hardlink path -> promoted path
 	needOriginalBytes := map[string]bool{}
+	byTarget := map[string][]TarEntryMeta{}
 	for _, meta := range baseIdx.entries {
-		if meta.Typeflag != tar.TypeLink {
+		if meta.Typeflag != tar.TypeLink || replaced[meta.Path] {
 			continue
 		}
-		if replaced[meta.Path] {
-			continue
-		}
+		// Resolve chained links to the underlying regular file in baseIdx.
 		origTarget, ok, err := cleanTarRel(meta.Linkname)
-		if err != nil || !ok || !replaced[origTarget] {
+		if err != nil || !ok {
 			continue
 		}
-		if first, exists := promotedTarget[origTarget]; !exists {
-			promotedTarget[origTarget] = meta.Path
-			needOriginalBytes[origTarget] = true
-		} else {
-			repointHardlink[meta.Path] = first
+		for hops := 0; hops < maxSymlinkHops; hops++ {
+			tm, exists := baseIdx.entries[origTarget]
+			if !exists || tm.Typeflag != tar.TypeLink {
+				break
+			}
+			next, nok, nerr := cleanTarRel(tm.Linkname)
+			if nerr != nil || !nok {
+				break
+			}
+			origTarget = next
 		}
+		tm, exists := baseIdx.entries[origTarget]
+		if !exists || tm.Typeflag != tar.TypeReg || !replaced[origTarget] {
+			continue
+		}
+		byTarget[origTarget] = append(byTarget[origTarget], meta)
 	}
-	// Deterministic promotion when multiple hard links survived: sort them.
-	if len(promotedTarget) > 0 {
-		promotedTarget = map[string]string{}
-		repointHardlink = map[string]string{}
-		byTarget := map[string][]string{}
-		for _, meta := range baseIdx.entries {
-			if meta.Typeflag != tar.TypeLink || replaced[meta.Path] {
-				continue
-			}
-			if origTarget, ok, err := cleanTarRel(meta.Linkname); err == nil && ok && replaced[origTarget] {
-				byTarget[origTarget] = append(byTarget[origTarget], meta.Path)
-			}
-		}
-		for origTarget, paths := range byTarget {
-			sort.Strings(paths)
-			promotedTarget[origTarget] = paths[0]
-			for _, other := range paths[1:] {
-				repointHardlink[other] = paths[0]
-			}
+	for origTarget, survivors := range byTarget {
+		sort.Slice(survivors, func(i, j int) bool {
+			return survivors[i].Order < survivors[j].Order
+		})
+		promotedTarget[origTarget] = survivors[0].Path
+		needOriginalBytes[origTarget] = true
+		for _, other := range survivors[1:] {
+			repointHardlink[other.Path] = survivors[0].Path
 		}
 	}
 	promotedFrom := map[string]string{} // promotedPath -> origTarget
