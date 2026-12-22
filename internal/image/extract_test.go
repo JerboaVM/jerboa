@@ -14,6 +14,14 @@ import (
 )
 
 func TestBurrowManifestHelper(t *testing.T) {
+	if os.Getenv("JERBOA_TEST_MANIFEST_OVERFLOW") == "1" {
+		huge := make([]byte, maxKernelManifestBytes+16)
+		for i := range huge {
+			huge[i] = 'a'
+		}
+		_, _ = os.Stdout.Write(huge)
+		os.Exit(0)
+	}
 	out, ok := os.LookupEnv("JERBOA_TEST_MANIFEST_OUT")
 	if !ok {
 		return
@@ -491,10 +499,11 @@ func TestExtract_CorruptDiskAndNonEmptyDestWithBurrow(t *testing.T) {
 }
 
 func TestReadKernelManifest_Overflow(t *testing.T) {
-	huge := make([]byte, maxKernelManifestBytes+16)
-	for i := range huge {
-		huge[i] = 'a'
+	overflowBurrow := func(ctx context.Context, _ ...string) *exec.Cmd {
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestBurrowManifestHelper$")
+		cmd.Env = append(os.Environ(), "JERBOA_TEST_MANIFEST_OVERFLOW=1")
+		return cmd
 	}
-	_, err := ReadKernelManifest(context.Background(), fakeManifestBurrow(string(huge), "", false), "/tmp/huge.img")
+	_, err := ReadKernelManifest(context.Background(), overflowBurrow, "/tmp/huge.img")
 	require.ErrorContains(t, err, "exceeds")
 }
