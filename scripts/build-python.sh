@@ -50,7 +50,7 @@ cp -R "$TMPDIR/install/usr/local/lib/python${VERSION%.*}" "$OUTDIR/rootfs/usr/lo
 find "$OUTDIR/rootfs" -type f \( -name '*.o' -o -name '*.a' \) -delete
 # Drop what a unikernel never runs: the test suite, GUI and editor modules,
 # bundled pip wheels, build configuration, and optimized bytecode (only
-# loaded under python -O). jerboa pkg create applies the same rules.
+# loaded under python -O).
 PYLIB="$OUTDIR/rootfs/usr/local/lib/python${VERSION%.*}"
 rm -rf "$PYLIB"/test "$PYLIB"/idlelib "$PYLIB"/tkinter "$PYLIB"/turtledemo \
   "$PYLIB"/ensurepip "$PYLIB"/lib2to3 "$PYLIB"/pydoc_data "$PYLIB"/config-*

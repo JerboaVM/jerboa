@@ -214,12 +214,15 @@ func TestNodeVersionFromPackageJSON(t *testing.T) {
 		want    string
 	}{
 		{"no engines", `{"name": "app"}`, "22"},
-		{"exact version", `{"engines": {"node": "18.0.0"}}`, "18"},
-		{"caret version", `{"engines": {"node": "^20.10.0"}}`, "20"},
-		{"tilde version", `{"engines": {"node": "~16.14.0"}}`, "16"},
-		{"gte version", `{"engines": {"node": ">=18.0.0"}}`, "18"},
-		{"wildcard minor", `{"engines": {"node": "18.x"}}`, "18"},
-		{"range constraint", `{"engines": {"node": ">=18 <22"}}`, "18"},
+		{"exact published 22", `{"engines": {"node": "22.0.0"}}`, "22"},
+		{"exact published 24", `{"engines": {"node": "24.2.0"}}`, "24"},
+		{"caret 24", `{"engines": {"node": "^24.1.0"}}`, "24"},
+		{"gte 18 picks default 22", `{"engines": {"node": ">=18.0.0"}}`, "22"},
+		{"gte 24 picks 24", `{"engines": {"node": ">=24.0.0"}}`, "24"},
+		{"wildcard 24.x", `{"engines": {"node": "24.x"}}`, "24"},
+		{"legacy range falls back to default 22", `{"engines": {"node": ">=18 <22"}}`, "22"},
+		{"or range matching 22", `{"engines": {"node": "18.x || 22.x"}}`, "22"},
+		{"or range matching 24", `{"engines": {"node": "18.x || 24.x"}}`, "24"},
 		{"star version", `{"engines": {"node": "*"}}`, "22"},
 		{"empty version", `{"engines": {"node": ""}}`, "22"},
 	}
@@ -249,10 +252,30 @@ func TestNodeVersionFromPackageJSONNoFile(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "jerboa/python:3.12", pyBase)
 
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "pyproject.toml"), []byte("[project]\nrequires-python = \">=3.13,<3.15\"\n"), 0o644))
-	pyRangeBase, err := DefaultBaseImage(LangPython, dir)
-	require.NoError(t, err)
-	require.Equal(t, "jerboa/python:3.13", pyRangeBase)
+	pyCases := []struct {
+		spec string
+		want string
+	}{
+		{">=3.8", "jerboa/python:3.12"},
+		{">=3.9", "jerboa/python:3.12"},
+		{"<3.13", "jerboa/python:3.12"},
+		{"!=3.9", "jerboa/python:3.12"},
+		{"!=3.12", "jerboa/python:3.13"},
+		{">=3.13,<3.15", "jerboa/python:3.13"},
+		{"==3.13", "jerboa/python:3.13"},
+		{"~=3.14", "jerboa/python:3.14"},
+		{"3.14", "jerboa/python:3.14"},
+		{">=3.14", "jerboa/python:3.14"},
+	}
+	for _, tc := range pyCases {
+		t.Run("python_"+tc.spec, func(t *testing.T) {
+			d := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(d, "pyproject.toml"), []byte("[project]\nrequires-python = \""+tc.spec+"\"\n"), 0o644))
+			gotBase, err := DefaultBaseImage(LangPython, d)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, gotBase)
+		})
+	}
 
 	goBase, err := DefaultBaseImage(LangGo, dir)
 	require.NoError(t, err)
@@ -329,11 +352,13 @@ func TestPythonVersionFromConfig(t *testing.T) {
 	}{
 		{"no file", "", "3.12"},
 		{"no requires-python", "[project]\nname = \"app\"\n", "3.12"},
-		{"exact version", "[project]\nrequires-python = \">=3.11.0\"\n", "3.11"},
-		{"caret version", "[project]\nrequires-python = \"^3.10\"\n", "3.10"},
-		{"tilde version", "[project]\nrequires-python = \"~3.9\"\n", "3.9"},
-		{"gte", "[project]\nrequires-python = \">=3.12\"\n", "3.12"},
-		{"major only", "[project]\nrequires-python = \">=3\"\n", "3"},
+		{"gte 3.11 selects default 3.12", "[project]\nrequires-python = \">=3.11.0\"\n", "3.12"},
+		{"gte 3.8 selects default 3.12", "[project]\nrequires-python = \">=3.8\"\n", "3.12"},
+		{"gte 3.13 selects 3.13", "[project]\nrequires-python = \">=3.13\"\n", "3.13"},
+		{"exact 3.14", "[project]\nrequires-python = \"==3.14\"\n", "3.14"},
+		{"compatible 3.13", "[project]\nrequires-python = \"~=3.13\"\n", "3.13"},
+		{"gte 3.12", "[project]\nrequires-python = \">=3.12\"\n", "3.12"},
+		{"major only selects default 3.12", "[project]\nrequires-python = \">=3\"\n", "3.12"},
 	}
 
 	for _, tt := range tests {

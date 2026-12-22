@@ -218,10 +218,13 @@ class WorkflowContracts(unittest.TestCase):
    self.assertEqual(meta['sha256'],hashlib.sha256(archive.read_bytes()).hexdigest())
    # Pin content_digest against internal/package/content.go digestEntries format:
    # "<644|755> <sha256> <path>\n" over regular files only, sorted by path.
+   elf_sha=hashlib.sha256(b'ELF').hexdigest()
+   ver_sha=hashlib.sha256(b'18\n').hexdigest()
+   ctl_sha=hashlib.sha256(b'x').hexdigest()
    want_lines=''.join([
-    f"755 {hashlib.sha256(b'ELF').hexdigest()} usr/local/bin/postgres\n",
-    f"644 {hashlib.sha256(b'18\n').hexdigest()} var/lib/postgresql/data/pgdata/PG_VERSION\n",
-    f"644 {hashlib.sha256(b'x').hexdigest()} var/lib/postgresql/data/pgdata/global/pg_control\n",
+    f'755 {elf_sha} usr/local/bin/postgres\n',
+    f'644 {ver_sha} var/lib/postgresql/data/pgdata/PG_VERSION\n',
+    f'644 {ctl_sha} var/lib/postgresql/data/pgdata/global/pg_control\n',
    ])
    self.assertEqual(meta['content_digest'],'sha256:'+hashlib.sha256(want_lines.encode()).hexdigest())
    with tarfile.open(archive,'r:gz') as tf:
@@ -233,6 +236,43 @@ class WorkflowContracts(unittest.TestCase):
    self.assertIn('var/lib/postgresql/data/pgdata/global/pg_control',names)
    self.assertNotIn('var/lib/postgresql/data/pgdata/global',names)
    self.assertIn('usr/local/bin/postgres',names)
+ def test_archive_package_symlinks_and_ldd_closure(self):
+  import tarfile
+  with tempfile.TemporaryDirectory() as d:
+   dp=Path(d)
+   root=dp/'dist/pkg/ruby/3.4.13'
+   (root/'rootfs/usr/local/lib').mkdir(parents=True)
+   (root/'rootfs/usr/local/lib/libruby.so.3.4').write_bytes(b'LIBDATA')
+   os.symlink('libruby.so.3.4',root/'rootfs/usr/local/lib/libruby.so')
+   # Fake ELF binary (starts with \x7fELF, little-endian x86_64 machine=62).
+   elf_hdr=b'\x7fELF\x02\x01\x01' + b'\x00'*11 + b'\x3e\x00' + b'\x00'*44
+   (root/'ruby').write_bytes(elf_hdr)
+   (root/'ruby').chmod(0o755)
+   # Fake shared library + fake ldd on PATH to exercise ldd_deps closure.
+   fake_lib=dp/'libfake.so.1'
+   fake_lib.write_bytes(b'SHAREDLIB')
+   fake_bin=dp/'bin';fake_bin.mkdir()
+   fake_ldd=fake_bin/'ldd'
+   fake_ldd.write_text(f'#!/bin/sh\necho "libfake.so.1 => {fake_lib} (0x00007f000000)"\n')
+   fake_ldd.chmod(0o755)
+   home=dp/'home'
+   env={**os.environ,'HOME':str(home),'PATH':str(fake_bin)+os.pathsep+os.environ.get('PATH',''),'PACKAGE_NAME':'ruby','PACKAGE_VERSION':'3.4.13'}
+   subprocess.run([sys.executable,str(ROOT/'scripts/release/archive-package.py')],cwd=d,check=True,env=env)
+   archive=next((home/'.jerboa/packages/ruby/3.4.13').rglob('files.tar.gz'))
+   with tarfile.open(archive,'r:gz') as tf:
+    members={m.name:m for m in tf.getmembers()}
+   self.assertIn('usr/local/lib/libruby.so',members)
+   self.assertTrue(members['usr/local/lib/libruby.so'].issym())
+   self.assertEqual(members['usr/local/lib/libruby.so'].linkname,'libruby.so.3.4')
+   lib_guest=str(fake_lib).lstrip('/')
+   self.assertIn(lib_guest,members)
+   self.assertTrue(members[lib_guest].isfile())
+   # A relative symlink escaping rootfs/ must be rejected rather than dereferenced.
+   (dp/'host-secret.txt').write_text('secret')
+   os.symlink('../../../../../../host-secret.txt',root/'rootfs/usr/local/lib/escape')
+   res=subprocess.run([sys.executable,str(ROOT/'scripts/release/archive-package.py')],cwd=d,env=env,capture_output=True,text=True)
+   self.assertNotEqual(res.returncode,0)
+   self.assertIn('escapes rootfs',res.stderr)
  def test_package_index_is_immutable(self):
   script=ROOT/'scripts/package-index.py'
   def stage(root,data,content):

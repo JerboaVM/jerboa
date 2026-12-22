@@ -6,9 +6,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
-	"strconv"
 	"strings"
-	"time"
 )
 
 // ContentDigestPrefix is the algorithm prefix of a package content digest.
@@ -77,18 +75,4 @@ func ValidContentDigest(d string) bool {
 	}
 	_, err := hex.DecodeString(hexPart)
 	return err == nil
-}
-
-// archiveTime is the modification time written into package archives and the
-// creation time of new packages: SOURCE_DATE_EPOCH when set, so rebuilding the
-// same files gives a byte-identical archive. Without it archive entries use
-// the Unix epoch and the package records the current time.
-func archiveTime() (entries, created time.Time) {
-	if v := strings.TrimSpace(os.Getenv("SOURCE_DATE_EPOCH")); v != "" {
-		if secs, err := strconv.ParseInt(v, 10, 64); err == nil && secs >= 0 {
-			t := time.Unix(secs, 0).UTC()
-			return t, t
-		}
-	}
-	return time.Unix(0, 0).UTC(), time.Now().UTC()
 }

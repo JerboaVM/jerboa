@@ -362,9 +362,21 @@ func nodeEntrypoint(dir string, override string) (string, error) {
 }
 
 var (
-	nodeMajorRE  = regexp.MustCompile(`\d+`)
-	pyMajMinorRE = regexp.MustCompile(`(\d+)\.(\d+)`)
-	pyMajorRE    = regexp.MustCompile(`\d+`)
+	nodeClauseRE = regexp.MustCompile(`^(>=|<=|!=|==|[<>^~=])?\s*v?(\d+)(?:\.(\d+|x|\*))?(?:\.(\d+|x|\*))?$`)
+	pyClauseRE   = regexp.MustCompile(`^(>=|<=|!=|==|~=|[<>])\s*(\d+)(?:\.(\d+))?(?:\.(\d+|\*))?$`)
+	pyBareRE     = regexp.MustCompile(`^(\d+)\.(\d+)(?:\.\d+)?$`)
+)
+
+// Published official base image tags, ordered from lowest to highest.
+// DefaultBaseImage picks the default tag when it satisfies the project's
+// version constraint, otherwise the lowest published tag that satisfies it,
+// falling back to the default when a broad/legacy constraint (e.g. ">=3.8" or
+// ">=18 <22") matches no older tag or cannot be parsed.
+var (
+	publishedNodeMajors = []int{22, 24}
+	defaultNodeMajor    = 22
+	publishedPythonVers = [][2]int{{3, 12}, {3, 13}, {3, 14}}
+	defaultPythonVer    = [2]int{3, 12}
 )
 
 // DefaultBaseImage returns the default official base image for interpreted
@@ -389,9 +401,196 @@ func DefaultBaseImage(lang Lang, dir string) (string, error) {
 	}
 }
 
+func selectNodeVersion(spec string) string {
+	spec = strings.TrimSpace(spec)
+	if spec == "" || spec == "*" {
+		return strconv.Itoa(defaultNodeMajor)
+	}
+	branches := strings.Split(spec, "||")
+	matchesBranch := func(cand int, branch string) bool {
+		tokens := strings.Fields(strings.ReplaceAll(branch, ",", " "))
+		if len(tokens) == 0 {
+			return false
+		}
+		for _, tok := range tokens {
+			m := nodeClauseRE.FindStringSubmatch(tok)
+			if m == nil {
+				return false
+			}
+			op := m[1]
+			val, err := strconv.Atoi(m[2])
+			if err != nil {
+				return false
+			}
+			switch op {
+			case "", "=", "==", "^", "~":
+				if cand != val {
+					return false
+				}
+			case ">=":
+				if cand < val {
+					return false
+				}
+			case ">":
+				if cand <= val {
+					return false
+				}
+			case "<=":
+				if cand > val {
+					return false
+				}
+			case "<":
+				if cand >= val {
+					return false
+				}
+			case "!=":
+				if cand == val {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+		return true
+	}
+	matchesAny := func(cand int) bool {
+		for _, b := range branches {
+			if matchesBranch(cand, b) {
+				return true
+			}
+		}
+		return false
+	}
+	if matchesAny(defaultNodeMajor) {
+		return strconv.Itoa(defaultNodeMajor)
+	}
+	for _, cand := range publishedNodeMajors {
+		if matchesAny(cand) {
+			return strconv.Itoa(cand)
+		}
+	}
+	return strconv.Itoa(defaultNodeMajor)
+}
+
+func cmpPyVer(a, b [2]int) int {
+	if a[0] != b[0] {
+		if a[0] < b[0] {
+			return -1
+		}
+		return 1
+	}
+	if a[1] < b[1] {
+		return -1
+	}
+	if a[1] > b[1] {
+		return 1
+	}
+	return 0
+}
+
+func selectPythonVersion(spec string) string {
+	spec = strings.TrimSpace(spec)
+	if spec == "" {
+		return fmt.Sprintf("%d.%d", defaultPythonVer[0], defaultPythonVer[1])
+	}
+	if m := pyBareRE.FindStringSubmatch(spec); m != nil {
+		maj, err1 := strconv.Atoi(m[1])
+		min, err2 := strconv.Atoi(m[2])
+		if err1 == nil && err2 == nil {
+			for _, cand := range publishedPythonVers {
+				if cand == [2]int{maj, min} {
+					return fmt.Sprintf("%d.%d", cand[0], cand[1])
+				}
+			}
+		}
+		return fmt.Sprintf("%d.%d", defaultPythonVer[0], defaultPythonVer[1])
+	}
+	clauses := strings.Split(spec, ",")
+	matchesAll := func(cand [2]int) bool {
+		parsed := 0
+		for _, raw := range clauses {
+			raw = strings.TrimSpace(raw)
+			if raw == "" {
+				continue
+			}
+			m := pyClauseRE.FindStringSubmatch(raw)
+			if m == nil {
+				return false
+			}
+			parsed++
+			op := m[1]
+			maj, err := strconv.Atoi(m[2])
+			if err != nil {
+				return false
+			}
+			hasMinor := m[3] != ""
+			min := 0
+			if hasMinor {
+				min, err = strconv.Atoi(m[3])
+				if err != nil {
+					return false
+				}
+			}
+			hasPatch := m[4] != "" && m[4] != "*"
+			target := [2]int{maj, min}
+			cmp := cmpPyVer(cand, target)
+			switch op {
+			case "==", "~=":
+				if hasMinor {
+					if cand != target {
+						return false
+					}
+				} else if cand[0] != maj {
+					return false
+				}
+			case ">=":
+				if cmp < 0 {
+					return false
+				}
+			case ">":
+				if hasPatch {
+					if cmp < 0 {
+						return false
+					}
+				} else if cmp <= 0 {
+					return false
+				}
+			case "<=":
+				if cmp > 0 {
+					return false
+				}
+			case "<":
+				if hasPatch {
+					if cmp > 0 {
+						return false
+					}
+				} else if cmp >= 0 {
+					return false
+				}
+			case "!=":
+				if hasMinor && !hasPatch && cand == target {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+		return parsed > 0
+	}
+	if matchesAll(defaultPythonVer) {
+		return fmt.Sprintf("%d.%d", defaultPythonVer[0], defaultPythonVer[1])
+	}
+	for _, cand := range publishedPythonVers {
+		if matchesAll(cand) {
+			return fmt.Sprintf("%d.%d", cand[0], cand[1])
+		}
+	}
+	return fmt.Sprintf("%d.%d", defaultPythonVer[0], defaultPythonVer[1])
+}
+
 // nodeVersionFromPackageJSON reads the "engines.node" field from package.json
-// and extracts the leading major version (e.g. ">=18 <22" or "18.x" → "18").
-// Defaults to "22" if not specified or unparseable.
+// and picks a published Node major tag that satisfies the constraint.
+// Defaults to "22" if not specified, unparseable, or unsatisfied by published tags.
 func nodeVersionFromPackageJSON(dir string) (string, error) {
 	data, err := os.ReadFile(filepath.Join(dir, "package.json"))
 	if err != nil {
@@ -409,10 +608,7 @@ func nodeVersionFromPackageJSON(dir string) (string, error) {
 	if err := json.Unmarshal(data, &pkg); err != nil {
 		return "22", nil //nolint:nilerr // malformed file → use default node version
 	}
-	if major := nodeMajorRE.FindString(pkg.Engines.Node); major != "" {
-		return major, nil
-	}
-	return "22", nil
+	return selectNodeVersion(pkg.Engines.Node), nil
 }
 
 // PythonDriver builds Python projects into unikernel images.
@@ -594,13 +790,7 @@ func pythonVersionFromConfig(dir string) (string, error) {
 		return "3.12", nil
 	}
 
-	if m := pyMajMinorRE.FindStringSubmatch(cfg.Project.RequiresPython); len(m) == 3 {
-		return m[1] + "." + m[2], nil
-	}
-	if major := pyMajorRE.FindString(cfg.Project.RequiresPython); major != "" {
-		return major, nil
-	}
-	return "3.12", nil
+	return selectPythonVersion(cfg.Project.RequiresPython), nil
 }
 
 // rustStripConfigured reports whether the project already chooses how release

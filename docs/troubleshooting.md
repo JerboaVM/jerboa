@@ -142,51 +142,26 @@ prebuilt binary, point `jerboa build` directly at the ELF file.
 ### `raw build needs a program`
 
 `lang = "raw"` means "don't compile anything — run a binary from a package",
-but Jerboa could not figure out *which* binary. Raw builds resolve the program
-from, in order: `[program] path` in `unikernel.toml`, then the `Program`/`Args`
-declared by the ops package's own `package.manifest`.
+but Jerboa could not figure out *which* binary. Raw builds without `from`
+require `[program] path` in `unikernel.toml` pointing at a binary copied into
+the image via `[[copy]]` (or layer on top of a base image with `from`).
 
 **Fix**: add a `[program]` section with the full in-image path:
 
 ```toml
 [program]
-path = "/usr/local/pgsql/bin/postgres"
+path = "/usr/local/bin/postgres"
 ```
 
-or use an ops package that declares its program (most do), and make sure the
-package is actually listed (`pkgs = [...]` or `--pkg`).
-
-### `program "..." not found in resolved packages (--pkg)`
-
-`[program] path` did not match any file shipped by the declared packages.
-Matching tries the exact path, then a path suffix, then the basename.
-
-**Fix**: list the package contents to find the real path:
-
-```sh
-jerboa pkg get postgresql:18.7 --source jerboa
-# the package tree is extracted under the local package store; check the
-# build's verbose output (-V) for the resolved file list
-```
-
-Then set `[program] path` to the full path as it exists **inside the image**.
-
-With an ops package and no `[program]`, the program is the manifest's
-`Program`, not the first element of `Args` (that is argv[0]); see
-[Raw mode]({% link build-concepts.md %}#raw-mode). Releases up to 0.1.0 took
-`Args[0]` and failed here with names such as `"-b"`, `"start"` or `"java"`.
+or declare a base image with `from = "jerboa/..."` to inherit its program.
 
 ### `platform mismatch: /<path>: platform linux/arm64 conflicts with linux/amd64`
 
-Every ELF file of a package is for another platform than the image's: the
-package was published for the wrong architecture (for example
-`eyberg/bob:0.0.2`, listed as amd64, holds an arm64 binary). ELF files that
-the program does not load, next to files for the right platform (object
-files, the native libraries of other platforms in a JVM application), no
-longer cause this.
+The ELF binary or base image is for a different CPU architecture than the
+target `--platform`.
 
-**Fix**: use the package's build for your platform, another version, or
-another publisher's package.
+**Fix**: build or pull the image for your target platform (`--platform linux/amd64`
+or `--platform linux/arm64`).
 
 ### `leaving out a library glibc loads at run time` (warning)
 
@@ -227,11 +202,12 @@ against the files being packed.
 
 **Fix**, one of:
 
-- add the package that ships the missing libraries (`--pkg` / `[build] pkgs`)
+- build on top of a base image (`from = "jerboa/..."`) that includes the
+  runtime and its shared libraries
 - build a **static** binary instead (Go with `CGO_ENABLED=0`, Rust with the
   musl target) — static binaries need nothing else
-- if importing from Docker, `jerboa pkg from-docker` bundles the library
-  closure automatically — prefer it over hand-copying `.so` files
+- if importing from Docker, `jerboa import` bundles the library closure
+  automatically — prefer it over hand-copying `.so` files
 
 Preflight errors abort the build on purpose: the same problem at boot time
 produces a much more cryptic message inside the guest. If you are certain the
@@ -263,33 +239,30 @@ rustup target add x86_64-unknown-linux-musl    # or aarch64-unknown-linux-musl
 
 ### `different content collides at /<path>`
 
-Two files that end up at the same path inside the image have different content —
-for example, two packages that both ship a `README.md` at the image root.
+Two files in your build context claim the same destination path inside the
+image with different content.
 
-Files from your own project always take priority over package files at the
-same path, so this error only appears when two packages, or two files of your
-project, claim the same path.
+Files from your own project always take priority over base-image files at the
+same path, so this error only appears when two `[[copy]]` rules or project
+files map different content to the same guest path.
 
-**Fix**: remove one of the conflicting packages, or move one of your own files
-to a different path (for example with `--map source=destination` on
-`pkg create`).
+**Fix**: adjust your `[[copy]]` destinations so each guest path is written
+once.
 
-### `package "..." not found in ops manifest`
+### `jerboa pkg was removed` / `--pkg was removed`
 
-The package reference does not exist in the selected source, or the source is
-wrong. The default source is `ops` (`repo.ops.city`); ops refs always have a
-namespace: `eyberg/postgresql:11.3.0`, not `postgresql:11.3.0`.
+Jerboa 0.1.0 is images-only (like Docker): packages and the `ops` catalog were
+removed.
 
-**Fix**: search first, then copy the exact ref:
+**Fix**:
 
-```sh
-jerboa pkg search postgres
-jerboa pkg get eyberg/postgresql:11.3.0
-```
-
-Locally created packages (`pkg create`, `pkg from-docker`) live in the
-`jerboa` source — build with `--pkg-source jerboa` (or `pkg_source = "jerboa"`)
-to use them.
+- pull official images with `jerboa pull jerboa/<name>` (e.g.
+  `jerboa pull jerboa/postgres`, `jerboa pull jerboa/python:3.12`)
+- layer your app on top with `from = "jerboa/..."` and `[[copy]]` in
+  `unikernel.toml` (or `--from`)
+- import binaries from Docker images directly with
+  `jerboa import <docker-image> --name <name>`
+- seed volumes from images with `jerboa volume create --seed-image <image>`
 
 ### `sets [build] sandbox = false` / `sets [build] network = true`
 
@@ -333,32 +306,6 @@ created is removed.
 
 **Fix**: check what the project's build commands do before building it again.
 A project that has to generate those files must do so before `jerboa build`.
-
-### `ops package "<name>" not found in the eyberg namespace`
-
-A runtime named without a namespace (`node:20`, `python:3.12`, or the one a
-language build picks for you) is looked up in the `eyberg` namespace only. When
-`eyberg` has no package for that version or architecture the build fails
-instead of taking another publisher's package of the same name.
-
-**Fix**: pick a version `eyberg` publishes (`jerboa pkg search node`), or name
-the publisher you want:
-
-```sh
-jerboa build . --pkg <namespace>/node:20
-```
-
-### `package index serial N is older than one already accepted`
-
-The signed package index carries a serial that grows with every publication,
-and `jerboa` remembers the newest one it accepted from each index URL. An
-older index, even with a valid signature, is refused and the cached copy is
-kept. `package index has no serial, but serial N was already accepted` is the
-same refusal for an index in the format before serials.
-
-**Fix**: retry later; a mirror or cache may be serving a superseded index. If
-the record itself is damaged (`package index state ... is corrupt`), delete
-`index-state.json` beside the cached `index.json`.
 
 ---
 
@@ -628,15 +575,15 @@ reach for it only when you want to discard the database.
 ### The database is empty after mounting a volume
 
 A fresh volume is empty, and mounting an empty volume over a path that has
-baked data (e.g. the data directory of the `postgresql` package) **shadows**
+baked data (e.g. the data directory of `jerboa/postgres`) **shadows**
 that data.
 
 **Fix**: seed the volume before first use — or create and seed in one step:
 
 ```sh
 jerboa volume create pgdata --size 1G \
-  --seed-pkg postgresql:18.7 --pkg-source jerboa --src /var/lib/postgresql/data
-jerboa run postgresql -v pgdata:/var/lib/postgresql/data --network pgnet -p 127.0.0.1:5432:5432
+  --seed-image jerboa/postgres --src /var/lib/postgresql/data
+jerboa run jerboa/postgres -v pgdata:/var/lib/postgresql/data --network pgnet -p 127.0.0.1:5432:5432
 ```
 
 ### `volume at "..." did not mount (...)`

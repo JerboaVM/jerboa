@@ -102,8 +102,8 @@ def main() -> None:
     plat_slug = plat.replace('/', '-')
     resources = root / 'rootfs'
 
-    # guest_rel -> (kind: 'file'|'dir', host_path_or_None, mode)
-    entries: dict[str, tuple[str, Path | None, int]] = {}
+    # guest_rel -> (kind: 'file'|'dir'|'symlink', host_path_or_linkname, mode)
+    entries: dict[str, tuple[str, Path | str | None, int]] = {}
 
     if resources.exists():
         prog_guest = f'usr/local/bin/{binary.name}'
@@ -117,12 +117,16 @@ def main() -> None:
         for p in sorted(resources.rglob('*')):
             rel = p.relative_to(resources).as_posix()
             if p.is_symlink():
-                target = p.resolve()
-                if not target.is_file():
-                    continue
-                entries[rel] = ('file', target, (target.stat().st_mode & 0o7777) or 0o644)
-                if is_elf(target):
-                    elf_inputs.append(target)
+                # Never dereference host symlinks (which could read host files
+                # outside rootfs/); preserve safe guest symlinks as SYMTYPE and
+                # reject relative symlinks that escape rootfs/.
+                link_target = os.readlink(p)
+                if not link_target.startswith('/'):
+                    parent = os.path.dirname(rel)
+                    norm = os.path.normpath(os.path.join(parent, link_target) if parent else link_target)
+                    if norm == '..' or norm.startswith('../'):
+                        raise SystemExit(f'Symlink {rel} -> {link_target} escapes rootfs')
+                entries[rel] = ('symlink', link_target, 0o777)
             elif p.is_file():
                 entries[rel] = ('file', p, (p.stat().st_mode & 0o7777) or 0o644)
                 if is_elf(p):
@@ -166,8 +170,15 @@ def main() -> None:
                         ti.mode = 0o755
                         ti.size = 0
                         tf.addfile(ti)
+                    elif kind == 'symlink':
+                        assert isinstance(host_path, str)
+                        ti.type = tarfile.SYMTYPE
+                        ti.linkname = host_path
+                        ti.mode = 0o777
+                        ti.size = 0
+                        tf.addfile(ti)
                     else:
-                        assert host_path is not None
+                        assert isinstance(host_path, Path)
                         data = host_path.read_bytes()
                         is_exec = bool(stat.S_IMODE(mode) & 0o111)
                         ti.type = tarfile.REGTYPE

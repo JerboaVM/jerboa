@@ -3,8 +3,6 @@ package pkg
 import (
 	"archive/tar"
 	"bytes"
-	"compress/gzip"
-	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -510,68 +508,6 @@ func ValidateReferences(refs []Reference, platform string) error {
 				return fmt.Errorf("unknown provenance kind %q", p.Kind)
 			}
 		}
-	}
-	return nil
-}
-
-// Verify the cached extraction still matches the archive whose hash is recorded.
-func verifyExtractedArchive(archivePath string, files []File) error {
-	af, err := os.Open(archivePath) //nolint:gosec // package store path
-	if err != nil {
-		return fmt.Errorf("platform operation: %w", err)
-	}
-	defer func() { _ = af.Close() }()
-	gz, err := gzip.NewReader(af)
-	if err != nil {
-		return fmt.Errorf("platform operation: %w", err)
-	}
-	defer gz.Close()
-	end := &endChecked{r: gz}
-	tr := tar.NewReader(end)
-	expected := map[string][32]byte{}
-	for {
-		hdr, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return fmt.Errorf("platform operation: %w", err)
-		}
-		if hdr.Typeflag != tar.TypeReg {
-			continue
-		}
-		h := sha256.New()
-		if _, err := io.Copy(h, tr); err != nil {
-			return fmt.Errorf("platform operation: %w", err)
-		}
-		var sum [32]byte
-		copy(sum[:], h.Sum(nil))
-		name := tarEntryName(hdr.Name)
-		if old, ok := expected[name]; ok && old != sum {
-			return fmt.Errorf("archive collision at %s", name)
-		}
-		expected[name] = sum
-	}
-	if err := end.complete(); err != nil {
-		return fmt.Errorf("platform operation: %w", err)
-	}
-	for _, f := range files {
-		if f.IsDir {
-			continue
-		}
-		got, err := fileDigest(f.HostPath)
-		if err != nil {
-			return fmt.Errorf("platform operation: %w", err)
-		}
-		name := tarEntryName(f.GuestPath)
-		want, ok := expected[name]
-		if !ok || got != want {
-			return fmt.Errorf("cached package content differs from archive at %s", name)
-		}
-		delete(expected, name)
-	}
-	if len(expected) != 0 {
-		return fmt.Errorf("cached package extraction is incomplete")
 	}
 	return nil
 }

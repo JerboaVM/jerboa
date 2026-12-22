@@ -140,23 +140,19 @@ jerboa build ./myapp --name myapp
 Node native addons and Python extensions without ARM64 Linux wheels also need to
 be built for Linux; macOS builds of them cannot be copied into the image.
 
-### When a package has no ARM64 version
+### Building and importing ARM64 images
 
-Not every package in the catalog is available for ARM64. For example, the
-PostgreSQL packages in the ops catalog are x86_64 only. You have three options:
+All official `jerboa/*` images publish both `linux/amd64` and `linux/arm64`.
+If you need a binary that is not yet in the official registry, you have three
+options:
 
-- **Use the first-party index** (`pkg_source = "jerboa"`): its packages, such
-  as `postgresql`, are built for ARM64 too.
-- **Create your own ARM64 package** from a Linux ARM64 binary, with no Docker
-  needed:
+- **Build from a base image** (`from = "jerboa/..."`) and copy your files with
+  `[[copy]]`.
+- **Import an ARM64 Docker image** directly into the local store:
 
   ```sh
-  jerboa pkg create myservice:1.0.0 ./myservice --platform linux/arm64
+  jerboa import myservice:1.0 --name myservice:1.0 --platform linux/arm64
   ```
-
-  You can also import one from an ARM64 Docker image with
-  `jerboa pkg from-docker ... --platform linux/arm64`. See
-  [Linux ARM64 packages]({% link packages-arm64.md %}).
 - **Run it on a Linux machine** and connect your Mac to it (see
   [Using a Linux daemon from your Mac](#using-a-linux-daemon-from-your-mac)).
 

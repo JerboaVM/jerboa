@@ -181,5 +181,3 @@ func TestContextPrecedenceUsesEffectiveGuestPath(t *testing.T) {
 	require.Len(t, resolved, 1)
 	require.Equal(t, srcReadme, resolved[0].HostPath)
 }
-
-
