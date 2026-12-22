@@ -498,4 +498,3 @@ func TestReadKernelManifest_Overflow(t *testing.T) {
 	_, err := ReadKernelManifest(context.Background(), fakeManifestBurrow(string(huge), "", false), "/tmp/huge.img")
 	require.ErrorContains(t, err, "exceeds")
 }
-

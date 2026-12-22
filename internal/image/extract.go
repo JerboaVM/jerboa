@@ -215,13 +215,19 @@ func RemoveTree(dir string) error {
 		return nil
 	}
 	_ = makeTreeWritable(dir)
-	return os.RemoveAll(dir)
+	if err := os.RemoveAll(dir); err != nil {
+		return fmt.Errorf("remove tree %s: %w", dir, err)
+	}
+	return nil
 }
 
 func makeTreeWritable(dir string) error {
 	info, err := os.Lstat(dir)
-	if err != nil || !info.IsDir() {
-		return err
+	if err != nil {
+		return fmt.Errorf("lstat %s: %w", dir, err)
+	}
+	if !info.IsDir() {
+		return nil
 	}
 	// Ensure owner can list, traverse and unlink entries inside dir.
 	if info.Mode().Perm()&0o700 != 0o700 {
@@ -229,7 +235,7 @@ func makeTreeWritable(dir string) error {
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return err
+		return fmt.Errorf("readdir %s: %w", dir, err)
 	}
 	for _, entry := range entries {
 		if entry.Type()&os.ModeSymlink != 0 {
@@ -355,13 +361,13 @@ func SnapshotTree(root string) ([]TreeEntry, error) {
 func hashFile(path string) (string, int64, error) {
 	f, err := os.Open(path) //nolint:gosec // controlled extracted image tree
 	if err != nil {
-		return "", 0, err
+		return "", 0, fmt.Errorf("open %s: %w", path, err)
 	}
 	defer func() { _ = f.Close() }()
 	h := sha256.New()
 	n, err := io.Copy(h, f)
 	if err != nil {
-		return "", 0, err
+		return "", 0, fmt.Errorf("hash %s: %w", path, err)
 	}
 	return hex.EncodeToString(h.Sum(nil)), n, nil
 }
@@ -413,7 +419,7 @@ func resolveParentInRoot(root, guestPath string, createMissing bool) (string, st
 func ensureDirInRoot(root, guestDir string) (string, error) {
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("abs root %s: %w", root, err)
 	}
 	remaining := splitGuestPath(guestDir)
 	var trail []string
@@ -473,7 +479,7 @@ func resolveInRoot(root, guestPath string, followLast bool) (string, string, err
 	}
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
-		return "", "", err
+		return "", "", fmt.Errorf("abs root %s: %w", root, err)
 	}
 	remaining := splitGuestPath(guestPath)
 	var trail []string

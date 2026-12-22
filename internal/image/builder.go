@@ -379,18 +379,17 @@ func injectUserFilesWithBase(cfg *BuildConfig, baseTarIdx *TarIndex) (cleanup fu
 	uid := processUID(cfg.Process)
 	shipped, hasPasswd := guestFile(cfg.PkgFiles, "etc/passwd")
 	home := ""
-	if hasPasswd {
+	switch {
+	case hasPasswd:
 		home = passwdHome(shipped.HostPath, uid)
-	} else if baseTarIdx != nil {
+	case baseTarIdx != nil:
 		if data, err := baseTarIdx.ReadFile("/etc/passwd", maxPasswdSize); err == nil {
 			home = passwdHomeBytes(data, uid)
-			hasPasswd = true
 		}
-	} else if cfg.BaseDir != "" {
+	case cfg.BaseDir != "":
 		if host, _, err := ResolveInRoot(cfg.BaseDir, "/etc/passwd"); err == nil {
 			if info, statErr := os.Lstat(host); statErr == nil && info.Mode().IsRegular() {
 				home = passwdHome(host, uid)
-				hasPasswd = true
 			}
 		}
 	}

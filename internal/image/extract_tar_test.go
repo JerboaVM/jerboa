@@ -228,8 +228,8 @@ func TestExportAndRebuildTarRoundTripWithBurrow(t *testing.T) {
 	//    - replace readonly file inside 0555 999:998 dir
 	//    - place file through /lib -> usr/lib symlink
 	//    - replace symlink /etc/abs-link without touching /usr/lib/data.txt
-	//    - replace hardlink primary /usr/share/doc-a.txt while doc-b.txt & doc-c.txt
-	//      keep the original "shared-inode" bytes and remain hardlinked to each other
+	//    - replace hard-link primary /usr/share/doc-a.txt while doc-b.txt & doc-c.txt
+	//      keep the original "shared-inode" bytes and remain linked to each other
 	//    - stage a template on /etc/locked/readonly.conf
 	ovDir := t.TempDir()
 	overRO := filepath.Join(ovDir, "ro.conf")
@@ -300,7 +300,7 @@ func TestExportAndRebuildTarRoundTripWithBurrow(t *testing.T) {
 	require.Equal(t, "libdata", string(origData))
 
 	// /usr/share/doc-a.txt has the new content; doc-b.txt was promoted with
-	// original bytes and doc-c.txt remains hardlinked to doc-b.txt!
+	// original bytes and doc-c.txt remains linked to doc-b.txt!
 	gotA, err := idx4.ReadFile("/usr/share/doc-a.txt", 1024)
 	require.NoError(t, err)
 	require.Equal(t, "replaced-a", string(gotA))

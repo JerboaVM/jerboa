@@ -40,7 +40,7 @@ func (e *Exported) Close() error {
 	e.TarPath = ""
 	e.ownsFile = false
 	if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
-		return err
+		return fmt.Errorf("remove exported tar %s: %w", p, err)
 	}
 	return nil
 }
@@ -122,7 +122,10 @@ func SnapshotTar(tarPath string) ([]TreeEntry, error) {
 		if err != nil {
 			return nil, fmt.Errorf("snapshot tar: %w", err)
 		}
-		rel, ok := cleanTarRel(hdr.Name)
+		rel, ok, err := cleanTarRel(hdr.Name)
+		if err != nil {
+			return nil, fmt.Errorf("snapshot tar: %w", err)
+		}
 		if !ok {
 			continue
 		}
@@ -148,7 +151,10 @@ func SnapshotTar(tarPath string) ([]TreeEntry, error) {
 				LinkTarget: hdr.Linkname,
 			})
 		case tar.TypeLink:
-			target, _ := cleanTarRel(hdr.Linkname)
+			target, _, err := cleanTarRel(hdr.Linkname)
+			if err != nil {
+				return nil, fmt.Errorf("snapshot tar %s: %w", rel, err)
+			}
 			entries = append(entries, TreeEntry{
 				Path:       rel,
 				Kind:       TreeHardlink,
@@ -220,7 +226,10 @@ func IndexTar(tarPath string) (*TarIndex, error) {
 		if err != nil {
 			return nil, fmt.Errorf("index tar: %w", err)
 		}
-		rel, ok := cleanTarRel(hdr.Name)
+		rel, ok, err := cleanTarRel(hdr.Name)
+		if err != nil {
+			return nil, fmt.Errorf("index tar: %w", err)
+		}
 		if !ok {
 			continue
 		}
@@ -380,8 +389,8 @@ func (idx *TarIndex) ReadFile(guestPath string, maxBytes int64) ([]byte, error) 
 		return nil, err
 	}
 	if meta.Typeflag == tar.TypeLink {
-		target, ok := cleanTarRel(meta.Linkname)
-		if !ok {
+		target, ok, err := cleanTarRel(meta.Linkname)
+		if err != nil || !ok {
 			return nil, fmt.Errorf("/%s: invalid hard link target %q", resolved, meta.Linkname)
 		}
 		resolved = target
@@ -398,7 +407,7 @@ func (idx *TarIndex) ReadFile(guestPath string, maxBytes int64) ([]byte, error) 
 	}
 	f, err := os.Open(idx.tarPath) //nolint:gosec // controlled exported image tar
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open base tar: %w", err)
 	}
 	defer func() { _ = f.Close() }()
 	tr := tar.NewReader(f)
@@ -408,13 +417,23 @@ func (idx *TarIndex) ReadFile(guestPath string, maxBytes int64) ([]byte, error) 
 			break
 		}
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read base tar: %w", err)
 		}
-		rel, ok := cleanTarRel(hdr.Name)
+		rel, ok, err := cleanTarRel(hdr.Name)
+		if err != nil {
+			return nil, fmt.Errorf("read base tar: %w", err)
+		}
 		if !ok || rel != resolved {
 			continue
 		}
-		return io.ReadAll(io.LimitReader(tr, maxBytes+1))
+		data, err := io.ReadAll(io.LimitReader(tr, maxBytes+1))
+		if err != nil {
+			return nil, fmt.Errorf("read /%s from base tar: %w", resolved, err)
+		}
+		if int64(len(data)) > maxBytes {
+			return nil, fmt.Errorf("/%s exceeds %d bytes", resolved, maxBytes)
+		}
+		return data, nil
 	}
 	return nil, fmt.Errorf("/%s not found in base tar", resolved)
 }
@@ -466,12 +485,26 @@ func passwdHomeBytes(data []byte, uid uint64) string {
 	return ""
 }
 
-func cleanTarRel(name string) (string, bool) {
-	cleaned := strings.TrimPrefix(path.Clean("/"+filepath.ToSlash(name)), "/")
-	if cleaned == "" || cleaned == "." {
-		return "", false
+// cleanTarRel validates and normalises a POSIX tar entry name to a clean
+// relative guest path (no leading slash). Paths containing "..", NUL bytes or
+// backslashes are explicitly rejected. Returns ("", false, nil) for root ("." / "/").
+func cleanTarRel(name string) (string, bool, error) {
+	if strings.ContainsRune(name, 0) {
+		return "", false, fmt.Errorf("tar path %q contains NUL byte", name)
 	}
-	return cleaned, true
+	if strings.ContainsRune(name, '\\') {
+		return "", false, fmt.Errorf("tar path %q contains backslash", name)
+	}
+	for _, part := range strings.Split(name, "/") {
+		if part == ".." {
+			return "", false, fmt.Errorf("tar path %q must not contain '..'", name)
+		}
+	}
+	cleaned := strings.TrimPrefix(path.Clean("/"+name), "/")
+	if cleaned == "" || cleaned == "." {
+		return "", false, nil
+	}
+	return cleaned, true, nil
 }
 
 // burrowTarArgs builds the `burrow mkfs --from-tar` command line. It omits
@@ -617,8 +650,8 @@ func buildBurrowFromTar(ctx context.Context, cfg BuildConfig, img string, minDis
 		if replaced[meta.Path] {
 			continue
 		}
-		origTarget, ok := cleanTarRel(meta.Linkname)
-		if !ok || !replaced[origTarget] {
+		origTarget, ok, err := cleanTarRel(meta.Linkname)
+		if err != nil || !ok || !replaced[origTarget] {
 			continue
 		}
 		if first, exists := promotedTarget[origTarget]; !exists {
@@ -637,7 +670,7 @@ func buildBurrowFromTar(ctx context.Context, cfg BuildConfig, img string, minDis
 			if meta.Typeflag != tar.TypeLink || replaced[meta.Path] {
 				continue
 			}
-			if origTarget, ok := cleanTarRel(meta.Linkname); ok && replaced[origTarget] {
+			if origTarget, ok, err := cleanTarRel(meta.Linkname); err == nil && ok && replaced[origTarget] {
 				byTarget[origTarget] = append(byTarget[origTarget], meta.Path)
 			}
 		}
@@ -693,9 +726,20 @@ func writeMergedTar(
 	stamp := fileTime(cfg.Created)
 
 	// 1. Stream surviving base entries verbatim (preserving mode, uid, gid,
-	// symlinks, hard links, case-sensitive names and PAX fields).
-	savedOriginal := map[string][]byte{}
-	savedOriginalMode := map[string]TarEntryMeta{}
+	// symlinks, hard links, case-sensitive names and PAX fields). Any replaced
+	// regular file that still has a surviving hard link is spooled to a temp
+	// file rather than buffered in memory so multi-GB files cannot OOM the build.
+	type spooledFile struct {
+		path string
+		size int64
+		meta TarEntryMeta
+	}
+	savedOriginal := map[string]spooledFile{}
+	defer func() {
+		for _, s := range savedOriginal {
+			_ = os.Remove(s.path)
+		}
+	}()
 	srcFile, err := os.Open(cfg.BaseTar) //nolint:gosec // controlled exported image tar
 	if err != nil {
 		return 0, fmt.Errorf("open base tar: %w", err)
@@ -710,14 +754,16 @@ func writeMergedTar(
 		if err != nil {
 			return 0, fmt.Errorf("read base tar: %w", err)
 		}
-		rel, ok := cleanTarRel(hdr.Name)
+		rel, ok, err := cleanTarRel(hdr.Name)
+		if err != nil {
+			return 0, fmt.Errorf("read base tar: %w", err)
+		}
 		if !ok {
 			// Preserve root metadata entry ("./") if present.
 			if hdr.Typeflag == tar.TypeDir {
 				outHdr := *hdr
 				outHdr.Format = tar.FormatPAX
 				outHdr.PAXRecords = nil
-				outHdr.Xattrs = nil
 				if err := tw.WriteHeader(&outHdr); err != nil {
 					return 0, fmt.Errorf("write merged root header: %w", err)
 				}
@@ -726,16 +772,28 @@ func writeMergedTar(
 		}
 		if replaced[rel] {
 			if needOriginalBytes[rel] {
-				data, err := io.ReadAll(tr)
+				tmp, err := os.CreateTemp("", "jerboa-hardlink-*")
 				if err != nil {
-					return 0, fmt.Errorf("read replaced base file %s: %w", rel, err)
+					return 0, fmt.Errorf("spool replaced base file %s: %w", rel, err)
 				}
-				savedOriginal[rel] = data
-				savedOriginalMode[rel] = TarEntryMeta{
-					Mode:    hdr.Mode,
-					UID:     hdr.Uid,
-					GID:     hdr.Gid,
-					ModTime: hdr.ModTime,
+				n, copyErr := io.Copy(tmp, tr)
+				closeErr := tmp.Close()
+				if copyErr != nil || closeErr != nil {
+					_ = os.Remove(tmp.Name())
+					if copyErr != nil {
+						return 0, fmt.Errorf("spool replaced base file %s: %w", rel, copyErr)
+					}
+					return 0, fmt.Errorf("spool replaced base file %s: %w", rel, closeErr)
+				}
+				savedOriginal[rel] = spooledFile{
+					path: tmp.Name(),
+					size: n,
+					meta: TarEntryMeta{
+						Mode:    hdr.Mode,
+						UID:     hdr.Uid,
+						GID:     hdr.Gid,
+						ModTime: hdr.ModTime,
+					},
 				}
 			}
 			continue
@@ -743,27 +801,31 @@ func writeMergedTar(
 		outHdr := *hdr
 		outHdr.Format = tar.FormatPAX
 		outHdr.PAXRecords = nil
-		outHdr.Xattrs = nil
 		if hdr.Typeflag == tar.TypeLink {
 			if origTarget, promoted := promotedFrom[rel]; promoted {
-				data, ok := savedOriginal[origTarget]
+				spooled, ok := savedOriginal[origTarget]
 				if !ok {
 					return 0, fmt.Errorf("hardlink %s target %s not seen before link", rel, origTarget)
 				}
-				origMeta := savedOriginalMode[origTarget]
 				outHdr.Typeflag = tar.TypeReg
 				outHdr.Linkname = ""
-				outHdr.Size = int64(len(data))
-				outHdr.Mode = origMeta.Mode
-				outHdr.Uid = origMeta.UID
-				outHdr.Gid = origMeta.GID
+				outHdr.Size = spooled.size
+				outHdr.Mode = spooled.meta.Mode
+				outHdr.Uid = spooled.meta.UID
+				outHdr.Gid = spooled.meta.GID
 				if err := tw.WriteHeader(&outHdr); err != nil {
 					return 0, fmt.Errorf("write promoted hardlink %s: %w", rel, err)
 				}
-				if _, err := tw.Write(data); err != nil {
-					return 0, fmt.Errorf("write promoted hardlink data %s: %w", rel, err)
+				sf, err := os.Open(spooled.path) //nolint:gosec // temp file created above
+				if err != nil {
+					return 0, fmt.Errorf("open spooled hardlink %s: %w", rel, err)
 				}
-				held += int64(len(data))
+				n, copyErr := io.Copy(tw, sf)
+				_ = sf.Close()
+				if copyErr != nil {
+					return 0, fmt.Errorf("write promoted hardlink data %s: %w", rel, copyErr)
+				}
+				held += n
 				continue
 			}
 			if newTarget, repointed := repointHardlink[rel]; repointed {
