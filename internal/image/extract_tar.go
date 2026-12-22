@@ -1250,6 +1250,73 @@ func SubtreeTar(srcTar, srcSubtree, dstTar string) (int64, error) {
 
 	const maxSubtreeSpoolBytes int64 = 1 << 30 // 1 GiB cap on spooled outside hard-link targets
 	var totalSpooled int64
+	if len(needSpool) > 0 {
+		// Pre-spool outside hard-link targets so an in-subtree link appearing
+		// before its target in the source tar still resolves cleanly.
+		pre := tar.NewReader(srcFile)
+		for {
+			hdr, err := pre.Next()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				_ = tw.Close()
+				_ = dstFile.Close()
+				return 0, fmt.Errorf("subtree tar read: %w", err)
+			}
+			rel, ok, err := cleanTarRel(hdr.Name)
+			if err != nil {
+				_ = tw.Close()
+				_ = dstFile.Close()
+				return 0, fmt.Errorf("subtree tar: %w", err)
+			}
+			if !ok || !needSpool[rel] {
+				continue
+			}
+			if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != 0 {
+				_ = tw.Close()
+				_ = dstFile.Close()
+				return 0, fmt.Errorf("subtree tar: hardlink target /%s is not a regular file", rel)
+			}
+			remaining := maxSubtreeSpoolBytes - totalSpooled
+			if hdr.Size > remaining {
+				_ = tw.Close()
+				_ = dstFile.Close()
+				return 0, fmt.Errorf("subtree tar: spooled hardlink targets exceed %d bytes", maxSubtreeSpoolBytes)
+			}
+			tmp, err := os.CreateTemp(filepath.Dir(dstTar), "jerboa-subtree-*")
+			if err != nil {
+				_ = tw.Close()
+				_ = dstFile.Close()
+				return 0, fmt.Errorf("subtree tar spool %s: %w", rel, err)
+			}
+			n, copyErr := io.Copy(tmp, io.LimitReader(pre, remaining+1))
+			closeErr := tmp.Close()
+			if copyErr != nil || closeErr != nil || n > remaining {
+				_ = os.Remove(tmp.Name())
+				_ = tw.Close()
+				_ = dstFile.Close()
+				if n > remaining {
+					return 0, fmt.Errorf("subtree tar: spooled hardlink targets exceed %d bytes", maxSubtreeSpoolBytes)
+				}
+				if copyErr != nil {
+					return 0, fmt.Errorf("subtree tar spool %s: %w", rel, copyErr)
+				}
+				return 0, fmt.Errorf("subtree tar spool %s: %w", rel, closeErr)
+			}
+			totalSpooled += n
+			spooledTargets[rel] = spooled{
+				path: tmp.Name(),
+				size: n,
+				meta: TarEntryMeta{Mode: hdr.Mode, UID: hdr.Uid, GID: hdr.Gid, ModTime: hdr.ModTime},
+			}
+		}
+		if _, err := srcFile.Seek(0, io.SeekStart); err != nil {
+			_ = tw.Close()
+			_ = dstFile.Close()
+			return 0, fmt.Errorf("subtree tar rewind: %w", err)
+		}
+	}
 	var count int64
 	var rootEmitted bool
 	tr := tar.NewReader(srcFile)
@@ -1300,43 +1367,6 @@ func SubtreeTar(srcTar, srcSubtree, dstTar string) (int64, error) {
 			continue
 		}
 		if needSpool[rel] {
-			if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != 0 {
-				_ = tw.Close()
-				_ = dstFile.Close()
-				return 0, fmt.Errorf("subtree tar: hardlink target /%s is not a regular file", rel)
-			}
-			remaining := maxSubtreeSpoolBytes - totalSpooled
-			if hdr.Size > remaining {
-				_ = tw.Close()
-				_ = dstFile.Close()
-				return 0, fmt.Errorf("subtree tar: spooled hardlink targets exceed %d bytes", maxSubtreeSpoolBytes)
-			}
-			tmp, err := os.CreateTemp(filepath.Dir(dstTar), "jerboa-subtree-*")
-			if err != nil {
-				_ = tw.Close()
-				_ = dstFile.Close()
-				return 0, fmt.Errorf("subtree tar spool %s: %w", rel, err)
-			}
-			n, copyErr := io.Copy(tmp, io.LimitReader(tr, remaining+1))
-			closeErr := tmp.Close()
-			if copyErr != nil || closeErr != nil || n > remaining {
-				_ = os.Remove(tmp.Name())
-				_ = tw.Close()
-				_ = dstFile.Close()
-				if n > remaining {
-					return 0, fmt.Errorf("subtree tar: spooled hardlink targets exceed %d bytes", maxSubtreeSpoolBytes)
-				}
-				if copyErr != nil {
-					return 0, fmt.Errorf("subtree tar spool %s: %w", rel, copyErr)
-				}
-				return 0, fmt.Errorf("subtree tar spool %s: %w", rel, closeErr)
-			}
-			totalSpooled += n
-			spooledTargets[rel] = spooled{
-				path: tmp.Name(),
-				size: n,
-				meta: TarEntryMeta{Mode: hdr.Mode, UID: hdr.Uid, GID: hdr.Gid, ModTime: hdr.ModTime},
-			}
 			continue
 		}
 

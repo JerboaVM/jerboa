@@ -3,6 +3,7 @@ package image
 import (
 	"archive/tar"
 	"context"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -599,4 +600,58 @@ func TestSubtreeTar_OwnersPermsSymlinksAndHardlinks(t *testing.T) {
 	require.ErrorContains(t, err, "not a regular file")
 	_, statErr = os.Stat(badHLDst)
 	require.True(t, os.IsNotExist(statErr))
+}
+
+func TestSubtreeTar_HardlinkBeforeOutsideTarget(t *testing.T) {
+	srcTar := filepath.Join(t.TempDir(), "reverse.tar")
+	f, err := os.Create(srcTar)
+	require.NoError(t, err)
+	tw := tar.NewWriter(f)
+	// Hardlink inside /sub appears BEFORE its outside target /shared/data.bin.
+	require.NoError(t, tw.WriteHeader(&tar.Header{
+		Name: "sub/", Typeflag: tar.TypeDir, Mode: 0o755, Format: tar.FormatPAX,
+	}))
+	require.NoError(t, tw.WriteHeader(&tar.Header{
+		Name: "sub/link.bin", Typeflag: tar.TypeLink, Linkname: "shared/data.bin", Format: tar.FormatPAX,
+	}))
+	payload := []byte("target-appears-later")
+	require.NoError(t, tw.WriteHeader(&tar.Header{
+		Name: "shared/data.bin", Typeflag: tar.TypeReg, Mode: 0o640, Uid: 999, Gid: 998, Size: int64(len(payload)), Format: tar.FormatPAX,
+	}))
+	_, err = tw.Write(payload)
+	require.NoError(t, err)
+	require.NoError(t, tw.Close())
+	require.NoError(t, f.Close())
+
+	dstTar := filepath.Join(t.TempDir(), "out.tar")
+	n, err := SubtreeTar(srcTar, "/sub", dstTar)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), n)
+
+	of, err := os.Open(dstTar)
+	require.NoError(t, err)
+	defer func() { _ = of.Close() }()
+	tr := tar.NewReader(of)
+	var gotData []byte
+	var gotMode int64
+	var gotUID, gotGID int
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		require.NoError(t, err)
+		if hdr.Name == "link.bin" {
+			require.Equal(t, byte(tar.TypeReg), hdr.Typeflag)
+			gotMode = hdr.Mode
+			gotUID = hdr.Uid
+			gotGID = hdr.Gid
+			gotData, err = io.ReadAll(tr)
+			require.NoError(t, err)
+		}
+	}
+	require.Equal(t, payload, gotData)
+	require.Equal(t, int64(0o640), gotMode)
+	require.Equal(t, 999, gotUID)
+	require.Equal(t, 998, gotGID)
 }
