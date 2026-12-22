@@ -112,6 +112,102 @@ func (s *Server) handleVolumeSeed(ctx context.Context, params json.RawMessage, s
 		return
 	}
 
+	if p.Image != "" {
+		if s.imgStore == nil {
+			drain(stream)
+			s.writeError(conn, reqID, &api.RPCError{Code: -32601, Message: "method not found: Volume.Seed (image store disabled)"})
+			return
+		}
+		if !strings.HasPrefix(p.Image, "sha256:") {
+			drain(stream)
+			s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: fmt.Sprintf("volume seed image must be a sha256 digest, got %q", p.Image)})
+			return
+		}
+		ctx, cancel, drained := watchHangup(ctx, stream, conn)
+		defer cancel()
+		_, imgDisk, err := s.imgStore.Get(p.Image)
+		if err != nil {
+			<-drained
+			s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: fmt.Sprintf("seed image %s: %v", p.Image, err)})
+			return
+		}
+		srcSubtree := p.Src
+		if srcSubtree == "" {
+			srcSubtree = "/"
+		}
+		var seedErr error
+		if image.BurrowSupportsTar(ctx, s.burrow) {
+			ex, err := image.ExportTemp(ctx, s.burrow, imgDisk)
+			if err != nil {
+				<-drained
+				s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: fmt.Sprintf("export seed image: %v", err)})
+				return
+			}
+			defer func() { _ = ex.Close() }()
+			subFile, err := os.CreateTemp("", "jerboa-seed-sub-*.tar")
+			if err != nil {
+				<-drained
+				s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: "create seed tar: " + err.Error()})
+				return
+			}
+			subTar := subFile.Name()
+			_ = subFile.Close()
+			defer func() { _ = os.Remove(subTar) }()
+			if _, err := image.SubtreeTar(ex.TarPath, srcSubtree, subTar); err != nil {
+				<-drained
+				s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: err.Error()})
+				return
+			}
+			seedErr = volume.SeedBurrow(ctx, diskPath, p.Label, subTar, p.SizeBytes, s.burrowSeedTar)
+		} else {
+			ex, err := image.ExtractTemp(ctx, s.burrow, imgDisk)
+			if err != nil {
+				<-drained
+				s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: fmt.Sprintf("extract seed image: %v", err)})
+				return
+			}
+			defer func() { _ = ex.Close() }()
+			hostSub, _, err := image.ResolveInRoot(ex.Dir, srcSubtree)
+			if err != nil {
+				<-drained
+				s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: fmt.Sprintf("no files found under --src %q in the image: %v", srcSubtree, err)})
+				return
+			}
+			info, err := os.Stat(hostSub)
+			if err != nil || !info.IsDir() {
+				<-drained
+				s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: fmt.Sprintf("--src %q is not a directory in the image", srcSubtree)})
+				return
+			}
+			entries, err := os.ReadDir(hostSub)
+			if err != nil || len(entries) == 0 {
+				<-drained
+				s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: fmt.Sprintf("no files found under --src %q in the image", srcSubtree)})
+				return
+			}
+			seedErr = volume.SeedBurrow(ctx, diskPath, p.Label, hostSub, p.SizeBytes, s.burrowSeed)
+		}
+		if seedErr != nil {
+			<-drained
+			s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: seedErr.Error()})
+			return
+		}
+		<-drained
+		var size int64
+		if st, statErr := os.Stat(diskPath); statErr == nil {
+			size = st.Size()
+		}
+		resp := api.Response{JSONRPC: "2.0", ID: reqID}
+		raw, mErr := json.Marshal(api.VolumeSeedResult{DiskPath: diskPath, SizeBytes: size})
+		if mErr != nil {
+			s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: "marshal result: " + mErr.Error()})
+			return
+		}
+		resp.Result = raw
+		_ = json.NewEncoder(conn).Encode(resp)
+		return
+	}
+
 	tmpDir, err := os.MkdirTemp("", "jerboa-seed-ctx-*")
 	if err != nil {
 		drain(stream)

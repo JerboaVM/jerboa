@@ -415,7 +415,7 @@ func (c *Client) DaemonInfo(ctx context.Context) (DaemonInfo, error) {
 	if err := c.call(ctx, "Daemon.Version", nil, &resp); err != nil {
 		return DaemonInfo{}, clientErr("daemon version", err)
 	}
-	return DaemonInfo{Version: resp["version"], Kernel: resp["kernel"], BuildProcess: resp["build_process"] == "1", VolumeCopy: resp["volume_copy"] == "1", Templates: resp["templates"] == "1", SharedFolders: resp["shared_folders"] == "1", KeepVMs: resp["keep_vms"] == "1", BaseImage: resp["base_image"] == "1"}, nil
+	return DaemonInfo{Version: resp["version"], Kernel: resp["kernel"], BuildProcess: resp["build_process"] == "1", VolumeCopy: resp["volume_copy"] == "1", Templates: resp["templates"] == "1", SharedFolders: resp["shared_folders"] == "1", KeepVMs: resp["keep_vms"] == "1", BaseImage: resp["base_image"] == "1", SeedImage: resp["seed_image"] == "1"}, nil
 }
 
 // NetworkCreate creates a new network.

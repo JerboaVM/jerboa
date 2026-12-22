@@ -106,6 +106,7 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(
 		newRunCmd(&endpoint),
 		newBuildCmd(&endpoint, &verbose),
+		newImportCmd(&endpoint, &verbose),
 		newInitCmd(),
 		newImagesCmd(&endpoint, &outputFmt),
 		newRmiCmd(&endpoint),

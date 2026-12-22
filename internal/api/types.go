@@ -289,6 +289,9 @@ type DaemonInfo struct {
 	// BaseImage is true when Image.Build accepts BuildParams.BaseImage to
 	// layer a build on top of a stored base image (from / --from).
 	BaseImage bool
+	// SeedImage is true when Volume.Seed accepts VolumeSeedParams.Image to
+	// seed a volume directly from a stored image on the daemon.
+	SeedImage bool
 }
 
 // ProtoVersion is the wire protocol version this build speaks. Client and daemon
@@ -475,6 +478,13 @@ type VolumeSeedParams struct {
 	Label string `json:"label"`
 	// SizeBytes is the minimum image size; 0 keeps the disk's current size.
 	SizeBytes int64 `json:"size_bytes,omitempty"`
+	// Image, when set, is the pinned sha256 disk digest of an image in the
+	// daemon's store whose filesystem (or Src subtree) seeds the volume without
+	// streaming files from the client.
+	Image string `json:"image,omitempty"`
+	// Src is the in-image subtree whose contents become the volume root when
+	// Image is set (default "/").
+	Src string `json:"src,omitempty"`
 }
 
 // VolumeSeedResult is returned after a successful Volume.Seed.
