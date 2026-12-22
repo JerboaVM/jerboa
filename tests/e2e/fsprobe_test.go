@@ -91,22 +91,19 @@ undeclared=${UNDECLARED}
 const fsprobeDirs = `dirs = ["/data", "/mnt/a", "/mnt/b", "/mnt/c"]`
 
 // buildFSProbe builds the fsprobe guest as image name, with extra appended
-// to its unikernel.toml ([templates], [init], ...). The package it is made
-// from is created in this env's HOME the first time.
+// to its unikernel.toml ([templates], [init], ...), using lang = "raw" and [[copy]].
 func (e *env) buildFSProbe(name, extra string) {
 	e.t.Helper()
 	bin := compileFSProbe(e.t)
-	tpl := filepath.Join(e.root, "fsprobe-files", "app.conf")
-	if _, err := os.Stat(tpl); err != nil {
-		require.NoError(e.t, os.MkdirAll(filepath.Dir(tpl), 0o755))
-		require.NoError(e.t, os.WriteFile(tpl, []byte(fsprobeTemplate), 0o644))
-		e.ok("pkg", "create", "fsprobe:1.0.0", bin, "--program-path", "/fsprobe",
-			"--map", tpl+"=/etc/fsprobe/app.conf", "--description", "e2e fsprobe")
-	}
 	dir := filepath.Join(e.root, "img-"+name)
-	require.NoError(e.t, os.MkdirAll(dir, 0o755))
-	toml := "[build]\nlang = \"raw\"\npkg_source = \"jerboa\"\npkgs = [\"fsprobe:1.0.0\"]\n" + fsprobeDirs +
-		"\n\n[program]\npath = \"/fsprobe\"\n\n" + extra
+	rootfs := filepath.Join(dir, "rootfs")
+	require.NoError(e.t, os.MkdirAll(filepath.Join(rootfs, "etc", "fsprobe"), 0o755))
+	binData, err := os.ReadFile(bin)
+	require.NoError(e.t, err)
+	require.NoError(e.t, os.WriteFile(filepath.Join(rootfs, "fsprobe"), binData, 0o755))
+	require.NoError(e.t, os.WriteFile(filepath.Join(rootfs, "etc", "fsprobe", "app.conf"), []byte(fsprobeTemplate), 0o644))
+	toml := "[build]\nlang = \"raw\"\n" + fsprobeDirs +
+		"\n\n[[copy]]\nsrc = \"rootfs\"\ndst = \"/\"\n\n[program]\npath = \"/fsprobe\"\n\n" + extra
 	require.NoError(e.t, os.WriteFile(filepath.Join(dir, "unikernel.toml"), []byte(toml), 0o600))
 	e.ok(buildArgs(dir, name)...)
 }

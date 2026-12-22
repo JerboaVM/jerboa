@@ -56,14 +56,15 @@ var guestHintTable = []guestHint{
 	},
 	{
 		pattern: "error loading shared library",
-		hint: "A shared library the program needs is missing from the image. Add the package that\n" +
-			"ships it (--pkg / [build] pkgs in unikernel.toml) or use a statically linked binary.\n" +
-			"'jerboa build' preflight reports these before booting — check its output.",
+		hint: "A shared library the program needs is missing from the image. Build on top of a base\n" +
+			"image that ships it (from = \"...\" in unikernel.toml), include it with [[copy]], or\n" +
+			"use a statically linked binary. 'jerboa build' preflight reports these before booting.",
 	},
 	{
 		pattern: "cannot open shared object file",
-		hint: "A shared library the program needs is missing from the image. Add the package that\n" +
-			"ships it (--pkg / [build] pkgs in unikernel.toml) or use a statically linked binary.",
+		hint: "A shared library the program needs is missing from the image. Build on top of a base\n" +
+			"image that ships it (from = \"...\" in unikernel.toml), include it with [[copy]], or\n" +
+			"use a statically linked binary.",
 	},
 	{
 		pattern: "pre-existing shared memory block",

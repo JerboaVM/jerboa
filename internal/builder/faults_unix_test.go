@@ -387,7 +387,7 @@ func TestFaults_NodeManifestDamaged(t *testing.T) {
 			dir := project(t, map[string]string{"package.json": manifest})
 			version, err := nodeVersionFromPackageJSON(dir)
 			require.NoError(t, err)
-			assert.Equal(t, "20", version)
+			assert.Equal(t, "22", version)
 			entry, err := nodeEntrypoint(dir, "")
 			require.NoError(t, err)
 			assert.Equal(t, "index.js", entry)

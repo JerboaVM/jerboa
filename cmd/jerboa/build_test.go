@@ -70,60 +70,13 @@ func TestFindProgramBinaryAbsolutePathMatchesRelativeGuestPath(t *testing.T) {
 	require.Equal(t, "usr/local/pgsql/bin/postgres", guest)
 }
 
-func TestRemapSeedFiles_Subtree(t *testing.T) {
-	// Files under --src /db are rebased so /db's contents sit at the volume root
-	// (mounting the volume at /db then restores them). Files outside /db and the
-	// /db dir entry itself are dropped.
-	files := []pkg.File{
-		{HostPath: filepath.FromSlash("/pkg/db/PG_VERSION"), GuestPath: "db/PG_VERSION"},
-		{HostPath: filepath.FromSlash("/pkg/db/base/1/PG_VERSION"), GuestPath: "db/base/1/PG_VERSION"},
-		{GuestPath: "db", IsDir: true},
-		{GuestPath: "db/pg_wal", IsDir: true},
-		{HostPath: filepath.FromSlash("/pkg/usr/local/pgsql/bin/postgres"), GuestPath: "usr/local/pgsql/bin/postgres"},
-	}
-	got, err := remapSeedFiles(files, "/db")
-	require.NoError(t, err)
-
-	byGuest := map[string]pkg.File{}
-	for _, f := range got {
-		byGuest[f.GuestPath] = f
-	}
-	require.Contains(t, byGuest, "PG_VERSION")
-	require.Contains(t, byGuest, "base/1/PG_VERSION")
-	require.Contains(t, byGuest, "pg_wal")
-	require.True(t, byGuest["pg_wal"].IsDir)
-	// The subtree root dir and out-of-subtree files are excluded.
-	require.NotContains(t, byGuest, "")
-	require.NotContains(t, byGuest, "usr/local/pgsql/bin/postgres")
-	require.Len(t, got, 3)
-}
-
-func TestRemapSeedFiles_WholeTree(t *testing.T) {
-	files := []pkg.File{
-		{HostPath: filepath.FromSlash("/pkg/a"), GuestPath: "a"},
-		{HostPath: filepath.FromSlash("/pkg/sub/b"), GuestPath: "sub/b"},
-	}
-	got, err := remapSeedFiles(files, "/")
-	require.NoError(t, err)
-	require.Len(t, got, 2)
-}
-
-func TestRemapSeedFiles_NoMatch(t *testing.T) {
-	files := []pkg.File{
-		{HostPath: filepath.FromSlash("/pkg/a"), GuestPath: "a"},
-	}
-	_, err := remapSeedFiles(files, "/db")
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "no files found under --src")
-}
-
 func TestFindProgramBinaryNotFound(t *testing.T) {
 	pkgFiles := []pkg.File{
 		{HostPath: filepath.FromSlash("/pkgs/node/files/bin/node"), GuestPath: "bin/node"},
 	}
 	_, _, err := findProgramBinary(pkgFiles, "java")
 	require.Error(t, err)
-	require.Contains(t, err.Error(), `program "java" not found in resolved packages (--pkg)`)
+	require.Contains(t, err.Error(), `program "java" not found in build files`)
 }
 
 func TestFindProgramBinarySkipsDirEntries(t *testing.T) {

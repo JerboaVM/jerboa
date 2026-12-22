@@ -1,33 +1,11 @@
-# unikernel.toml — MySQL 8.4 LTS from Jerboa's first-party package.
-#
-# The mysql package is Oracle's own generic Linux build of MySQL, with a data
-# directory initialized when the package was built, and the defaults of the
-# official Docker image:
-#
-#   account   root@'%' (every host), password "root" (change it, README.md)
-#   ports     3306, and 33060 for the X protocol
-#   data      /var/lib/mysql
-#   config    /etc/my.cnf, then every file in /etc/mysql/conf.d/
+# MySQL 8.4 LTS on top of the official jerboa/mysql image.
 #
 #   jerboa build . --name mysql
-#   jerboa run mysql -p 127.0.0.1:3306:3306   # this machine only
-#   mysql -h 127.0.0.1 -u root -p        # password: root
+#   jerboa run mysql -p 127.0.0.1:3306:3306
+#   mysql -h 127.0.0.1 -u root -p     # password: root
 
-[build]
-lang = "raw"
-pkg_source = "jerboa"
-pkgs = ["mysql:8.4.11"]
-# Room in the root image for the database when no volume is mounted.
-disk_size = "1G"
-
-[program]
-path = "/usr/local/bin/mysqld"
-# Everything else is in /etc/my.cnf; arguments here override it, e.g.
-# args = ["--max-connections=500"]
+from = "jerboa/mysql:8.4"
 
 [run]
 memory = "1G"
-cpus = 2
-# Default ports publish on 127.0.0.1 only; -p with another address
-# publishes wider, after the default password is changed.
 ports = ["3306:3306"]

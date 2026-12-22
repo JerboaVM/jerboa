@@ -1,8 +1,10 @@
 # Build + run spec for the Flask web front-end (PostgreSQL edition).
 #
-#   jerboa build . --name flask-postgres --pkg-source ops --port 8080
+#   jerboa build . --name flask-postgres
 #
 # Talks to the PostgreSQL VM over the compose network; see stack.yaml.
+
+from = "jerboa/python:3.12"
 
 [build]
 lang = "python"

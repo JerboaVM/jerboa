@@ -360,15 +360,37 @@ func nodeEntrypoint(dir string, override string) (string, error) {
 	return "index.js", nil
 }
 
+// DefaultBaseImage returns the default official base image for interpreted
+// languages when unikernel.toml and --from omit one. Go, Rust and raw builds
+// have no default base image.
+func DefaultBaseImage(lang Lang, dir string) (string, error) {
+	switch lang {
+	case LangNode:
+		v, err := nodeVersionFromPackageJSON(dir)
+		if err != nil {
+			return "", err
+		}
+		return "jerboa/node:" + v, nil
+	case LangPython:
+		v, err := pythonVersionFromConfig(dir)
+		if err != nil {
+			return "", err
+		}
+		return "jerboa/python:" + v, nil
+	default:
+		return "", nil
+	}
+}
+
 // nodeVersionFromPackageJSON reads the "engines.node" field from package.json
-// and returns the major version. Defaults to "20" if not specified.
+// and returns the major version. Defaults to "22" if not specified.
 func nodeVersionFromPackageJSON(dir string) (string, error) {
 	data, err := os.ReadFile(filepath.Join(dir, "package.json"))
 	if err != nil {
 		if !os.IsNotExist(err) {
 			return "", fmt.Errorf("read runtime configuration: %w", err)
 		}
-		return "20", nil // missing file → use default node version
+		return "22", nil // missing file → use default node version
 	}
 
 	var pkg struct {
@@ -377,10 +399,10 @@ func nodeVersionFromPackageJSON(dir string) (string, error) {
 		} `json:"engines"`
 	}
 	if err := json.Unmarshal(data, &pkg); err != nil {
-		return "20", nil //nolint:nilerr // malformed file → use default node version
+		return "22", nil //nolint:nilerr // malformed file → use default node version
 	}
 	if pkg.Engines.Node == "" {
-		return "20", nil
+		return "22", nil
 	}
 
 	v := strings.TrimPrefix(pkg.Engines.Node, ">=")
@@ -390,7 +412,7 @@ func nodeVersionFromPackageJSON(dir string) (string, error) {
 		v = v[:idx]
 	}
 	if v == "" || v == "*" {
-		return "20", nil
+		return "22", nil
 	}
 	return v, nil
 }

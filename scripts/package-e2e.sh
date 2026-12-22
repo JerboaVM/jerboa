@@ -1,18 +1,16 @@
 #!/usr/bin/env bash
-# A database package under a real daemon, before it is published: builds the
-# package's example (examples/<example>) against the package in the local
-# store, boots it, connects with the official client of the same version
-# (from Docker Hub), authenticates as the package's default user, writes and
-# reads, checks that a wrong password is refused, then does it again on a
-# volume seeded from the package and checks that the data outlives the VM.
+# A database artifact under a real daemon, before it is published: unpacks the
+# built files.tar.gz into a raw image project using [[copy]], boots it,
+# connects with the official client of the same version (from Docker Hub),
+# authenticates as the default user, writes and reads, checks that a wrong
+# password is refused, then seeds a volume from the image (--seed-image) and
+# checks that the data outlives the VM.
 # Nothing touches the caller's ~/.jerboa: the daemon gets a HOME of its own.
 #
 #   scripts/package-e2e.sh --package NAME --version VERSION --store DIR
 #       --kernel KERNEL --burrow BURROW --spark SPARK --bin DIR [--work DIR]
 #
-# --store holds the package as the build left it (<name>/<version>/...).
-# It prints one "ok:" line per check and exits non-zero on the first that
-# fails, with the guest's console and the daemon's log.
+# --store holds the artifact as the build left it (<name>/<version>/<platform>/files.tar.gz).
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 package= version= store= kernel= burrow= spark= bin= work=
@@ -42,7 +40,7 @@ port=15999
 major=${version%%.*}
 case $package in
 postgresql)
-	example=postgresql data=/var/lib/postgresql/data guest_port=5432
+	data=/var/lib/postgresql/data guest_port=5432
 	client_image=postgres:$major
 	sql() { docker run --rm --network host -e PGPASSWORD="${2:-postgres}" "$client_image" \
 		psql -X -A -t -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$port" -U postgres -d postgres -c "$1"; }
@@ -51,9 +49,34 @@ postgresql)
 	write() { sql "create table if not exists jerboa(v text); insert into jerboa values ('$1')" >/dev/null; }
 	read_back() { sql 'select string_agg(v, $$,$$ order by v) from jerboa'; }
 	wrong_password() { ! sql 'select 1' wrong >/dev/null 2>&1; }
+	write_toml() {
+		cat >"$1/unikernel.toml" <<EOF
+[build]
+lang = "raw"
+disk_size = "1G"
+dirs = ["/tmp", "/var/run/postgresql"]
+
+[[copy]]
+src = "rootfs"
+dst = "/"
+
+[program]
+name = "postgresql"
+version = "$version"
+path = "/usr/local/bin/postgres"
+args = ["-D", "/var/lib/postgresql/data/pgdata", "-c", "listen_addresses=*", "-c", "unix_socket_directories=/var/run/postgresql"]
+user = "999:999"
+cwd = "/var/lib/postgresql/data"
+fork = 64
+
+[run]
+memory = "512M"
+ports = ["5432:5432"]
+EOF
+	}
 	;;
 mysql)
-	example=mysql data=/var/lib/mysql guest_port=3306
+	data=/var/lib/mysql guest_port=3306
 	client_image=mysql:$(echo "$version" | cut -d. -f1-2)
 	sql() { docker run --rm --network host "$client_image" \
 		mysql -h 127.0.0.1 -P "$port" -u root -p"${2:-root}" -N -B -e "$1" 2>/dev/null; }
@@ -62,14 +85,36 @@ mysql)
 	write() { sql "create database if not exists jerboa; create table if not exists jerboa.t(v varchar(64)); insert into jerboa.t values ('$1')" >/dev/null; }
 	read_back() { sql "select group_concat(v order by v) from jerboa.t"; }
 	wrong_password() { ! sql 'select 1' wrong >/dev/null 2>&1; }
+	write_toml() {
+		cat >"$1/unikernel.toml" <<EOF
+[build]
+lang = "raw"
+disk_size = "2G"
+dirs = ["/tmp", "/var/run/mysqld"]
+
+[[copy]]
+src = "rootfs"
+dst = "/"
+
+[program]
+name = "mysql"
+version = "$version"
+path = "/usr/local/bin/mysqld"
+args = ["--datadir=/var/lib/mysql", "--socket=/var/run/mysqld/mysqld.sock", "--bind-address=0.0.0.0", "--user=root"]
+cwd = "/var/lib/mysql"
+
+[run]
+memory = "1G"
+ports = ["3306:3306"]
+EOF
+	}
 	;;
 *) echo "package-e2e.sh: no test for package $package" >&2; exit 2 ;;
 esac
 
 ok() { echo "ok: $*"; }
 home=$work/home
-mkdir -p "$home/.jerboa/packages"
-cp -a "$store/." "$home/.jerboa/packages/"
+mkdir -p "$home"
 export JERBOA_AUTH_TOKEN=package-e2e
 (cd "$home" && HOME=$home exec "$bin/jerboad" --host unix://d.sock --spark-bin "$spark" \
 	--jerboa-kernel "$kernel" --burrow "$burrow" >"$work/daemon.log" 2>&1) &
@@ -93,14 +138,17 @@ for _ in $(seq 1 100); do j images >/dev/null 2>&1 && break; sleep 0.1; done
 j images >/dev/null 2>&1 || fail "the daemon did not come up"
 docker pull -q "$client_image" >/dev/null
 
-# The example, with the version under test.
-src=$work/example
+# Unpack the built artifact into a raw [[copy]] build context.
+archive=$(find "$store/$package/$version" -name files.tar.gz | head -n 1)
+[ -f "$archive" ] || fail "missing files.tar.gz under $store/$package/$version"
+src=$work/build
 rm -rf "$src"
-cp -a "$root/examples/$example" "$src"
-sed -i -E "s|\"$package:[^\"]+\"|\"$package:$version\"|" "$src/unikernel.toml"
-grep -q "\"$package:$version\"" "$src/unikernel.toml" || fail "examples/$example does not name the package $package"
+mkdir -p "$src/rootfs"
+tar -xzf "$archive" -C "$src/rootfs"
+write_toml "$src"
+
 out=$(j build "$src" --name "$package-e2e" --tag "$version" 2>&1) || fail "build: $out"
-ok "examples/$example built with $package:$version"
+ok "raw image built with $package:$version"
 
 console=$work/console.log
 : >"$console"
@@ -132,8 +180,8 @@ ok "a write is read back"
 stop
 ok "stopped and removed"
 
-j volume create "$package-data" --size 2G --seed-pkg "$package:$version" --pkg-source jerboa --src "$data" >/dev/null ||
-	fail "a volume seeded from $package:$version at $data"
+j volume create "$package-data" --size 2G --seed-image "$package-e2e:$version" --src "$data" >/dev/null ||
+	fail "a volume seeded from $package-e2e:$version at $data"
 boot "$package-2" -v "$package-data:$data"
 write two
 stop
@@ -142,10 +190,6 @@ boot "$package-3" -v "$package-data:$data"
 ok "on a volume, the data outlives the VM"
 stop
 
-# A system call the kernel lacks fails the test unless the package is known
-# to do without it. mysqld asks for its NUMA memory policy (get_mempolicy,
-# 239 on x86-64) and, refused with ENOSYS, runs as on a machine without NUMA.
-# The "hint:" lines jerboa logs adds repeat what the console already shows.
 tolerated='^hint: '
 [ "$package" != mysql ] || tolerated='^hint: |unimplemented system call 239 '
 if grep -vE "$tolerated" "$console" | grep -nE 'signal (4|6|7|8|11) received|kernel panic|page fault in kernel|unimplemented (syscall|system call)|core dump'; then

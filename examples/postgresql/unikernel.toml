@@ -1,37 +1,12 @@
-# unikernel.toml — PostgreSQL from Jerboa's first-party package.
-#
-# The postgresql package is PostgreSQL built from the upstream source, with a
-# data directory made by initdb when the package was built (initdb cannot run
-# in the guest). The cluster has the official Docker image's defaults:
-#
-#   superuser  postgres, password "postgres" (change it, below)
-#   database   postgres
-#   port       5432, every address, scram-sha-256 for every host
-#   data       /var/lib/postgresql/data/pgdata
+# PostgreSQL 18 on top of the official jerboa/postgres image.
 #
 #   jerboa build . --name postgresql
-#   jerboa run postgresql -p 127.0.0.1:5432:5432   # this machine only
-#   psql -h 127.0.0.1 -U postgres        # password: postgres
+#   jerboa run postgresql -p 127.0.0.1:5432:5432
+#   psql -h 127.0.0.1 -U postgres     # password: postgres
 
-[build]
-lang = "raw"
-pkg_source = "jerboa"
-pkgs = ["postgresql:18.7"]
-# Room in the root image for the database when no volume is mounted (that
-# copy is lost with the VM; see "Keeping the data" in README.md).
-disk_size = "1G"
-
-[program]
-path = "/usr/local/bin/postgres"
-args = ["-D", "/var/lib/postgresql/data/pgdata"]
-# PostgreSQL forks a backend per connection and a few workers of its own
-# (checkpointer, WAL writer, autovacuum...): the kernel's fork capability,
-# with room for max_connections (100) and those.
-fork = 128
+from = "jerboa/postgres:18"
 
 [run]
 memory = "1G"
 cpus = 2
-# Default ports publish on 127.0.0.1 only; -p with another address
-# publishes wider, after the default password is changed.
 ports = ["5432:5432"]

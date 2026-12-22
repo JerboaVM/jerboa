@@ -319,10 +319,11 @@ func validateConfig(cfg *Config) error {
 		}
 	}
 
+	if len(cfg.Build.Pkgs) > 0 {
+		return fmt.Errorf(`build.pkgs was removed in 0.1.0: use top-level from = "<image>" (or lang = "raw" with [[copy]]) instead`)
+	}
 	if cfg.Build.PkgSource != "" {
-		if err := ValidatePkgSource(cfg.Build.PkgSource); err != nil {
-			return fmt.Errorf("build.pkg_source: %w", err)
-		}
+		return fmt.Errorf(`build.pkg_source was removed in 0.1.0: packages and the ops catalog were removed; use top-level from = "<image>" instead`)
 	}
 
 	if cfg.Run.Memory != "" {

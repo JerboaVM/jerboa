@@ -199,6 +199,7 @@ class WorkflowContracts(unittest.TestCase):
   self.assertIn("needs.select.outputs.any_tests == 'true'",test)
   self.assertIn('scripts/package-e2e.sh',test)
  def test_archive_package_keeps_empty_directories(self):
+  import tarfile
   with tempfile.TemporaryDirectory() as d:
    root=Path(d)/'dist/pkg/postgresql/18.7'
    (root/'rootfs/var/lib/postgresql/data/pgdata/pg_notify').mkdir(parents=True)
@@ -206,19 +207,23 @@ class WorkflowContracts(unittest.TestCase):
    (root/'rootfs/var/lib/postgresql/data/pgdata/global').mkdir()
    (root/'rootfs/var/lib/postgresql/data/pgdata/global/pg_control').write_text('x')
    (root/'postgres').write_text('ELF')
-   log=Path(d)/'args'
-   fake=Path(d)/'dist/jerboa'
-   fake.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > '+str(log)+'\n')
-   fake.chmod(0o755)
-   subprocess.run([sys.executable,str(ROOT/'scripts/release/archive-package.py')],cwd=d,check=True,env={**os.environ,'PACKAGE_NAME':'postgresql','PACKAGE_VERSION':'18.7'})
-   args=log.read_text().splitlines()
-  maps=[args[i+1].split('=',1)[1] for i,a in enumerate(args) if a=='--map']
-  # The empty directory is mapped; a directory with entries comes with them.
-  self.assertIn('/var/lib/postgresql/data/pgdata/pg_notify',maps)
-  self.assertIn('/var/lib/postgresql/data/pgdata/PG_VERSION',maps)
-  self.assertIn('/var/lib/postgresql/data/pgdata/global/pg_control',maps)
-  self.assertNotIn('/var/lib/postgresql/data/pgdata/global',maps)
-  self.assertEqual(args[args.index('--program-path')+1],'/usr/local/bin/postgres')
+   home=Path(d)/'home'
+   subprocess.run([sys.executable,str(ROOT/'scripts/release/archive-package.py')],cwd=d,check=True,env={**os.environ,'HOME':str(home),'PACKAGE_NAME':'postgresql','PACKAGE_VERSION':'18.7'})
+   metas=list((home/'.jerboa/packages/postgresql/18.7').rglob('meta.json'))
+   self.assertEqual(len(metas),1)
+   meta=json.loads(metas[0].read_text())
+   self.assertEqual(meta['program_path'],'/usr/local/bin/postgres')
+   archive=metas[0].parent/'files.tar.gz'
+   self.assertEqual(meta['sha256'],hashlib.sha256(archive.read_bytes()).hexdigest())
+   with tarfile.open(archive,'r:gz') as tf:
+    names={m.name.rstrip('/'):m for m in tf.getmembers()}
+   # The empty directory is archived; a directory with entries comes with them.
+   self.assertIn('var/lib/postgresql/data/pgdata/pg_notify',names)
+   self.assertTrue(names['var/lib/postgresql/data/pgdata/pg_notify'].isdir())
+   self.assertIn('var/lib/postgresql/data/pgdata/PG_VERSION',names)
+   self.assertIn('var/lib/postgresql/data/pgdata/global/pg_control',names)
+   self.assertNotIn('var/lib/postgresql/data/pgdata/global',names)
+   self.assertIn('usr/local/bin/postgres',names)
  def test_package_index_is_immutable(self):
   script=ROOT/'scripts/package-index.py'
   def stage(root,data,content):

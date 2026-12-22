@@ -197,12 +197,14 @@ func TestTemplatesNeedDaemonCapability(t *testing.T) {
 	sock := filepath.Join(e.root, "old.sock")
 	served := fakeOldDaemon(t, sock)
 	dir := filepath.Join(e.root, "img-old")
-	compileFSProbe(t)
-	// The package is the same as for a current daemon; only the daemon the
-	// build talks to differs.
-	e.buildFSProbe("plain", "")
-	require.NoError(t, os.MkdirAll(dir, 0o755))
-	toml := "[build]\nlang = \"raw\"\npkg_source = \"jerboa\"\npkgs = [\"fsprobe:1.0.0\"]\n\n[program]\npath = \"/fsprobe\"\n\n" + cfgTemplates
+	bin := compileFSProbe(t)
+	rootfs := filepath.Join(dir, "rootfs")
+	require.NoError(t, os.MkdirAll(filepath.Join(rootfs, "etc", "fsprobe"), 0o755))
+	binData, err := os.ReadFile(bin)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(rootfs, "fsprobe"), binData, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(rootfs, "etc", "fsprobe", "app.conf"), []byte(fsprobeTemplate), 0o644))
+	toml := "[build]\nlang = \"raw\"\n\n[[copy]]\nsrc = \"rootfs\"\ndst = \"/\"\n\n[program]\npath = \"/fsprobe\"\n\n" + cfgTemplates
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "unikernel.toml"), []byte(toml), 0o600))
 
 	res := e.runWith([]string{"JERBOA_HOST=unix://" + sock}, buildArgs(dir, "cfg")...)

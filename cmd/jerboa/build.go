@@ -78,6 +78,9 @@ If --lang is omitted for a directory, the language is auto-detected from
 project markers (go.mod, package.json, etc.).`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if cmd.Flags().Changed("pkg") || cmd.Flags().Changed("pkg-source") {
+				return fmt.Errorf("build: --pkg and --pkg-source were removed in 0.1.0; use from in unikernel.toml or --from on the command line (or lang = \"raw\" with [[copy]] for custom runtimes)")
+			}
 			// A name or tag the store refuses stops the build before it
 			// compiles anything.
 			if name != "" || cmd.Flags().Changed("tag") {
@@ -180,7 +183,8 @@ project markers (go.mod, package.json, etc.).`,
 				fmt.Fprintln(cmd.ErrOrStderr(), describeBuildSandbox(cfg, sandbox))
 			}
 
-			// Effective base image: explicit --from flag > top-level `from` in unikernel.toml.
+			// Effective base image: explicit --from flag > top-level `from` in unikernel.toml >
+			// default official base image for Node/Python when building a directory.
 			fromRef := fromFlag
 			if fromRef == "" && cfg != nil {
 				fromRef = cfg.From
@@ -188,21 +192,30 @@ project markers (go.mod, package.json, etc.).`,
 			if fromRef != "" && !info.IsDir() {
 				return fmt.Errorf("build: --from only applies when building from a directory")
 			}
-
-			// Effective package list: [build] pkgs from unikernel.toml first, then
-			// --pkg flags appended (deduplicated). Package source precedence:
-			// explicit --pkg-source flag > [build] pkg_source > "ops" default.
-			if cfg != nil {
-				pkgs = mergePkgRefs(cfg.Build.Pkgs, pkgs)
-				if !cmd.Flags().Changed("pkg-source") && cfg.Build.PkgSource != "" {
-					pkgSource = cfg.Build.PkgSource
+			if fromRef == "" && info.IsDir() {
+				defLang := builder.LangUnknown
+				if cfg != nil && cfg.HasStages() {
+					finalStage := cfg.Stages[len(cfg.Stages)-1]
+					if l, lerr := builder.ParseLang(finalStage.Lang); lerr == nil {
+						defLang = l
+					}
+				} else {
+					var hint builder.Lang
+					if lang != "" {
+						hint, _ = builder.ParseLang(lang)
+					} else if cfg != nil {
+						hint = cfg.LangHint()
+					}
+					if detected, derr := builder.DetectLanguage(srcPath, hint); derr == nil {
+						defLang = detected
+					}
 				}
-			}
-			if fromRef != "" && (len(pkgs) > 0 || cmd.Flags().Changed("pkg-source") || (cfg != nil && cfg.Build.PkgSource != "")) {
-				return fmt.Errorf("build: from and --pkg/--pkg-source cannot be combined; build on top of a base image with from instead")
-			}
-			if err := builder.ValidatePkgSource(pkgSource); err != nil {
-				return fmt.Errorf("build: --pkg-source: %w", err)
+				if defBase, berr := builder.DefaultBaseImage(defLang, srcPath); berr != nil {
+					return fmt.Errorf("build: %w", berr)
+				} else if defBase != "" {
+					fromRef = defBase
+					fmt.Fprintf(infoW, "using default base image for %s: %s\n", defLang, fromRef)
+				}
 			}
 
 			// The image's run defaults: [run] memory/cpus unless an explicit
@@ -246,30 +259,7 @@ project markers (go.mod, package.json, etc.).`,
 			}
 
 			var pkgFiles []pkg.File
-			if len(pkgs) > 0 {
-				sp.Start("Resolving packages")
-				var resolved []pkg.File
-				var err error
-				if pkgSource == "ops" {
-					resolved, err = resolveOpsPackages(cmd.Context(), pkgs)
-				} else {
-					resolved, err = resolvePackages(cmd.Context(), pkgs)
-				}
-				if err != nil {
-					sp.Fail("Package resolution failed")
-					return fmt.Errorf("build: %w", err)
-				}
-				pkgFiles = resolved
-				sp.Done(fmt.Sprintf("Resolved %s", strings.Join(pkgs, ", ")))
-			}
-
-			// Seed image env vars from ops package manifests (e.g. HOME, PYTHONPATH set by eyberg/python).
 			pkgEnv := make(map[string]string)
-			if pkgSource == "ops" && len(pkgs) > 0 {
-				for k, v := range loadOpsPackageEnvs(pkgs, packageArchFor(cmd.Context())) {
-					pkgEnv[k] = v
-				}
-			}
 
 			// builtBinary is set when binaryPath is a build output, written
 			// where the build steps could replace it.
@@ -283,7 +273,9 @@ project markers (go.mod, package.json, etc.).`,
 					sp.Start("Building project")
 					var cleanupBinary bool
 					var cleanupKept func()
-					binaryPath, programPath, pkgFiles, cleanupBinary, cleanupKept, err = buildStages(cmd, cfg, sandbox, srcPath, pkgFiles, platform, pkgSource, pkgs, infoW, subW)
+					var stageEntrypoint string
+					var stageEnv map[string]string
+					binaryPath, programPath, stageEntrypoint, stageEnv, pkgFiles, cleanupBinary, cleanupKept, err = buildStages(cmd, cfg, sandbox, srcPath, pkgFiles, platform, fromRef, infoW, subW)
 					if cleanupKept != nil {
 						defer cleanupKept()
 					}
@@ -300,12 +292,18 @@ project markers (go.mod, package.json, etc.).`,
 						return err
 					}
 					sp.Done("Build complete")
+					if stageEntrypoint != "" {
+						entrypoint = stageEntrypoint
+					}
+					for k, v := range stageEnv {
+						pkgEnv[k] = v
+					}
 				} else {
 					sp.Start("Building project")
 					var buildEntrypoint string
 					var driverEnv map[string]string
 					var cleanupBinary bool
-					binaryPath, programPath, buildEntrypoint, programArgs, driverEnv, cleanupBinary, err = buildSingle(cmd, srcPath, cfg, sandbox, lang, platform, fromRef, &pkgFiles, pkgSource, pkgs, infoW, subW)
+					binaryPath, programPath, buildEntrypoint, programArgs, driverEnv, cleanupBinary, err = buildSingle(cmd, srcPath, cfg, sandbox, lang, platform, fromRef, &pkgFiles, infoW, subW)
 					builtBinary = cleanupBinary
 					if cleanupBinary && binaryPath != "" {
 						defer func() { _ = os.Remove(binaryPath) }()
@@ -562,11 +560,13 @@ project markers (go.mod, package.json, etc.).`,
 	cmd.Flags().StringVar(&identity, "identity", "", "require a base image signature from this publisher identity")
 	cmd.Flags().StringVar(&memory, "memory", "256M", "default VM memory")
 	cmd.Flags().IntVar(&cpus, "cpus", 1, "default VM CPU count")
-	cmd.Flags().StringArrayVar(&pkgs, "pkg", nil, "include package in image (e.g. postgresql:18.7 with --pkg-source jerboa, node:20) (repeatable; appended to [build] pkgs from unikernel.toml)")
-	cmd.Flags().StringVar(&pkgSource, "pkg-source", "ops", "package source: \"ops\" (nanovms/ops ecosystem, default) or \"jerboa\" (first-party index)")
+	cmd.Flags().StringArrayVar(&pkgs, "pkg", nil, "")
+	cmd.Flags().StringVar(&pkgSource, "pkg-source", "", "")
+	_ = cmd.Flags().MarkHidden("pkg")
+	_ = cmd.Flags().MarkHidden("pkg-source")
 	cmd.Flags().StringVar(&lang, "lang", "", "build from source directory with language driver (go, node, python, rust, raw)")
 	cmd.Flags().StringVar(&platform, "platform", "", "target platform for cross-compilation (e.g. linux/amd64, linux/arm64)")
-	cmd.Flags().StringVar(&sizeReportF, "size-report", "", "print what the image contains, grouped by program, package, npm module, Python distribution and top-level path: text or json")
+	cmd.Flags().StringVar(&sizeReportF, "size-report", "", "print what the image contains, grouped by program, npm module, Python distribution and top-level path: text or json")
 	cmd.Flags().Lookup("size-report").NoOptDefVal = "text"
 	cmd.Flags().StringVar(&sbomOut, "sbom", "", "also write the image's CycloneDX SBOM to this file (it is always stored with the image: see jerboa images sbom)")
 	cmd.Flags().IntVar(&port, "port", 0, "declared service port; enables network in the image manifest (required for HTTP servers)")
@@ -623,7 +623,7 @@ func runBuildCommand(ctx context.Context, sb builder.Sandbox, network bool, dir,
 // cleanupBinary is true only when binaryPath is a temporary build artifact the
 // caller owns and must delete; it is false when binaryPath points into the
 // package store (raw/interpreted runtimes), which must never be removed.
-func buildSingle(cmd *cobra.Command, srcPath string, cfg *builder.Config, sandbox builder.Sandbox, langFlag string, platformFlag string, fromRef string, pkgFiles *[]pkg.File, pkgSource string, userPkgs []string, infoW io.Writer, subW io.Writer) (string, string, string, []string, map[string]string, bool, error) {
+func buildSingle(cmd *cobra.Command, srcPath string, cfg *builder.Config, sandbox builder.Sandbox, langFlag string, platformFlag string, fromRef string, pkgFiles *[]pkg.File, infoW io.Writer, subW io.Writer) (string, string, string, []string, map[string]string, bool, error) {
 	var langHint builder.Lang
 	var err error
 	switch {
@@ -727,67 +727,36 @@ func buildSingle(cmd *cobra.Command, srcPath string, cfg *builder.Config, sandbo
 
 		switch {
 		case detected == builder.LangRaw:
-			var prog opsProgram
-			fromOps := false
+			var progPath string
 			if cfg != nil {
-				prog.Path = cfg.Program.Path
-				prog.Args = cfg.Program.Args
+				progPath = cfg.Program.Path
+				programArgs = cfg.Program.Args
 			}
-			// No [program] in unikernel.toml: fall back to the Program/Args the
-			// ops package itself declares in its package.manifest, so e.g.
-			// `jerboa build . --lang raw --pkg eyberg/mysql` works with zero config.
-			if prog.Path == "" && fromRef == "" && pkgSource == "ops" && len(userPkgs) > 0 {
-				prog = loadOpsProgramDefaults(userPkgs, packageArchFor(cmd.Context()))
-				fromOps = prog.Path != ""
-			}
-			if prog.Path == "" && fromRef == "" {
+			if progPath == "" && fromRef == "" {
 				return "", "", "", nil, nil, false, fmt.Errorf(
 					"build: raw build needs a program: add [program] path = \"...\" to %s, or build on top of a base image with from",
 					builder.ConfigFileName)
 			}
-			if prog.Path != "" {
-				runtimeBinary, programPath, err = opsProgramFile(*pkgFiles, prog)
+			if progPath != "" {
+				runtimeBinary, programPath, err = findProgramBinary(*pkgFiles, progPath)
 				if err != nil {
 					if fromRef != "" {
-						// Program lives in the base image (e.g. /usr/bin/ruby).
+						// Program lives in the base image (e.g. /usr/local/bin/ruby).
 						runtimeBinary = ""
-						programPath = strings.TrimPrefix(filepath.ToSlash(prog.Path), "/")
+						programPath = strings.TrimPrefix(filepath.ToSlash(progPath), "/")
 					} else {
 						return "", "", "", nil, nil, false, fmt.Errorf("build: %w", err)
 					}
 				}
-				if fromOps {
-					fmt.Fprintf(infoW, "using program from ops package manifest: /%s %s\n", strings.TrimPrefix(programPath, "/"), strings.Join(prog.Args, " "))
-				}
 			}
-			programArgs = prog.Args
 		case fromRef != "":
-			// Interpreted build on top of a base image: the runtime binary
-			// comes from the base image; only the project files and entrypoint
-			// are layered on top.
+			// Interpreted build on top of a base image (explicit or default):
+			// the runtime binary comes from the base image; only the project
+			// files and entrypoint are layered on top.
 			runtimeBinary = ""
 			programPath = ""
 		default:
-			autoPkgs := filterCoveredAutoPkgs(result.Packages, userPkgs)
-			resolvedPkgs, err := resolveAutoPackages(cmd.Context(), autoPkgs, pkgSource)
-			if err != nil {
-				return "", "", "", nil, nil, false, fmt.Errorf("build: resolve packages: %w", err)
-			}
-			*pkgFiles = append(*pkgFiles, resolvedPkgs...)
-
-			// Run the runtime from its package location so the image holds one
-			// copy of it, not a second one at /program.
-			runtimeBinary, programPath, err = findRuntimeBinary(append(resolvedPkgs, *pkgFiles...), detected)
-			if err != nil {
-				return "", "", "", nil, nil, false, fmt.Errorf("build: %w", err)
-			}
-
-			// Merge env from auto-resolved ops packages, then driver (driver takes priority).
-			if pkgSource == "ops" && len(autoPkgs) > 0 {
-				for k, v := range loadOpsPackageEnvs(autoPkgs, packageArchFor(cmd.Context())) {
-					env[k] = v
-				}
-			}
+			return "", "", "", nil, nil, false, fmt.Errorf("build: %s build requires a base image (set from in %s or --from)", detected, builder.ConfigFileName)
 		}
 
 		// When building a raw image that explicitly declares [[copy]] and no
@@ -824,6 +793,8 @@ func buildSingle(cmd *cobra.Command, srcPath string, cfg *builder.Config, sandbo
 type stageResult struct {
 	binaryPath  string
 	programPath string
+	entrypoint  string
+	env         map[string]string
 	sourceDir   string
 	pkgFiles    []pkg.File
 	// kept is a private copy of a compiled stage's output that a later
@@ -981,7 +952,7 @@ func describeBuildSandbox(cfg *builder.Config, sandbox builder.Sandbox) string {
 // final stage and empty for a compiled one, and cleanupKept removes the
 // private copies of stage outputs that pkgFiles may refer to, once the image
 // is assembled.
-func buildStages(cmd *cobra.Command, cfg *builder.Config, sandbox builder.Sandbox, srcPath string, pkgFiles []pkg.File, platformFlag, pkgSource string, userPkgs []string, infoW io.Writer, subW io.Writer) (_ string, _ string, _ []pkg.File, _ bool, _ func(), err error) {
+func buildStages(cmd *cobra.Command, cfg *builder.Config, sandbox builder.Sandbox, srcPath string, pkgFiles []pkg.File, platformFlag, fromRef string, infoW io.Writer, subW io.Writer) (_ string, _ string, _ string, _ map[string]string, _ []pkg.File, _ bool, _ func(), err error) {
 	stageOutputs := make(map[string]*stageResult)
 
 	// The stages whose output a later stage copies from, and the private
@@ -1008,8 +979,13 @@ func buildStages(cmd *cobra.Command, cfg *builder.Config, sandbox builder.Sandbo
 	if platformFlag != "" {
 		buildPlatform, err = builder.ParsePlatform(platformFlag)
 		if err != nil {
-			return "", "", nil, false, nil, fmt.Errorf("build: %w", err)
+			return "", "", "", nil, nil, false, nil, fmt.Errorf("build: %w", err)
 		}
+	}
+
+	include, err := builder.NewIncludeMatcher(cfg.Build.Include)
+	if err != nil {
+		return "", "", "", nil, nil, false, nil, fmt.Errorf("build: %w", err)
 	}
 
 	for i, stage := range cfg.Stages {
@@ -1017,16 +993,16 @@ func buildStages(cmd *cobra.Command, cfg *builder.Config, sandbox builder.Sandbo
 
 		stageLang, err := builder.ParseLang(stage.Lang)
 		if err != nil {
-			return "", "", nil, false, nil, fmt.Errorf("build stage %q: %w", stage.Name, err)
+			return "", "", "", nil, nil, false, nil, fmt.Errorf("build stage %q: %w", stage.Name, err)
 		}
 
 		detected, err := builder.DetectLanguage(srcPath, stageLang)
 		if err != nil {
-			return "", "", nil, false, nil, fmt.Errorf("build stage %q: %w", stage.Name, err)
+			return "", "", "", nil, nil, false, nil, fmt.Errorf("build stage %q: %w", stage.Name, err)
 		}
 		driver, err := builder.GetDriver(detected)
 		if err != nil {
-			return "", "", nil, false, nil, fmt.Errorf("build stage %q: %w", stage.Name, err)
+			return "", "", "", nil, nil, false, nil, fmt.Errorf("build stage %q: %w", stage.Name, err)
 		}
 
 		var stagePkgs []pkg.File
@@ -1035,10 +1011,10 @@ func buildStages(cmd *cobra.Command, cfg *builder.Config, sandbox builder.Sandbo
 		for _, cf := range stage.CopyFrom {
 			prev, ok := stageOutputs[cf.Stage]
 			if !ok {
-				return "", "", nil, false, nil, fmt.Errorf("build stage %q: copy_from references unknown stage %q", stage.Name, cf.Stage)
+				return "", "", "", nil, nil, false, nil, fmt.Errorf("build stage %q: copy_from references unknown stage %q", stage.Name, cf.Stage)
 			}
 			if prev.binaryPath == "" {
-				return "", "", nil, false, nil, fmt.Errorf("build stage %q: copy_from stage %q has no binary output", stage.Name, cf.Stage)
+				return "", "", "", nil, nil, false, nil, fmt.Errorf("build stage %q: copy_from stage %q has no binary output", stage.Name, cf.Stage)
 			}
 			var reference *pkg.Reference
 			for _, f := range prev.pkgFiles {
@@ -1074,7 +1050,7 @@ func buildStages(cmd *cobra.Command, cfg *builder.Config, sandbox builder.Sandbo
 			Sandbox:        sandbox,
 		})
 		if err != nil {
-			return "", "", nil, false, nil, fmt.Errorf("build stage %q (%s): %w", stage.Name, stage.Lang, err)
+			return "", "", "", nil, nil, false, nil, fmt.Errorf("build stage %q (%s): %w", stage.Name, stage.Lang, err)
 		}
 
 		switch {
@@ -1082,59 +1058,51 @@ func buildStages(cmd *cobra.Command, cfg *builder.Config, sandbox builder.Sandbo
 			// Record the output now, before a later stage can touch it.
 			walked, err := os.Lstat(result.BinaryPath)
 			if err != nil {
-				return "", "", nil, false, nil, fmt.Errorf("build stage %q: %w", stage.Name, err)
+				return "", "", "", nil, nil, false, nil, fmt.Errorf("build stage %q: %w", stage.Name, err)
 			}
 			if !walked.Mode().IsRegular() {
-				return "", "", nil, false, nil, fmt.Errorf("build stage %q: the build output %s is not a regular file: did a build step replace it?", stage.Name, result.BinaryPath)
+				return "", "", "", nil, nil, false, nil, fmt.Errorf("build stage %q: the build output %s is not a regular file: did a build step replace it?", stage.Name, result.BinaryPath)
 			}
 			res := &stageResult{binaryPath: result.BinaryPath, pkgFiles: stagePkgs}
 			if copiedFrom[stage.Name] {
 				if keepDir == "" {
 					if keepDir, err = os.MkdirTemp("", "jerboa-stages-*"); err != nil {
-						return "", "", nil, false, nil, fmt.Errorf("build stage %q: %w", stage.Name, err)
+						return "", "", "", nil, nil, false, nil, fmt.Errorf("build stage %q: %w", stage.Name, err)
 					}
 				}
 				res.kept = filepath.Join(keepDir, strconv.Itoa(i))
 				if res.keptInfo, err = keepStageOutput(result.BinaryPath, walked, res.kept); err != nil {
-					return "", "", nil, false, nil, fmt.Errorf("build stage %q: %w", stage.Name, err)
+					return "", "", "", nil, nil, false, nil, fmt.Errorf("build stage %q: %w", stage.Name, err)
 				}
 			}
 			stageOutputs[stage.Name] = res
 		case result.SourceDir != "":
-			// As in a single-language build, a runtime the user named with
-			// --pkg (e.g. nanovms/node:20) replaces the automatic one.
-			resolvedPkgs, err := resolveAutoPackages(cmd.Context(), filterCoveredAutoPkgs(result.Packages, userPkgs), pkgSource)
-			if err != nil {
-				return "", "", nil, false, nil, fmt.Errorf("build stage %q: resolve packages: %w", stage.Name, err)
+			if fromRef == "" && i == len(cfg.Stages)-1 {
+				return "", "", "", nil, nil, false, nil, fmt.Errorf("build stage %q: interpreted stage requires a base image (set from in %s or --from)", stage.Name, builder.ConfigFileName)
 			}
-			stagePkgs = append(stagePkgs, resolvedPkgs...)
-
-			runtimeBinary, runtimeGuest, err := findRuntimeBinary(append(append([]pkg.File{}, resolvedPkgs...), pkgFiles...), detected)
+			srcFiles, err := sourceFiles(result.SourceDir, detected, include)
 			if err != nil {
-				return "", "", nil, false, nil, fmt.Errorf("build stage %q: %w", stage.Name, err)
+				return "", "", "", nil, nil, false, nil, fmt.Errorf("build stage %q: collect source files: %w", stage.Name, err)
 			}
-
+			stagePkgs = append(stagePkgs, srcFiles...)
 			stageOutputs[stage.Name] = &stageResult{
-				binaryPath:  runtimeBinary,
-				programPath: runtimeGuest,
-				sourceDir:   result.SourceDir,
-				pkgFiles:    stagePkgs,
+				entrypoint: result.Entrypoint,
+				env:        result.Env,
+				sourceDir:  result.SourceDir,
+				pkgFiles:   stagePkgs,
 			}
 		default:
-			return "", "", nil, false, nil, fmt.Errorf("build stage %q: driver returned empty result", stage.Name)
+			return "", "", "", nil, nil, false, nil, fmt.Errorf("build stage %q: driver returned empty result", stage.Name)
 		}
 	}
 
 	finalStage := cfg.Stages[len(cfg.Stages)-1]
 	finalResult := stageOutputs[finalStage.Name]
 	if finalResult == nil {
-		return "", "", nil, false, nil, fmt.Errorf("build: final stage %q has no output", finalStage.Name)
+		return "", "", "", nil, nil, false, nil, fmt.Errorf("build: final stage %q has no output", finalStage.Name)
 	}
 
-	// A stage binary is a temporary build artifact to clean up only when it came
-	// from a compiled language (sourceDir empty). Interpreted final stages return
-	// a package-store runtime path, which must not be deleted.
-	return finalResult.binaryPath, finalResult.programPath, finalResult.pkgFiles, finalResult.sourceDir == "", cleanupKept, nil
+	return finalResult.binaryPath, finalResult.programPath, finalResult.entrypoint, finalResult.env, finalResult.pkgFiles, finalResult.sourceDir == "", cleanupKept, nil
 }
 
 // keepStageOutput copies a stage's output at src, which must still be the
@@ -1201,6 +1169,32 @@ func requireBuildProcess(ctx context.Context, client *api.Client, program builde
 		return fmt.Errorf("build: the daemon (jerboad %s) does not apply [program] user, cwd and fork, which unikernel.toml sets: restart it from this release of Jerboa (jerboa daemon restart)", info.Version)
 	}
 	return nil
+}
+
+// The target travels with a build context, without mutating process environment.
+type packagePlatformKey struct{}
+
+func packageArchFor(ctx context.Context) string {
+	if arch, ok := ctx.Value(packagePlatformKey{}).(string); ok {
+		return arch
+	}
+	return pkg.ArchSlug()
+}
+
+func packageReferences(files []pkg.File) []pkg.Reference {
+	refs := []pkg.Reference{}
+	seen := map[string]bool{}
+	for _, f := range files {
+		if f.Reference != nil {
+			r := *f.Reference
+			key := r.Source + "/" + r.Name + ":" + r.Version + "/" + r.Platform
+			if !seen[key] {
+				seen[key] = true
+				refs = append(refs, r)
+			}
+		}
+	}
+	return refs
 }
 
 // requireTemplates refuses a build that has [templates] when the daemon does

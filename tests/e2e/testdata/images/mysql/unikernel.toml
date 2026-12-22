@@ -7,10 +7,10 @@
 # (root@'%', password root) and the configuration of the official Docker
 # image in /etc/my.cnf.
 
+from = "jerboa/mysql:8.4"
+
 [build]
 lang = "raw"
-pkg_source = "jerboa"
-pkgs = ["mysql:8.4.11"]
 disk_size = "1G"
 
 [program]

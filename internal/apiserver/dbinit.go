@@ -190,7 +190,7 @@ func (s *Server) firstInit(ctx context.Context, cfg vm.Config, t *runTemplates, 
 	if runErr != nil {
 		msg := fmt.Sprintf("initialize the %s database on volume %s: %v", plan.Init.Engine, pending.volume, runErr)
 		if !alive() {
-			msg += fmt.Sprintf(" (is volume %s seeded with the server's data directory, jerboa volume create --seed-pkg? Run the image once without %s to see the server's log)",
+			msg += fmt.Sprintf(" (is volume %s seeded with the server's data directory, jerboa volume create --seed-image? Run the image once without %s to see the server's log)",
 				pending.volume, strings.Join(plan.Vars, ", "))
 		}
 		return "", &api.RPCError{Code: -32000, Message: msg}

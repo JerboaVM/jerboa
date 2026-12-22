@@ -213,13 +213,13 @@ func TestNodeVersionFromPackageJSON(t *testing.T) {
 		pkgJSON string
 		want    string
 	}{
-		{"no engines", `{"name": "app"}`, "20"},
+		{"no engines", `{"name": "app"}`, "22"},
 		{"exact version", `{"engines": {"node": "18.0.0"}}`, "18"},
 		{"caret version", `{"engines": {"node": "^20.10.0"}}`, "20"},
 		{"tilde version", `{"engines": {"node": "~16.14.0"}}`, "16"},
 		{"gte version", `{"engines": {"node": ">=18.0.0"}}`, "18"},
-		{"star version", `{"engines": {"node": "*"}}`, "20"},
-		{"empty version", `{"engines": {"node": ""}}`, "20"},
+		{"star version", `{"engines": {"node": "*"}}`, "22"},
+		{"empty version", `{"engines": {"node": ""}}`, "22"},
 	}
 
 	for _, tt := range tests {
@@ -237,7 +237,23 @@ func TestNodeVersionFromPackageJSONNoFile(t *testing.T) {
 	dir := t.TempDir()
 	got, err := nodeVersionFromPackageJSON(dir)
 	require.NoError(t, err)
-	require.Equal(t, "20", got)
+	require.Equal(t, "22", got)
+
+	base, err := DefaultBaseImage(LangNode, dir)
+	require.NoError(t, err)
+	require.Equal(t, "jerboa/node:22", base)
+
+	pyBase, err := DefaultBaseImage(LangPython, dir)
+	require.NoError(t, err)
+	require.Equal(t, "jerboa/python:3.12", pyBase)
+
+	goBase, err := DefaultBaseImage(LangGo, dir)
+	require.NoError(t, err)
+	require.Empty(t, goBase)
+
+	rustBase, err := DefaultBaseImage(LangRust, dir)
+	require.NoError(t, err)
+	require.Empty(t, rustBase)
 }
 
 func TestPythonDriverDetect(t *testing.T) {

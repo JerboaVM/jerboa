@@ -273,9 +273,9 @@ APP_ENV = "prod"
 	require.NotNil(t, appV2.Base)
 	require.Equal(t, appImg.DiskDigest, appV2.Base.DiskDigest)
 
-	// 4. Combining from with --pkg is refused cleanly.
+	// 4. Removed --pkg flag returns a migration error pointing to from/--from.
 	_, err = runBuild(appProj, "--name", "bad", "--pkg", "node:20")
-	require.ErrorContains(t, err, "cannot be combined")
+	require.ErrorContains(t, err, "were removed")
 
 	// 5. Explicit empty args = [], ports = [] and fork = 0 clear inherited values.
 	clearProj := t.TempDir()

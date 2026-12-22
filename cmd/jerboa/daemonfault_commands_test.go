@@ -914,18 +914,19 @@ func TestDaemonFault_ImageDocuments(t *testing.T) {
 // Seeding uploads a stream on a second connection. The daemon refusing, or
 // dying before the upload, must fail the command and report nothing seeded.
 func TestDaemonFault_VolumeSeedVolumeMissing(t *testing.T) {
-	d := fdNew(t).on("Volume.Get", fdFail(api.CodeNotFound, "volume data not found"))
-	res := fdRun(t, d.endpoint, "volume", "seed", "data", "--pkg", "eyberg/none:1")
+	d := fdNew(t).on("Daemon.Version", fdOK(map[string]any{"version": "test", "seed_image": "1"})).
+		on("Volume.Get", fdFail(api.CodeNotFound, "volume data not found"))
+	res := fdRun(t, d.endpoint, "volume", "seed", "data", "--image", "jerboa/postgres:19")
 	fdRequireCleanFailure(t, res, `volume "data" not found`, "jerboa volume create data")
 	assert.Zero(t, d.count("Volume.Seed"))
 	assert.NotContains(t, res.stdout, "seeded")
 }
 
-// --from-dir and a package are two sources: nothing is sent. A directory
+// --from-dir and --image are mutually exclusive: nothing is sent. A directory
 // that cannot be read fails the seed before anything is streamed.
 func TestDaemonFault_VolumeSeedFromDir(t *testing.T) {
 	d := fdNew(t).all(fdOK(map[string]any{"id": "data"}))
-	res := fdRun(t, d.endpoint, "volume", "seed", "data", "--pkg", "x/y:1", "--from-dir", t.TempDir())
+	res := fdRun(t, d.endpoint, "volume", "seed", "data", "--image", "jerboa/postgres:19", "--from-dir", t.TempDir())
 	fdRequireCleanFailure(t, res, "mutually exclusive")
 	assert.Zero(t, d.count("Volume.Get"))
 
@@ -953,13 +954,13 @@ func TestDaemonFault_VolumeCreateWithBadFromDirMakesNoVolume(t *testing.T) {
 	assert.Zero(t, d.count("Volume.Seed"))
 }
 
-// volume create --seed-pkg creates and then seeds. With an unknown package
-// source nothing must be sent after the create, and the error must say that
-// the source is the problem.
-func TestDaemonFault_VolumeCreateWithBadSeedSource(t *testing.T) {
+// volume create --seed-pkg was removed in 0.1.0 and fails before reaching the
+// daemon with a clear migration error naming --seed-image.
+func TestDaemonFault_VolumeCreateWithRemovedSeedPkg(t *testing.T) {
 	d := fdNew(t).all(fdOK(map[string]any{"id": "data"}))
-	res := fdRun(t, d.endpoint, "volume", "create", "data", "--seed-pkg", "x/y:1", "--pkg-source", "nowhere")
-	fdRequireCleanFailure(t, res, "nowhere")
+	res := fdRun(t, d.endpoint, "volume", "create", "data", "--seed-pkg", "x/y:1")
+	fdRequireCleanFailure(t, res, "--seed-image")
+	assert.Zero(t, d.count("Volume.Create"))
 	assert.Zero(t, d.count("Volume.Seed"))
 }
 

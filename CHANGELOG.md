@@ -49,6 +49,20 @@ upgraded in place: their history is in the git history of this file.
   minimal build), and MongoDB Community Server (9.0.9, 8.3.18; redistributed
   under SSPL-1.0 with upstream license notices preserved).
 
+### Removed
+
+- **Removed `jerboa pkg`, the `ops` catalog, and package flags/keys.**
+  Jerboa now works exclusively with images: `jerboa pkg` (all 8 subcommands),
+  `build --pkg` / `--pkg-source`, `[build] pkgs` / `pkg_source`,
+  `volume create --seed-pkg`, and `volume seed --pkg` have been removed.
+  Invoking any removed command, flag, or `unikernel.toml` key fails cleanly
+  with a migration message pointing to its image-based replacement
+  (`from` / `--from`, `jerboa import`, `lang = "raw"` + `[[copy]]`,
+  `--seed-image` / `--image`). Node and Python builds without an explicit
+  `from` now default to `jerboa/node:<version>` (default `22`) and
+  `jerboa/python:<version>` (default `3.12`), and all examples under
+  `examples/` have been migrated to images.
+
 ### Changed
 
 - **Rust kernel and `burrow` bumped to 0.2.1 (`rust-kernel.lock`).**

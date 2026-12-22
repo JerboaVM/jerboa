@@ -2,7 +2,7 @@
 
 A two-service Jerboa compose stack:
 
-- **db** — PostgreSQL 18 running as a unikernel (from the first-party `postgresql` package, see `../postgresql`)
+- **db** — PostgreSQL 18 running as a unikernel (`jerboa/postgres:18`, see `../postgresql`)
 - **web** — a Flask app that reads rows from PostgreSQL and renders them as an
   HTML table
 
@@ -13,11 +13,11 @@ over the daemon's guest DNS: the web app connects to PostgreSQL at host `db`
 ## Build the images
 
 ```bash
-# PostgreSQL (raw build from the first-party package — see examples/postgresql)
-jerboa build ../postgresql --name postgresql
+# Pull the official PostgreSQL image
+jerboa pull jerboa/postgres:18
 
-# Flask front-end (python build; requirements.txt is pip-installed into the image)
-jerboa build . --name flask-postgres --pkg-source ops --port 8080
+# Flask front-end (built on top of jerboa/python:3.12; requirements.txt is pip-installed into the image)
+jerboa build . --name flask-postgres
 ```
 
 ## Run the stack
@@ -40,7 +40,7 @@ jerboa compose down stack.yaml
 
 ## Connection details
 
-- **User `postgres`, password `postgres`**: the `postgresql` package's data
+- **User `postgres`, password `postgres`**: the `jerboa/postgres` image's data
   directory was made by `initdb` with the official Docker image's defaults
   (`PGUSER=postgres`, `PGPASSWORD=postgres` in `stack.yaml`). Every host
   authenticates with `scram-sha-256`. Change the password in SQL (see
