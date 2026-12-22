@@ -178,6 +178,48 @@ func (s *Server) handleImageList() (any, *api.RPCError) {
 	return out, nil
 }
 
+// pinImageDisk creates a temporary hard link to diskPath (falling back to a
+// copy across filesystems) so the caller can release resourceMu before running
+// slow burrow operations without racing against a concurrent Image.Remove.
+func pinImageDisk(diskPath string) (string, func(), error) {
+	dir, err := os.MkdirTemp("", "jerboa-pin-*")
+	if err != nil {
+		return "", nil, err
+	}
+	cleanup := func() { _ = os.RemoveAll(dir) }
+	pinned := filepath.Join(dir, filepath.Base(diskPath))
+	if err := os.Link(diskPath, pinned); err == nil {
+		return pinned, cleanup, nil
+	}
+	src, err := os.Open(diskPath) //nolint:gosec // controlled image store path
+	if err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	dst, err := os.Create(pinned) //nolint:gosec // controlled temp path
+	if err != nil {
+		_ = src.Close()
+		cleanup()
+		return "", nil, err
+	}
+	_, copyErr := io.Copy(dst, src)
+	closeSrcErr := src.Close()
+	closeDstErr := dst.Close()
+	if copyErr != nil {
+		cleanup()
+		return "", nil, copyErr
+	}
+	if closeDstErr != nil {
+		cleanup()
+		return "", nil, closeDstErr
+	}
+	if closeSrcErr != nil {
+		cleanup()
+		return "", nil, closeSrcErr
+	}
+	return pinned, cleanup, nil
+}
+
 // handleImageGet returns the manifest for a single reference.
 func (s *Server) handleImageGet(params json.RawMessage) (any, *api.RPCError) {
 	if s.imgStore == nil {
@@ -189,20 +231,36 @@ func (s *Server) handleImageGet(params json.RawMessage) (any, *api.RPCError) {
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, &api.RPCError{Code: -32602, Message: "invalid params: " + err.Error()}
 	}
-	s.resourceMu.Lock()
-	defer s.resourceMu.Unlock()
-	m, diskPath, err := s.imgStore.Get(p.Ref)
-	if errors.Is(err, image.ErrNotFound) {
+	var (
+		m          image.Manifest
+		pinnedDisk string
+		unpin      func()
+		err        error
+	)
+	func() {
+		s.resourceMu.Lock()
+		defer s.resourceMu.Unlock()
+		var diskPath string
+		m, diskPath, err = s.imgStore.Get(p.Ref)
+		if err != nil || s.burrow == nil || diskPath == "" {
+			return
+		}
+		pinnedDisk, unpin, err = pinImageDisk(diskPath)
+	}()
+	if unpin != nil {
+		defer unpin()
+	}
+	if errors.Is(err, image.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
 		return nil, &api.RPCError{Code: api.CodeNotFound, Message: err.Error()}
 	}
 	if err != nil {
 		return nil, &api.RPCError{Code: -32000, Message: err.Error()}
 	}
 	res := s.imageManifestResult(m)
-	if s.burrow != nil && diskPath != "" {
+	if s.burrow != nil && pinnedDisk != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		km, kerr := image.ReadKernelManifest(ctx, s.burrow, diskPath)
+		km, kerr := image.ReadKernelManifest(ctx, s.burrow, pinnedDisk)
 		if kerr != nil {
 			slog.Warn("image get: read kernel manifest", "ref", p.Ref, "err", kerr)
 		} else {
@@ -400,10 +458,12 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 			s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: fmt.Sprintf("base_image must be a sha256 digest, got %q", p.BaseImage)})
 			return
 		}
-		// Hold resourceMu across base lookup and export/extract so a concurrent
-		// Image.Remove or pruneImages cannot remove baseDisk before burrow reads it.
+		// Hold resourceMu only for the store lookup and hard-link pin so slow
+		// burrow exports do not block unrelated VM start/stop/remove calls.
 		var (
 			baseManifest image.Manifest
+			pinnedBase   string
+			unpinBase    func()
 			baseKM       image.KernelManifest
 			baseCleanup  func() error
 		)
@@ -422,22 +482,9 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 			if platform == "" {
 				platform = baseManifest.Platform
 			}
-			if image.BurrowSupportsTar(ctx, s.burrow) {
-				ex, err := image.ExportTemp(ctx, s.burrow, baseDisk)
-				if err != nil {
-					return -32000, fmt.Errorf("export base image: %w", err)
-				}
-				baseTar = ex.TarPath
-				baseKM = ex.KernelManifest
-				baseCleanup = ex.Close
-			} else {
-				ex, err := image.ExtractTemp(ctx, s.burrow, baseDisk)
-				if err != nil {
-					return -32000, fmt.Errorf("extract base image: %w", err)
-				}
-				baseDir = ex.Dir
-				baseKM = ex.KernelManifest
-				baseCleanup = ex.Close
+			pinnedBase, unpinBase, err = pinImageDisk(baseDisk)
+			if err != nil {
+				return -32000, fmt.Errorf("pin base image %s: %w", p.BaseImage, err)
 			}
 			return 0, nil
 		}()
@@ -445,6 +492,28 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 			<-drained
 			s.writeError(conn, reqID, &api.RPCError{Code: baseCode, Message: baseErr.Error()})
 			return
+		}
+		defer unpinBase()
+		if image.BurrowSupportsTar(ctx, s.burrow) {
+			ex, err := image.ExportTemp(ctx, s.burrow, pinnedBase)
+			if err != nil {
+				<-drained
+				s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: fmt.Sprintf("export base image: %v", err)})
+				return
+			}
+			baseTar = ex.TarPath
+			baseKM = ex.KernelManifest
+			baseCleanup = ex.Close
+		} else {
+			ex, err := image.ExtractTemp(ctx, s.burrow, pinnedBase)
+			if err != nil {
+				<-drained
+				s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: fmt.Sprintf("extract base image: %v", err)})
+				return
+			}
+			baseDir = ex.Dir
+			baseKM = ex.KernelManifest
+			baseCleanup = ex.Close
 		}
 		defer func() { _ = baseCleanup() }()
 		baseDigest = baseManifest.DiskDigest

@@ -271,4 +271,22 @@ APP_ENV = "prod"
 	// 4. Combining from with --pkg is refused cleanly.
 	_, err = runBuild(appProj, "--name", "bad", "--pkg", "node:20")
 	require.ErrorContains(t, err, "cannot be combined")
+
+	// 5. Explicit empty args = [] and ports = [] clear inherited values.
+	clearProj := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(clearProj, "unikernel.toml"), []byte(`
+from = "rawbase:v1"
+
+[program]
+args = []
+
+[run]
+ports = []
+`), 0o644))
+	out, err = runBuild(clearProj, "--name", "cleared", "--tag", "v1")
+	require.NoError(t, err, "cleared build output: %s", out)
+	clearedImg, err := client.ImageGet(ctx, "cleared:v1")
+	require.NoError(t, err)
+	require.Empty(t, clearedImg.Args)
+	require.Empty(t, clearedImg.Ports)
 }
