@@ -20,10 +20,9 @@ import (
 )
 
 // The fsprobe guest (testdata/fsprobe) is compiled once per test run, on the
-// host, for the guests' architecture, and packaged in each daemon's HOME
-// with `jerboa pkg create`: a raw image of that package can then carry the
-// files the tests need (a template) besides the program, which a Go image
-// of the probe cannot.
+// host, for the guests' architecture, and staged into each test project's
+// build context via [[copy]]: a raw image can then carry the files the tests
+// need (a template) besides the program, which a Go image of the probe cannot.
 var fsprobeBin struct {
 	once sync.Once
 	path string

@@ -18,6 +18,7 @@ import platform
 import shutil
 import socket
 import subprocess
+import tarfile
 import time
 
 
@@ -54,8 +55,7 @@ def main():
     a.work.mkdir(parents=True, exist_ok=False)
     kernel = a.jerboa_kernel
     home = a.work / "home"
-    for name in ("sysbench", "iperf3", "fio-noshm") + (("redis",) if "redis" in cases else ()):
-        shutil.copytree(a.packages / name, home / ".jerboa/packages" / name)
+    home.mkdir(parents=True, exist_ok=True)
     arch = "arm64" if platform.machine() in ("arm64", "aarch64") else "amd64"
     endpoint = "unix://" + str(a.work / "api.sock")
     env = dict(os.environ, HOME=str(home), JERBOA_HOST=endpoint, JERBOA_AUTH_TOKEN="isolated-regression")
@@ -105,9 +105,15 @@ def main():
 
     def build(name, package, program, args):
         project = a.work / name
-        project.mkdir()
-        config = (f'[build]\nlang="raw"\npkgs=["{package}"]\npkg_source="jerboa"\n'
+        rootfs = project / "rootfs"
+        rootfs.mkdir(parents=True)
+        pkg_name, pkg_ver = package.split(":", 1)
+        archive = a.packages / pkg_name / pkg_ver / ("linux-" + arch) / "files.tar.gz"
+        with tarfile.open(archive, "r:gz") as tf:
+            tf.extractall(rootfs, filter="data")
+        config = ('[build]\nlang="raw"\n'
                   'disk_size="64M"\ndirs=["/data", "/tmp"]\n'
+                  '[[copy]]\nsrc="rootfs"\ndst="/"\n'
                   f'[program]\npath={json.dumps(program)}\nargs={json.dumps(args)}\n')
         (project / "unikernel.toml").write_text(config)
         cli("build", str(project), "--platform", "linux/" + arch, "--name", name)

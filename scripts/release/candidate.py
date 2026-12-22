@@ -78,11 +78,11 @@ RUNTIME = {
         'windows-amd64': 'burrow-{version}-windows-x86_64.exe'}),
 }
 
-# The release line restarted at 0.1.0 (Spark and the Rust kernel only, no
-# upgrade from what came before). The last release of the old line is the one
-# stable manifest a lower version may replace: once a release of the new line
-# is live, promotion refuses any downgrade again.
-RESTARTED_AFTER = 'v0.64.0'
+# The release line restarted at 0.1.0 (images-only on Spark and the Rust
+# kernel). The last release of the previous line is the one stable manifest a
+# lower version may replace: once the new 0.1.0 is live, promotion refuses any
+# downgrade again.
+RESTARTED_AFTER = 'v0.1.5'
 
 REQUIRED = {'cli': {'windows-amd64', 'linux-amd64', 'linux-arm64', 'darwin-arm64'},
             'daemon': {'windows-amd64', 'linux-amd64', 'darwin-arm64'},

@@ -490,13 +490,12 @@ def main_scenario(old, work):
     expected['compose']['state_file'] = str(state_files[0])
     expected['compose']['state'] = json.loads(state_files[0].read_text())
 
-    # A registry login and the package index cache.
+    # A registry login.
     server = http.server.ThreadingHTTPServer(('127.0.0.1', REGISTRY_PORT), Registry)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     old.run('login', REGISTRY, '--token-stdin', stdin=REGISTRY_TOKEN + '\n')
     server.shutdown()
     expected['credentials'] = {REGISTRY: REGISTRY_TOKEN}
-    old.run('pkg', 'search', 'redis', check=False)
     old.run('version', check=False)
 
     # A snapshot of a running VM on a named network.
