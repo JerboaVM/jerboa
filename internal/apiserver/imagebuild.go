@@ -395,48 +395,74 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 			s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: fmt.Sprintf("base_image must be a sha256 digest, got %q", p.BaseImage)})
 			return
 		}
-		baseManifest, baseDisk, err := s.imgStore.Get(p.BaseImage)
-		if err != nil {
+		// Hold resourceMu across base lookup and export/extract so a concurrent
+		// Image.Remove or pruneImages cannot remove baseDisk before burrow reads it.
+		var (
+			baseManifest image.Manifest
+			baseKM       image.KernelManifest
+			baseCleanup  func() error
+		)
+		baseErr, baseCode := func() (error, int) {
+			s.resourceMu.Lock()
+			defer s.resourceMu.Unlock()
+			var baseDisk string
+			var err error
+			baseManifest, baseDisk, err = s.imgStore.Get(p.BaseImage)
+			if err != nil {
+				return fmt.Errorf("base image %s: %w", p.BaseImage, err), -32000
+			}
+			if platform != "" && baseManifest.Platform != "" && platform != baseManifest.Platform {
+				return fmt.Errorf("base image platform %s conflicts with requested %s", baseManifest.Platform, platform), -32602
+			}
+			if platform == "" {
+				platform = baseManifest.Platform
+			}
+			if image.BurrowSupportsTar(ctx, s.burrow) {
+				ex, err := image.ExportTemp(ctx, s.burrow, baseDisk)
+				if err != nil {
+					return fmt.Errorf("export base image: %w", err), -32000
+				}
+				baseTar = ex.TarPath
+				baseKM = ex.KernelManifest
+				baseCleanup = ex.Close
+			} else {
+				ex, err := image.ExtractTemp(ctx, s.burrow, baseDisk)
+				if err != nil {
+					return fmt.Errorf("extract base image: %w", err), -32000
+				}
+				baseDir = ex.Dir
+				baseKM = ex.KernelManifest
+				baseCleanup = ex.Close
+			}
+			return nil, 0
+		}()
+		if baseErr != nil {
 			<-drained
-			s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: fmt.Sprintf("base image %s: %v", p.BaseImage, err)})
+			s.writeError(conn, reqID, &api.RPCError{Code: baseCode, Message: baseErr.Error()})
 			return
 		}
-		if platform != "" && baseManifest.Platform != "" && platform != baseManifest.Platform {
-			<-drained
-			s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: fmt.Sprintf("base image platform %s conflicts with requested %s", baseManifest.Platform, platform)})
-			return
-		}
-		if platform == "" {
-			platform = baseManifest.Platform
-		}
-		var baseKM image.KernelManifest
-		if image.BurrowSupportsTar(ctx, s.burrow) {
-			ex, err := image.ExportTemp(ctx, s.burrow, baseDisk)
-			if err != nil {
-				<-drained
-				s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: fmt.Sprintf("export base image: %v", err)})
-				return
-			}
-			defer func() { _ = ex.Close() }()
-			baseTar = ex.TarPath
-			baseKM = ex.KernelManifest
-		} else {
-			ex, err := image.ExtractTemp(ctx, s.burrow, baseDisk)
-			if err != nil {
-				<-drained
-				s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: fmt.Sprintf("extract base image: %v", err)})
-				return
-			}
-			defer func() { _ = ex.Close() }()
-			baseDir = ex.Dir
-			baseKM = ex.KernelManifest
-		}
+		defer func() { _ = baseCleanup() }()
 		baseDigest = baseManifest.DiskDigest
 		baseRef = p.BaseRef
 
 		if p.Program != "" {
 			binaryPath, pkgFiles, err = splitProgram(files, p.Program)
 			if err != nil {
+				<-drained
+				s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: err.Error()})
+				return
+			}
+			valProg := programPath
+			if valProg == "" {
+				valProg = baseKM.Program
+			}
+			if baseTar != "" {
+				if _, err := pkg.ValidateImageWithBaseTar(binaryPath, valProg, baseTar, true, pkgFiles, platform); err != nil {
+					<-drained
+					s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: err.Error()})
+					return
+				}
+			} else if _, err := pkg.ValidateImageWithBase(binaryPath, valProg, baseDir, true, pkgFiles, platform); err != nil {
 				<-drained
 				s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: err.Error()})
 				return

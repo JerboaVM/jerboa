@@ -245,5 +245,19 @@ func TestImageBuild_FromChainInheritance(t *testing.T) {
 	}, makeContextTar(t, nil))
 	require.ErrorContains(t, err, "must be a sha256 digest")
 
+	// A program binary supplied on a from build is validated against the target platform.
+	_, err = client.ImageBuild(ctx, api.BuildParams{
+		Name:        "bad-elf",
+		Tag:         "v1",
+		Platform:    plat,
+		BaseImage:   resA.DiskDigest,
+		Program:     ".jerboa-program",
+		ProgramPath: "usr/bin/bad",
+		Kernel:      image.KernelJerboa,
+	}, makeContextTar(t, map[string][]byte{
+		".jerboa-program": []byte("not-an-elf-binary"),
+	}))
+	require.Error(t, err)
+
 	_ = json.Valid(nil)
 }

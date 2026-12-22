@@ -19,6 +19,16 @@ upgraded in place: their history is in the git history of this file.
 
 ## [Unreleased]
 
+### Added
+
+- **Build images on top of another image with `from` and `[[copy]]`.**
+  `unikernel.toml` now accepts a top-level `from = "<image>"` field and
+  `[[copy]]` rules (`src`, `dst`), and `jerboa build` accepts `--from`,
+  `--verify`, and `--identity`. Builds inherit the base image's filesystem,
+  program, arguments, environment, user, working directory, fork limit,
+  memory, CPUs, ports and minimum disk size, letting the project override any
+  of them, and record the base image in the manifest and CycloneDX SBOM.
+
 ### Changed
 
 - **The benchmark scripts name Spark in their options.**
