@@ -158,7 +158,9 @@ Examples:
 			refs := []pkg.Reference{{
 				Source:     "docker",
 				Name:       args[0],
+				Version:    origin.ImageID,
 				Platform:   platform,
+				SHA256:     strings.TrimPrefix(origin.ImageID, "sha256:"),
 				Provenance: origin,
 			}}
 			bom, err := sbom.Generate(sbom.Input{
@@ -205,7 +207,6 @@ Examples:
 				Name:        imgName,
 				Tag:         imgTag,
 				Platform:    platform,
-				Packages:    refs,
 				Program:     buildProgramPath,
 				ProgramPath: programGuest,
 				Memory:      memory,
