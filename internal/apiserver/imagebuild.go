@@ -178,13 +178,17 @@ func (s *Server) handleImageList() (any, *api.RPCError) {
 	return out, nil
 }
 
-// pinImageDisk creates a temporary hard link to diskPath (falling back to a
-// copy across filesystems) so the caller can release resourceMu before running
-// slow burrow operations without racing against a concurrent Image.Remove.
+// pinImageDisk creates a temporary hard link to diskPath inside the same
+// directory (same filesystem, so os.Link avoids EXDEV and multi-GB copies) so
+// the caller can release resourceMu before running slow burrow operations
+// without racing against a concurrent Image.Remove.
 func pinImageDisk(diskPath string) (string, func(), error) {
-	dir, err := os.MkdirTemp("", "jerboa-pin-*")
+	dir, err := os.MkdirTemp(filepath.Dir(diskPath), ".jerboa-pin-*")
 	if err != nil {
-		return "", nil, fmt.Errorf("pin image disk: %w", err)
+		dir, err = os.MkdirTemp("", "jerboa-pin-*")
+		if err != nil {
+			return "", nil, fmt.Errorf("pin image disk: %w", err)
+		}
 	}
 	cleanup := func() { _ = os.RemoveAll(dir) }
 	pinned := filepath.Join(dir, filepath.Base(diskPath))
@@ -218,6 +222,26 @@ func pinImageDisk(diskPath string) (string, func(), error) {
 		return "", nil, fmt.Errorf("pin image disk: %w", closeSrcErr)
 	}
 	return pinned, cleanup, nil
+}
+
+// validateBaseRef bounds and validates the human-readable base_ref supplied by
+// a build client before it is stored in Manifest.Base.Ref and the image SBOM.
+func validateBaseRef(ref string) error {
+	if ref == "" {
+		return nil
+	}
+	if len(ref) > 256 {
+		return fmt.Errorf("base_ref exceeds 256 bytes")
+	}
+	if strings.TrimSpace(ref) != ref {
+		return fmt.Errorf("base_ref %q must not have leading or trailing whitespace", ref)
+	}
+	for _, r := range ref {
+		if r < 0x20 || r == 0x7f || r == ' ' || r == '\t' || r == '"' || r == '\'' || r == '\\' {
+			return fmt.Errorf("base_ref %q contains invalid character %q", ref, r)
+		}
+	}
+	return nil
 }
 
 // handleImageGet returns the manifest for a single reference.
@@ -456,6 +480,11 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 		if !strings.HasPrefix(p.BaseImage, "sha256:") {
 			<-drained
 			s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: fmt.Sprintf("base_image must be a sha256 digest, got %q", p.BaseImage)})
+			return
+		}
+		if err := validateBaseRef(p.BaseRef); err != nil {
+			<-drained
+			s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: err.Error()})
 			return
 		}
 		// Hold resourceMu only for the store lookup and hard-link pin so slow
