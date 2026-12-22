@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -360,6 +361,12 @@ func nodeEntrypoint(dir string, override string) (string, error) {
 	return "index.js", nil
 }
 
+var (
+	nodeMajorRE  = regexp.MustCompile(`\d+`)
+	pyMajMinorRE = regexp.MustCompile(`(\d+)\.(\d+)`)
+	pyMajorRE    = regexp.MustCompile(`\d+`)
+)
+
 // DefaultBaseImage returns the default official base image for interpreted
 // languages when unikernel.toml and --from omit one. Go, Rust and raw builds
 // have no default base image.
@@ -383,7 +390,8 @@ func DefaultBaseImage(lang Lang, dir string) (string, error) {
 }
 
 // nodeVersionFromPackageJSON reads the "engines.node" field from package.json
-// and returns the major version. Defaults to "22" if not specified.
+// and extracts the leading major version (e.g. ">=18 <22" or "18.x" → "18").
+// Defaults to "22" if not specified or unparseable.
 func nodeVersionFromPackageJSON(dir string) (string, error) {
 	data, err := os.ReadFile(filepath.Join(dir, "package.json"))
 	if err != nil {
@@ -401,20 +409,10 @@ func nodeVersionFromPackageJSON(dir string) (string, error) {
 	if err := json.Unmarshal(data, &pkg); err != nil {
 		return "22", nil //nolint:nilerr // malformed file → use default node version
 	}
-	if pkg.Engines.Node == "" {
-		return "22", nil
+	if major := nodeMajorRE.FindString(pkg.Engines.Node); major != "" {
+		return major, nil
 	}
-
-	v := strings.TrimPrefix(pkg.Engines.Node, ">=")
-	v = strings.TrimPrefix(v, "^")
-	v = strings.TrimPrefix(v, "~")
-	if idx := strings.Index(v, "."); idx > 0 {
-		v = v[:idx]
-	}
-	if v == "" || v == "*" {
-		return "22", nil
-	}
-	return v, nil
+	return "22", nil
 }
 
 // PythonDriver builds Python projects into unikernel images.
@@ -596,21 +594,13 @@ func pythonVersionFromConfig(dir string) (string, error) {
 		return "3.12", nil
 	}
 
-	v := strings.TrimPrefix(cfg.Project.RequiresPython, ">=")
-	v = strings.TrimPrefix(v, "^")
-	v = strings.TrimPrefix(v, "~")
-	v = strings.TrimPrefix(v, ">")
-	v = strings.TrimPrefix(v, "=")
-
-	parts := strings.SplitN(v, ".", 3)
-	switch len(parts) {
-	case 1:
-		return parts[0], nil
-	case 2, 3:
-		return parts[0] + "." + parts[1], nil
-	default:
-		return "3.12", nil
+	if m := pyMajMinorRE.FindStringSubmatch(cfg.Project.RequiresPython); len(m) == 3 {
+		return m[1] + "." + m[2], nil
 	}
+	if major := pyMajorRE.FindString(cfg.Project.RequiresPython); major != "" {
+		return major, nil
+	}
+	return "3.12", nil
 }
 
 // rustStripConfigured reports whether the project already chooses how release

@@ -218,6 +218,8 @@ func TestNodeVersionFromPackageJSON(t *testing.T) {
 		{"caret version", `{"engines": {"node": "^20.10.0"}}`, "20"},
 		{"tilde version", `{"engines": {"node": "~16.14.0"}}`, "16"},
 		{"gte version", `{"engines": {"node": ">=18.0.0"}}`, "18"},
+		{"wildcard minor", `{"engines": {"node": "18.x"}}`, "18"},
+		{"range constraint", `{"engines": {"node": ">=18 <22"}}`, "18"},
 		{"star version", `{"engines": {"node": "*"}}`, "22"},
 		{"empty version", `{"engines": {"node": ""}}`, "22"},
 	}
@@ -246,6 +248,11 @@ func TestNodeVersionFromPackageJSONNoFile(t *testing.T) {
 	pyBase, err := DefaultBaseImage(LangPython, dir)
 	require.NoError(t, err)
 	require.Equal(t, "jerboa/python:3.12", pyBase)
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "pyproject.toml"), []byte("[project]\nrequires-python = \">=3.13,<3.15\"\n"), 0o644))
+	pyRangeBase, err := DefaultBaseImage(LangPython, dir)
+	require.NoError(t, err)
+	require.Equal(t, "jerboa/python:3.13", pyRangeBase)
 
 	goBase, err := DefaultBaseImage(LangGo, dir)
 	require.NoError(t, err)

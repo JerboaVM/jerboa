@@ -19,9 +19,20 @@ import (
 // F-024/F-030: the previous cat/ldd + basename approach could not do this on a
 // scratch image and lost the paths preflight needs.
 func TestElfClosure_RealDynamicBinary(t *testing.T) {
+	readInterp := func(p string) (string, error) {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return "", err
+		}
+		info, err := readELFInfo(data)
+		if err != nil {
+			return "", err
+		}
+		return info.interp, nil
+	}
 	bin := ""
 	for _, cand := range []string{"/usr/bin/head", "/usr/bin/cat", "/bin/cat", "/usr/bin/tr", "/usr/bin/env"} {
-		if interp, _ := elfInterp(cand); interp != "" {
+		if interp, _ := readInterp(cand); interp != "" {
 			bin = cand
 			break
 		}
@@ -30,7 +41,7 @@ func TestElfClosure_RealDynamicBinary(t *testing.T) {
 		t.Skip("no dynamically linked system binary found to test against")
 	}
 
-	interp, err := elfInterp(bin)
+	interp, err := readInterp(bin)
 	require.NoError(t, err)
 	require.NotEmpty(t, interp, "chosen binary must be dynamic")
 

@@ -163,19 +163,22 @@ def main() -> None:
                     ti.mtime = epoch
                     if kind == 'dir':
                         ti.type = tarfile.DIRTYPE
-                        ti.mode = stat.S_IMODE(mode) or 0o755
+                        ti.mode = 0o755
                         ti.size = 0
                         tf.addfile(ti)
-                        content_hash.update(f'D {rel} {ti.mode:o}\n'.encode('utf-8'))
                     else:
                         assert host_path is not None
                         data = host_path.read_bytes()
+                        is_exec = bool(stat.S_IMODE(mode) & 0o111)
                         ti.type = tarfile.REGTYPE
-                        ti.mode = stat.S_IMODE(mode) or 0o644
+                        ti.mode = 0o755 if is_exec else 0o644
                         ti.size = len(data)
                         tf.addfile(ti, io.BytesIO(data))
                         fsha = hashlib.sha256(data).hexdigest()
-                        content_hash.update(f'F {rel} {ti.mode:o} {fsha}\n'.encode('utf-8'))
+                        # Match internal/package/content.go digestEntries exactly:
+                        # "<644|755> <sha256> <path>\n" over regular files sorted by path.
+                        norm_mode = '755' if is_exec else '644'
+                        content_hash.update(f'{norm_mode} {fsha} {rel}\n'.encode('utf-8'))
 
     archive_bytes = archive_path.read_bytes()
     meta = {

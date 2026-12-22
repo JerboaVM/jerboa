@@ -207,6 +207,7 @@ class WorkflowContracts(unittest.TestCase):
    (root/'rootfs/var/lib/postgresql/data/pgdata/global').mkdir()
    (root/'rootfs/var/lib/postgresql/data/pgdata/global/pg_control').write_text('x')
    (root/'postgres').write_text('ELF')
+   (root/'postgres').chmod(0o755)
    home=Path(d)/'home'
    subprocess.run([sys.executable,str(ROOT/'scripts/release/archive-package.py')],cwd=d,check=True,env={**os.environ,'HOME':str(home),'PACKAGE_NAME':'postgresql','PACKAGE_VERSION':'18.7'})
    metas=list((home/'.jerboa/packages/postgresql/18.7').rglob('meta.json'))
@@ -215,6 +216,14 @@ class WorkflowContracts(unittest.TestCase):
    self.assertEqual(meta['program_path'],'/usr/local/bin/postgres')
    archive=metas[0].parent/'files.tar.gz'
    self.assertEqual(meta['sha256'],hashlib.sha256(archive.read_bytes()).hexdigest())
+   # Pin content_digest against internal/package/content.go digestEntries format:
+   # "<644|755> <sha256> <path>\n" over regular files only, sorted by path.
+   want_lines=''.join([
+    f"755 {hashlib.sha256(b'ELF').hexdigest()} usr/local/bin/postgres\n",
+    f"644 {hashlib.sha256(b'18\n').hexdigest()} var/lib/postgresql/data/pgdata/PG_VERSION\n",
+    f"644 {hashlib.sha256(b'x').hexdigest()} var/lib/postgresql/data/pgdata/global/pg_control\n",
+   ])
+   self.assertEqual(meta['content_digest'],'sha256:'+hashlib.sha256(want_lines.encode()).hexdigest())
    with tarfile.open(archive,'r:gz') as tf:
     names={m.name.rstrip('/'):m for m in tf.getmembers()}
    # The empty directory is archived; a directory with entries comes with them.
