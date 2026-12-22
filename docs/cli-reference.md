@@ -896,6 +896,7 @@ store.
 | `--file` | Guest path to the ELF binary inside the Docker image (required when the Docker entrypoint is a shell script) |
 | `--arg` | Program argument (repeatable; overrides arguments derived from Docker Entrypoint/Cmd) |
 | `--env` | Environment variable `KEY=VALUE` (repeatable; overrides Docker `ENV`) |
+| `--import-secret-env` | Also import secret-looking Docker `ENV` keys (`*_PASSWORD`, `*_SECRET`, `*_TOKEN`, etc.), which are skipped by default |
 | `--libs` | Additional shared library or directory path to extract from the Docker image (repeatable) |
 | `--platform` | Target platform (`linux/amd64` or `linux/arm64`) |
 | `--memory`, `--cpus`, `--publish` | Default run config baked into the image |

@@ -22,9 +22,10 @@ func newImportCmd(endpoint *string, verbose *bool) *cobra.Command {
 		nameFlag string
 		tagFlag  string
 		filePath string
-		argsFlag []string
-		envFlags []string
-		libs     []string
+		argsFlag        []string
+		envFlags        []string
+		importSecretEnv bool
+		libs            []string
 		platform string
 		memory   string
 		cpus     int
@@ -48,8 +49,12 @@ script (such as docker-entrypoint.sh) require --file pointing to the real
 ELF binary.
 
 Docker ENV and WORKDIR entries are imported into the Jerboa image (override
-with --env / --cwd). Docker USER names are not mapped automatically; pass
---user UID:GID explicitly when the service should run non-root.
+with --env / --cwd). Docker ENV keys whose names look like secrets (such as
+*_PASSWORD, *_SECRET, *_TOKEN, *_API_KEY) are skipped by default so credentials
+are not baked into pushable images; pass --import-secret-env to include them
+or pass secrets at run time with jerboa run -e. Docker USER names are not
+mapped automatically; pass --user UID:GID explicitly when the service should
+run non-root.
 
 Examples:
   jerboa import redis:7.4 --name redis --file /usr/local/bin/redis-server
@@ -118,16 +123,16 @@ Examples:
 				}
 			}
 
-			finalArgs, finalEnv, importedEnvKeys, finalCwd := mergeImportConfig(
-				dockerCfg, cfgErr == nil, derivedArgs, argsFlag, cmd.Flags().Changed("arg"), extraEnv, cwd,
+			finalArgs, finalEnv, importedEnvKeys, skippedSecretKeys, finalCwd := mergeImportConfig(
+				dockerCfg, cfgErr == nil, derivedArgs, argsFlag, cmd.Flags().Changed("arg"), extraEnv, cwd, importSecretEnv,
 			)
 			cwd = finalCwd
 			proc.Cwd = cwd
 			if len(importedEnvKeys) > 0 {
 				fmt.Fprintf(cmd.ErrOrStderr(), "note: imported Docker ENV keys (%s); override with --env if needed\n", strings.Join(importedEnvKeys, ", "))
-				if secretKeys := secretLookingEnvKeys(importedEnvKeys, extraEnv); len(secretKeys) > 0 {
-					fmt.Fprintf(cmd.ErrOrStderr(), "warning: imported Docker ENV contains secret-looking keys (%s) that will be stored in the image manifest; override or clear them with --env before pushing\n", strings.Join(secretKeys, ", "))
-				}
+			}
+			if len(skippedSecretKeys) > 0 {
+				fmt.Fprintf(cmd.ErrOrStderr(), "warning: skipped secret-looking Docker ENV keys (%s) so credentials are not baked into the image; pass --import-secret-env to keep them or pass them at run time with 'jerboa run -e'\n", strings.Join(skippedSecretKeys, ", "))
 			}
 
 			sp.Start(fmt.Sprintf("Extracting %s and libraries from %s", termField(filePath), termField(args[0])))
@@ -240,6 +245,7 @@ Examples:
 	cmd.Flags().StringVar(&filePath, "file", "", "path to the ELF binary inside the Docker image (default: derived from Entrypoint/Cmd)")
 	cmd.Flags().StringArrayVar(&argsFlag, "arg", nil, "program argument (repeatable; overrides Docker Cmd args)")
 	cmd.Flags().StringArrayVarP(&envFlags, "env", "e", nil, "environment variable KEY=VALUE (repeatable; overrides Docker ENV)")
+	cmd.Flags().BoolVar(&importSecretEnv, "import-secret-env", false, "also import Docker ENV keys whose names look like secrets (skipped by default)")
 	cmd.Flags().StringArrayVar(&libs, "libs", nil, "additional library paths inside the container to include (repeatable)")
 	cmd.Flags().StringVar(&platform, "platform", "linux/"+pkg.ArchSlug(), "target platform (e.g. linux/amd64, linux/arm64)")
 	cmd.Flags().StringVar(&memory, "memory", "256M", "default VM memory")
@@ -261,23 +267,32 @@ func mergeImportConfig(
 	argsChanged bool,
 	extraEnv map[string]string,
 	cwd string,
-) ([]string, map[string]string, []string, string) {
+	includeSecretEnv bool,
+) ([]string, map[string]string, []string, []string, string) {
 	finalArgs := argsFlag
 	if !argsChanged && len(derivedArgs) > 0 {
 		finalArgs = derivedArgs
 	}
 	finalEnv := make(map[string]string)
 	var importedKeys []string
+	var skippedSecretKeys []string
 	if hasDockerCfg && dockerCfg != nil {
 		for _, pair := range dockerCfg.Env {
 			k, v, ok := strings.Cut(pair, "=")
 			if !ok || k == "" || strings.ContainsAny(k, "\x00=\n\r") || strings.ContainsRune(v, 0) {
 				continue
 			}
+			if !includeSecretEnv && isSecretLookingEnvKey(k) {
+				if _, explicit := extraEnv[k]; !explicit {
+					skippedSecretKeys = append(skippedSecretKeys, k)
+					continue
+				}
+			}
 			finalEnv[k] = v
 			importedKeys = append(importedKeys, k)
 		}
 		sort.Strings(importedKeys)
+		sort.Strings(skippedSecretKeys)
 		if cwd == "" && dockerCfg.WorkingDir != "" && strings.HasPrefix(dockerCfg.WorkingDir, "/") && path.Clean(dockerCfg.WorkingDir) == dockerCfg.WorkingDir {
 			cwd = dockerCfg.WorkingDir
 		}
@@ -285,25 +300,17 @@ func mergeImportConfig(
 	for k, v := range extraEnv {
 		finalEnv[k] = v
 	}
-	return finalArgs, finalEnv, importedKeys, cwd
+	return finalArgs, finalEnv, importedKeys, skippedSecretKeys, cwd
 }
 
-func secretLookingEnvKeys(imported []string, overrides map[string]string) []string {
-	patterns := []string{"PASSWORD", "PASSWD", "SECRET", "TOKEN", "API_KEY", "APIKEY", "PRIVATE_KEY", "CREDENTIAL", "AUTH"}
-	var out []string
-	for _, k := range imported {
-		if _, overridden := overrides[k]; overridden {
-			continue
-		}
-		upper := strings.ToUpper(k)
-		for _, pat := range patterns {
-			if strings.Contains(upper, pat) {
-				out = append(out, k)
-				break
-			}
+func isSecretLookingEnvKey(k string) bool {
+	upper := strings.ToUpper(k)
+	for _, pat := range []string{"PASSWORD", "PASSWD", "SECRET", "TOKEN", "API_KEY", "APIKEY", "PRIVATE_KEY", "CREDENTIAL", "AUTH"} {
+		if strings.Contains(upper, pat) {
+			return true
 		}
 	}
-	return out
+	return false
 }
 
 func splitImageNameTag(nameFlag, tagFlag string, tagExplicit bool) (string, string) {

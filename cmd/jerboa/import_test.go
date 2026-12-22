@@ -59,24 +59,28 @@ func TestMergeImportConfig(t *testing.T) {
 	cfg := &pkg.DockerImageConfig{
 		Entrypoint: []string{"/usr/local/bin/redis-server"},
 		Cmd:        []string{"--appendonly", "yes"},
-		Env:        []string{"REDIS_VERSION=7.4", "PATH=/usr/local/bin:/usr/bin", "BAD\x00KEY=skip"},
+		Env:        []string{"REDIS_VERSION=7.4", "PATH=/usr/local/bin:/usr/bin", "POSTGRES_PASSWORD=topsecret", "API_TOKEN=tok123", "BAD\x00KEY=skip"},
 		WorkingDir: "/data",
 	}
 	derived := cfg.ProgramArgs()
-	args, env, keys, cwd := mergeImportConfig(cfg, true, derived, nil, false, map[string]string{"REDIS_VERSION": "custom", "EXTRA": "1"}, "")
+	// Secret-looking Docker ENV keys are skipped by default unless explicitly set via --env or --import-secret-env.
+	args, env, keys, skipped, cwd := mergeImportConfig(cfg, true, derived, nil, false, map[string]string{"REDIS_VERSION": "custom", "EXTRA": "1"}, "", false)
 	require.Equal(t, []string{"--appendonly", "yes"}, args)
 	require.Equal(t, map[string]string{"REDIS_VERSION": "custom", "PATH": "/usr/local/bin:/usr/bin", "EXTRA": "1"}, env)
 	require.Equal(t, []string{"PATH", "REDIS_VERSION"}, keys)
+	require.Equal(t, []string{"API_TOKEN", "POSTGRES_PASSWORD"}, skipped)
 	require.Equal(t, "/data", cwd)
 
+	// Opt-in --import-secret-env retains them.
+	_, envAll, _, skippedAll, _ := mergeImportConfig(cfg, true, derived, nil, false, nil, "", true)
+	require.Empty(t, skippedAll)
+	require.Equal(t, "topsecret", envAll["POSTGRES_PASSWORD"])
+	require.Equal(t, "tok123", envAll["API_TOKEN"])
+
 	// Explicit --arg overrides Docker Cmd args; explicit --cwd overrides WORKDIR.
-	args, _, _, cwd = mergeImportConfig(cfg, true, derived, []string{"--port", "6380"}, true, nil, "/srv")
+	args, _, _, _, cwd = mergeImportConfig(cfg, true, derived, []string{"--port", "6380"}, true, nil, "/srv", false)
 	require.Equal(t, []string{"--port", "6380"}, args)
 	require.Equal(t, "/srv", cwd)
-
-	// Secret-looking ENV keys are flagged unless overridden by --env.
-	require.Equal(t, []string{"API_TOKEN", "POSTGRES_PASSWORD"},
-		secretLookingEnvKeys([]string{"API_TOKEN", "PATH", "POSTGRES_PASSWORD", "SECRET_KEY"}, map[string]string{"SECRET_KEY": "cleared"}))
 }
 
 func TestVolumeCmd_CreateAndSeedFromImageEndToEnd(t *testing.T) {
