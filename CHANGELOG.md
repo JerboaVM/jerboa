@@ -19,6 +19,17 @@ upgraded in place: their history is in the git history of this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A program that wrote a lot of data no longer ends as a failure when its
+  disk is slow (Linux).** After the program exits, Spark flushes the VM's
+  disks. When that took more than about two seconds, the daemon took the VM
+  for dead and killed it during the flush: `jerboa run --attach` returned 1
+  with `the VMM or its network helper ended unexpectedly`, although the
+  program had succeeded, and `--restart on-failure` could run it again. The
+  daemon now waits for the flush. This needs Spark 0.3.1 or newer, which ends
+  the VM itself when its network helper dies.
+
 ## [0.1.5] - 2026-12-21
 
 ### Added

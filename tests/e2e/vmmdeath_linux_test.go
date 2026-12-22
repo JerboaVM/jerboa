@@ -104,9 +104,9 @@ func TestVMMDeathBehindTheSupervisorIsNoticed(t *testing.T) {
 		e.waitNoVMM(id, 30*time.Second)
 	})
 
-	// The report's case: without a Jerboa network the VM's user-mode network
-	// runs in a helper (spark usernet) under the VMM; when it dies, Spark
-	// 0.3.0 keeps the VM running with no network and says nothing.
+	// Without a Jerboa network the VM's user-mode network runs in a helper
+	// (spark usernet) under the VMM. When it dies, Spark ends the VM; the
+	// daemon does not watch the helper itself.
 	t.Run("network helper", func(t *testing.T) {
 		id := strings.TrimSpace(e.ok("run", "probe", "--network", "none", "--name", "helper"))
 		e.vmIDs[id] = true
