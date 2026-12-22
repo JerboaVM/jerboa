@@ -226,6 +226,9 @@ func seedVolumeFromImage(cmd *cobra.Command, endpoint *string, verbose *bool, na
 		return fmt.Errorf("volume seed: %w", err)
 	}
 	sp.Done(fmt.Sprintf("Seeded %s  ·  %s", name, formatSize(res.SizeBytes)))
+	for _, w := range res.Warnings {
+		fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", w)
+	}
 	fmt.Fprintf(report, "%s seeded from %s (%s)\n", name, imageRef, formatSize(res.SizeBytes))
 	return nil
 }

@@ -102,3 +102,27 @@ func FuzzResolveInRoot(f *testing.F) {
 		}
 	})
 }
+
+func FuzzSubtreeTar(f *testing.F) {
+	f.Add([]byte{}, "/")
+	f.Add(make([]byte, 1024), "/var/lib")
+	f.Add([]byte("not a tar"), "../escape")
+	f.Fuzz(func(t *testing.T, raw []byte, subtree string) {
+		dir := t.TempDir()
+		src := filepath.Join(dir, "in.tar")
+		dst := filepath.Join(dir, "out.tar")
+		if err := os.WriteFile(src, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := SubtreeTar(src, subtree, dst)
+		if err != nil {
+			if _, serr := os.Stat(dst); !os.IsNotExist(serr) {
+				t.Fatalf("SubtreeTar failed (%v) but left %s behind", err, dst)
+			}
+			return
+		}
+		if _, err := IndexTar(dst); err != nil {
+			t.Fatalf("SubtreeTar produced unreadable tar: %v", err)
+		}
+	})
+}

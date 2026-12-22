@@ -489,8 +489,9 @@ type VolumeSeedParams struct {
 
 // VolumeSeedResult is returned after a successful Volume.Seed.
 type VolumeSeedResult struct {
-	DiskPath  string `json:"disk_path"`
-	SizeBytes int64  `json:"size_bytes"`
+	DiskPath  string   `json:"disk_path"`
+	SizeBytes int64    `json:"size_bytes"`
+	Warnings  []string `json:"warnings,omitempty"`
 }
 
 // BaseImageResult describes the parent image an image was built on top of.

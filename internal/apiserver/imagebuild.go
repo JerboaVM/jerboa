@@ -136,6 +136,7 @@ func (s *Server) handleVolumeSeed(ctx context.Context, params json.RawMessage, s
 			srcSubtree = "/"
 		}
 		var seedErr error
+		var warnings []string
 		if image.BurrowSupportsTar(ctx, s.burrow) {
 			ex, err := image.ExportTemp(ctx, s.burrow, imgDisk)
 			if err != nil {
@@ -160,6 +161,7 @@ func (s *Server) handleVolumeSeed(ctx context.Context, params json.RawMessage, s
 			}
 			seedErr = volume.SeedBurrow(ctx, diskPath, p.Label, subTar, p.SizeBytes, s.burrowSeedTar)
 		} else {
+			warnings = append(warnings, "installed burrow does not support tar export; volume seed fell back to directory extraction and did not preserve per-file ownership or exact modes")
 			ex, err := image.ExtractTemp(ctx, s.burrow, imgDisk)
 			if err != nil {
 				<-drained
@@ -198,7 +200,7 @@ func (s *Server) handleVolumeSeed(ctx context.Context, params json.RawMessage, s
 			size = st.Size()
 		}
 		resp := api.Response{JSONRPC: "2.0", ID: reqID}
-		raw, mErr := json.Marshal(api.VolumeSeedResult{DiskPath: diskPath, SizeBytes: size})
+		raw, mErr := json.Marshal(api.VolumeSeedResult{DiskPath: diskPath, SizeBytes: size, Warnings: warnings})
 		if mErr != nil {
 			s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: "marshal result: " + mErr.Error()})
 			return

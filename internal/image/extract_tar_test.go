@@ -460,3 +460,109 @@ func TestTarIndex_ReadFileChainedHardLinksAndErrors(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "missing data offset")
 }
+
+// TestSubtreeTar_OwnersPermsSymlinksAndHardlinks is a hermetic test (no burrow
+// required) covering owners/modes, symlinks, inside hard links, outside hard
+// links promoted in tar order (z-link before a-link), --src through a symlink,
+// --src naming a file, missing --src, and partial destination cleanup on error.
+func TestSubtreeTar_OwnersPermsSymlinksAndHardlinks(t *testing.T) {
+	srcTar := filepath.Join(t.TempDir(), "src.tar")
+	f, err := os.Create(srcTar)
+	require.NoError(t, err)
+	tw := tar.NewWriter(f)
+	stamp := time.Unix(1_700_000_000, 0).UTC()
+
+	writeDir := func(name string, mode int64, uid, gid int) {
+		require.NoError(t, tw.WriteHeader(&tar.Header{
+			Name: name + "/", Typeflag: tar.TypeDir, Mode: mode, Uid: uid, Gid: gid, ModTime: stamp, Format: tar.FormatPAX,
+		}))
+	}
+	writeFile := func(name string, data []byte, mode int64, uid, gid int) {
+		require.NoError(t, tw.WriteHeader(&tar.Header{
+			Name: name, Typeflag: tar.TypeReg, Mode: mode, Uid: uid, Gid: gid, Size: int64(len(data)), ModTime: stamp, Format: tar.FormatPAX,
+		}))
+		_, err := tw.Write(data)
+		require.NoError(t, err)
+	}
+
+	writeDir("etc", 0o755, 0, 0)
+	writeFile("etc/outside.dat", []byte("outside-bytes"), 0o640, 77, 88)
+	writeDir("var", 0o755, 0, 0)
+	writeDir("var/data", 0o700, 999, 999)
+	require.NoError(t, tw.WriteHeader(&tar.Header{
+		Name: "var/link-data", Typeflag: tar.TypeSymlink, Linkname: "data", Mode: 0o777, Format: tar.FormatPAX,
+	}))
+	writeFile("var/data/PG_VERSION", []byte("17\n"), 0o600, 999, 999)
+	require.NoError(t, tw.WriteHeader(&tar.Header{
+		Name: "var/data/inside-hl", Typeflag: tar.TypeLink, Linkname: "var/data/PG_VERSION", Format: tar.FormatPAX,
+	}))
+	require.NoError(t, tw.WriteHeader(&tar.Header{
+		Name: "var/data/sym", Typeflag: tar.TypeSymlink, Linkname: "PG_VERSION", Mode: 0o777, Uid: 999, Gid: 999, Format: tar.FormatPAX,
+	}))
+	// Two hard links inside var/data pointing to etc/outside.dat: z-out precedes a-out!
+	require.NoError(t, tw.WriteHeader(&tar.Header{
+		Name: "var/data/z-out", Typeflag: tar.TypeLink, Linkname: "etc/outside.dat", Format: tar.FormatPAX,
+	}))
+	require.NoError(t, tw.WriteHeader(&tar.Header{
+		Name: "var/data/a-out", Typeflag: tar.TypeLink, Linkname: "etc/outside.dat", Format: tar.FormatPAX,
+	}))
+	require.NoError(t, tw.Close())
+	require.NoError(t, f.Close())
+
+	// Extract via symlinked --src /var/link-data -> /var/data.
+	dstTar := filepath.Join(t.TempDir(), "sub.tar")
+	n, err := SubtreeTar(srcTar, "/var/link-data", dstTar)
+	require.NoError(t, err)
+	require.Equal(t, int64(5), n)
+
+	// Verify tar order & fields: z-out promoted as TypeReg BEFORE a-out (TypeLink -> z-out).
+	rf, err := os.Open(dstTar)
+	require.NoError(t, err)
+	defer func() { _ = rf.Close() }()
+	tr := tar.NewReader(rf)
+	seen := map[string]byte{}
+	for {
+		hdr, err := tr.Next()
+		if err != nil {
+			break
+		}
+		if hdr.Name == "a-out" {
+			require.Equal(t, byte(tar.TypeLink), hdr.Typeflag)
+			require.Equal(t, "z-out", hdr.Linkname)
+			require.Equal(t, byte(tar.TypeReg), seen["z-out"], "promoted hard link must precede repointed sibling")
+		}
+		seen[hdr.Name] = hdr.Typeflag
+	}
+
+	idx, err := IndexTar(dstTar)
+	require.NoError(t, err)
+	require.Equal(t, 999, idx.entries["PG_VERSION"].UID)
+	require.Equal(t, 999, idx.entries["PG_VERSION"].GID)
+	require.Equal(t, int64(0o600), idx.entries["PG_VERSION"].Mode&0o7777)
+	require.Equal(t, byte(tar.TypeLink), idx.entries["inside-hl"].Typeflag)
+	require.Equal(t, "PG_VERSION", idx.entries["inside-hl"].Linkname)
+	require.Equal(t, byte(tar.TypeSymlink), idx.entries["sym"].Typeflag)
+	require.Equal(t, "PG_VERSION", idx.entries["sym"].Linkname)
+
+	gotOut, err := idx.ReadFile("/z-out", 1024)
+	require.NoError(t, err)
+	require.Equal(t, "outside-bytes", string(gotOut))
+	require.Equal(t, 77, idx.entries["z-out"].UID)
+	require.Equal(t, 88, idx.entries["z-out"].GID)
+	gotOut2, err := idx.ReadFile("/a-out", 1024)
+	require.NoError(t, err)
+	require.Equal(t, "outside-bytes", string(gotOut2))
+
+	// Error cases must not leave dstTar behind.
+	badFileDst := filepath.Join(t.TempDir(), "file.tar")
+	_, err = SubtreeTar(srcTar, "/var/data/PG_VERSION", badFileDst)
+	require.ErrorContains(t, err, "is not a directory")
+	_, statErr := os.Stat(badFileDst)
+	require.True(t, os.IsNotExist(statErr))
+
+	missingDst := filepath.Join(t.TempDir(), "missing.tar")
+	_, err = SubtreeTar(srcTar, "/does/not/exist", missingDst)
+	require.ErrorContains(t, err, "no files found")
+	_, statErr = os.Stat(missingDst)
+	require.True(t, os.IsNotExist(statErr))
+}

@@ -81,7 +81,7 @@ Examples:
 			for _, p := range ports {
 				parts := strings.SplitN(p, ":", 2)
 				if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-					return fmt.Errorf("import: invalid --port %q: expected host:guest", p)
+					return fmt.Errorf("import: invalid --publish %q: expected host:guest", p)
 				}
 			}
 
@@ -97,6 +97,9 @@ Examples:
 			dockerImage := origin.ImageID
 			dockerCfg, cfgErr := pkg.InspectDockerImage(dockerImage)
 			sp.Done("Resolved " + termField(args[0]))
+			if cfgErr != nil {
+				fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not read Docker image config (ENV, WORKDIR and default args skipped): %v\n", cfgErr)
+			}
 
 			derivedArgs := []string(nil)
 			if filePath == "" {

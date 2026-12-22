@@ -1117,8 +1117,8 @@ func stageTemplatesForTar(
 // or "/" for the full image) from srcTar into a new POSIX tar at dstTar,
 // rebasing their paths so srcSubtree's children sit at the archive root.
 // Exact POSIX modes, per-file UID/GID owners, symlinks and hard links are
-// preserved. Returns the number of entries written; returns an error if no
-// entries matched srcSubtree.
+// preserved. Returns the number of entries written; removes dstTar and returns
+// an error if any step fails or no entries matched srcSubtree.
 func SubtreeTar(srcTar, srcSubtree, dstTar string) (int64, error) {
 	if srcTar == "" || dstTar == "" {
 		return 0, fmt.Errorf("subtree tar: source and destination tar paths are required")
@@ -1155,11 +1155,16 @@ func SubtreeTar(srcTar, srcSubtree, dstTar string) (int64, error) {
 	}
 
 	// If a hard link inside the subtree points to a target outside the subtree,
-	// spool that outside target so the volume tar stays self-contained.
+	// spool that outside target and promote the survivor that appears FIRST in
+	// tar order so later hard links always name an earlier tar entry.
+	type rebasedLink struct {
+		rebased string
+		order   int
+	}
 	needSpool := map[string]bool{}
 	promoted := map[string]string{} // rebasedLinkPath -> origTarget
 	repoint := map[string]string{}  // otherRebasedLinkPath -> firstRebasedLinkPath
-	byOutside := map[string][]string{}
+	byOutside := map[string][]rebasedLink{}
 	for _, meta := range idx.entries {
 		if meta.Typeflag != tar.TypeLink {
 			continue
@@ -1172,16 +1177,29 @@ func SubtreeTar(srcTar, srcSubtree, dstTar string) (int64, error) {
 		if terr != nil || !tok {
 			continue
 		}
+		for hops := 0; hops < maxSymlinkHops; hops++ {
+			tm, exists := idx.entries[origTarget]
+			if !exists || tm.Typeflag != tar.TypeLink {
+				break
+			}
+			next, nok, nerr := cleanTarRel(tm.Linkname)
+			if nerr != nil || !nok {
+				break
+			}
+			origTarget = next
+		}
 		if _, inside := rebase(origTarget); !inside {
 			needSpool[origTarget] = true
-			byOutside[origTarget] = append(byOutside[origTarget], rebased)
+			byOutside[origTarget] = append(byOutside[origTarget], rebasedLink{rebased: rebased, order: meta.Order})
 		}
 	}
 	for origTarget, links := range byOutside {
-		sort.Strings(links)
-		promoted[links[0]] = origTarget
+		sort.Slice(links, func(i, j int) bool {
+			return links[i].order < links[j].order
+		})
+		promoted[links[0].rebased] = origTarget
 		for _, other := range links[1:] {
-			repoint[other] = links[0]
+			repoint[other.rebased] = links[0].rebased
 		}
 	}
 
@@ -1207,6 +1225,12 @@ func SubtreeTar(srcTar, srcSubtree, dstTar string) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("subtree tar create dest: %w", err)
 	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = os.Remove(dstTar)
+		}
+	}()
 	tw := tar.NewWriter(dstFile)
 
 	var count int64
@@ -1334,5 +1358,6 @@ func SubtreeTar(srcTar, srcSubtree, dstTar string) (int64, error) {
 	if count == 0 {
 		return 0, fmt.Errorf("no files found under --src %q in the image", srcSubtree)
 	}
+	committed = true
 	return count, nil
 }

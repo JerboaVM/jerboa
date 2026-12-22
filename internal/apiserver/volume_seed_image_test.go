@@ -145,7 +145,12 @@ func TestVolumeSeed_FromImageSubtreePreservesOwnersAndPerms(t *testing.T) {
 		Src:        "/var/lib/postgresql/data",
 	}, bytes.NewReader(nil))
 	require.NoError(t, err)
-	require.Greater(t, seedRes.SizeBytes, int64(0))
+	require.Positive(t, seedRes.SizeBytes)
+	if supportsTar {
+		require.Empty(t, seedRes.Warnings)
+	} else {
+		require.NotEmpty(t, seedRes.Warnings)
+	}
 
 	// Verify contents landed at the volume root.
 	outVer, err := exec.Command(tool, "cat", vol.DiskPath, "/PG_VERSION").Output()
