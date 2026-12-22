@@ -1311,7 +1311,7 @@ func SubtreeTar(srcTar, srcSubtree, dstTar string) (int64, error) {
 				_ = dstFile.Close()
 				return 0, fmt.Errorf("subtree tar: spooled hardlink targets exceed %d bytes", maxSubtreeSpoolBytes)
 			}
-			tmp, err := os.CreateTemp("", "jerboa-subtree-*")
+			tmp, err := os.CreateTemp(filepath.Dir(dstTar), "jerboa-subtree-*")
 			if err != nil {
 				_ = tw.Close()
 				_ = dstFile.Close()
