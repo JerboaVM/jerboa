@@ -434,11 +434,11 @@ correctly. When `[program]` is omitted entirely, the program and its arguments
 are inherited from the ops package's own `package.manifest` (`Program`/`Args`),
 so well-formed ops packages build with just `pkgs = [...]`.
 
-Three more `[program]` keys apply to every build, raw or not:
+Five more `[program]` keys apply to every build, raw or not:
 
 | Key | Description |
 |---|---|
-| `name` | Optional component name recorded in the image's CycloneDX SBOM (letters, digits, and `._+-`; defaults to the program binary basename) |
+| `name` | Optional component name recorded in the image's CycloneDX SBOM (letters, digits, and `._+-`; defaults to the program binary basename — set this alongside `version` when the binary name differs from the package name, e.g. `python3` -> `python`) |
 | `version` | Optional component version recorded in the image's CycloneDX SBOM (letters, digits, and `._+-`); emits a versioned `pkg:generic` component so vulnerability scanners match raw `[[copy]]` images |
 | `fork` | The kernel's fork capability: the most processes the program may have at once, itself included (2 to 65536). Omitted or `0`, `fork` fails with `ENOSYS`. For servers that fork copies of themselves, such as PostgreSQL; there is still no `exec` |
 | `user` | `UID:GID`, numbers, the user and group the program starts as. Default `0:0` |

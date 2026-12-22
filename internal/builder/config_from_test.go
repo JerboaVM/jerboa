@@ -170,6 +170,9 @@ func TestValidateProgramNameAndVersion(t *testing.T) {
 		{"at in name", "[build]\nlang = \"raw\"\n[program]\nname = \"foo@bar\"\n", "program.name"},
 		{"slash in name", "[build]\nlang = \"raw\"\n[program]\nname = \"a/b\"\n", "program.name"},
 		{"leading dot", "[build]\nlang = \"raw\"\n[program]\nversion = \".1\"\n", "program.version"},
+		{"leading dash", "[build]\nlang = \"raw\"\n[program]\nname = \"-ruby\"\n", "program.name"},
+		{"over 128 bytes", "[build]\nlang = \"raw\"\n[program]\nversion = \"" + strings.Repeat("a", 129) + "\"\n", "program.version"},
+		{"non-ascii", "[build]\nlang = \"raw\"\n[program]\nname = \"pythön\"\n", "program.name"},
 	}
 	for _, tc := range bad {
 		t.Run(tc.name, func(t *testing.T) {
@@ -179,4 +182,36 @@ func TestValidateProgramNameAndVersion(t *testing.T) {
 			require.ErrorContains(t, err, tc.want)
 		})
 	}
+	// Direct validateProgramIdent rejects empty string (callers skip when unset).
+	require.Error(t, validateProgramIdent(""))
+}
+
+func FuzzValidateProgramIdent(f *testing.F) {
+	f.Add("python")
+	f.Add("3.12.16+rc1")
+	f.Add("")
+	f.Add(".hidden")
+	f.Add("-flag")
+	f.Add("1.0?x=1")
+	f.Add("pythön")
+	f.Add(strings.Repeat("a", 129))
+	f.Fuzz(func(t *testing.T, v string) {
+		if err := validateProgramIdent(v); err != nil {
+			return
+		}
+		if v == "" || len(v) > 128 {
+			t.Fatalf("accepted empty or over-128 identifier %q", v)
+		}
+		if v != "" && (v[0] == '.' || v[0] == '-') {
+			t.Fatalf("accepted leading dot/dash %q", v)
+		}
+		for i := 0; i < len(v); i++ {
+			b := v[i]
+			ok := (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') ||
+				b == '.' || b == '_' || b == '+' || b == '-'
+			if !ok {
+				t.Fatalf("accepted disallowed byte %q in %q", b, v)
+			}
+		}
+	})
 }

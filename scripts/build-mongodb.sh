@@ -52,5 +52,6 @@ done
 
 "$OUTDIR/mongod" --version | head -n 5
 
-# Note: archive-package.py collects the ELF shared-library closure automatically.
+# Note: archive-package.py invokes `jerboa pkg create`, which resolves the full
+# ELF shared-library closure via pkg.LocalFiles for the binary and mapped ELF files.
 echo "Built ${NAME}:${VERSION}"

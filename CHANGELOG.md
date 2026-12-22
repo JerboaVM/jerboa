@@ -61,6 +61,13 @@ upgraded in place: their history is in the git history of this file.
   `firecracker` names. The hash in `results.json` is now `spark_sha256`;
   earlier result files still compare.
 
+### Removed
+
+- **Legacy `ruby:3.2.2` and `php:8.3.0` recipes from `scripts/release/packages.json`.**
+  Replaced by `ruby:3.4.13`/`3.3.14` (with staged stdlib) and
+  `php:8.4.29`/`8.3.38` (with core web/data extensions); existing published
+  `ruby:3.2.2` and `php:8.3.0` archives remain immutable in the release index.
+
 ### Fixed
 
 - **A program that wrote a lot of data no longer ends as a failure when its

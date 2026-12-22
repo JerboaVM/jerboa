@@ -176,6 +176,8 @@ src = "rootfs"
 dst = "/"
 
 [program]
+name = "rawsrv"
+version = "1.2.3"
 path = "/usr/bin/srv"
 args = ["--serve"]
 user = "999:998"
@@ -213,6 +215,9 @@ ports = ["8080:8080"]
 	baseImg, err := client.ImageGetWithKernel(ctx, "rawbase:v1")
 	require.NoError(t, err)
 	require.Equal(t, "/usr/bin/srv", baseImg.Program)
+	baseSBOM, err := client.ImageSBOM(ctx, "rawbase:v1")
+	require.NoError(t, err)
+	require.Contains(t, string(baseSBOM), "pkg:generic/rawsrv@1.2.3")
 
 	// 2. Derived image using `from = "rawbase:v1"` + [[copy]] + [env] (no [build] lang!).
 	appProj := t.TempDir()
