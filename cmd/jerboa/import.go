@@ -125,6 +125,9 @@ Examples:
 			proc.Cwd = cwd
 			if len(importedEnvKeys) > 0 {
 				fmt.Fprintf(cmd.ErrOrStderr(), "note: imported Docker ENV keys (%s); override with --env if needed\n", strings.Join(importedEnvKeys, ", "))
+				if secretKeys := secretLookingEnvKeys(importedEnvKeys, extraEnv); len(secretKeys) > 0 {
+					fmt.Fprintf(cmd.ErrOrStderr(), "warning: imported Docker ENV contains secret-looking keys (%s) that will be stored in the image manifest; override or clear them with --env before pushing\n", strings.Join(secretKeys, ", "))
+				}
 			}
 
 			sp.Start(fmt.Sprintf("Extracting %s and libraries from %s", termField(filePath), termField(args[0])))
@@ -283,6 +286,24 @@ func mergeImportConfig(
 		finalEnv[k] = v
 	}
 	return finalArgs, finalEnv, importedKeys, cwd
+}
+
+func secretLookingEnvKeys(imported []string, overrides map[string]string) []string {
+	patterns := []string{"PASSWORD", "PASSWD", "SECRET", "TOKEN", "API_KEY", "APIKEY", "PRIVATE_KEY", "CREDENTIAL", "AUTH"}
+	var out []string
+	for _, k := range imported {
+		if _, overridden := overrides[k]; overridden {
+			continue
+		}
+		upper := strings.ToUpper(k)
+		for _, pat := range patterns {
+			if strings.Contains(upper, pat) {
+				out = append(out, k)
+				break
+			}
+		}
+	}
+	return out
 }
 
 func splitImageNameTag(nameFlag, tagFlag string, tagExplicit bool) (string, string) {

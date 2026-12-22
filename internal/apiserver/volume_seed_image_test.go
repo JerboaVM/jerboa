@@ -200,3 +200,193 @@ func TestVolumeSeed_FromImageSubtreePreservesOwnersAndPerms(t *testing.T) {
 	}, bytes.NewReader(nil))
 	require.ErrorContains(t, err, "must be a sha256 digest")
 }
+
+// TestFakeBurrowHelper is invoked as a subprocess by hermetic Volume.Seed tests
+// so they run on Linux, macOS and Windows without requiring burrow on PATH.
+func TestFakeBurrowHelper(t *testing.T) {
+	mode := os.Getenv("JERBOA_FAKE_BURROW_MODE")
+	if mode == "" {
+		return
+	}
+	var args []string
+	for i, a := range os.Args {
+		if a == "--" && i+1 < len(os.Args) {
+			args = os.Args[i+1:]
+			break
+		}
+	}
+	if len(args) == 0 {
+		os.Exit(2)
+	}
+	switch args[0] {
+	case "--help":
+		if mode == "legacy" {
+			_, _ = os.Stdout.WriteString("burrow mkfs dump manifest\n")
+		} else {
+			_, _ = os.Stdout.WriteString("burrow mkfs --from-tar export dump manifest\n")
+		}
+		os.Exit(0)
+	case "manifest":
+		_, _ = os.Stdout.WriteString(`{"program":"/usr/bin/app","args":[],"env":[]}`)
+		os.Exit(0)
+	case "export":
+		if mode == "export-fail" {
+			_, _ = os.Stderr.WriteString("simulated export I/O error\n")
+			os.Exit(1)
+		}
+		dst := args[2]
+		f, err := os.Create(dst)
+		if err != nil {
+			os.Exit(1)
+		}
+		tw := tar.NewWriter(f)
+		_ = tw.WriteHeader(&tar.Header{Name: "data/", Typeflag: tar.TypeDir, Mode: 0o755, Format: tar.FormatPAX})
+		body := []byte("hello-seed")
+		_ = tw.WriteHeader(&tar.Header{Name: "data/f.txt", Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(body)), Format: tar.FormatPAX})
+		_, _ = tw.Write(body)
+		_ = tw.Close()
+		_ = f.Close()
+		os.Exit(0)
+	case "dump":
+		dstDir := args[2]
+		_ = os.MkdirAll(filepath.Join(dstDir, "data"), 0o755)
+		_ = os.WriteFile(filepath.Join(dstDir, "data", "f.txt"), []byte("legacy-seed"), 0o644)
+		os.Exit(0)
+	case "mkfs":
+		// `burrow mkfs IMG --from ...` writes the Burrow filesystem to args[1].
+		if len(args) >= 2 {
+			_ = os.WriteFile(args[1], []byte("BURROWFS\x00\x00\x00\x00\x00\x00\x00\x00"), 0o600)
+		}
+		os.Exit(0)
+	}
+	os.Exit(2)
+}
+
+func fakeBurrowFunc(t *testing.T, mode string) image.BurrowFunc {
+	t.Helper()
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	return func(ctx context.Context, args ...string) *exec.Cmd {
+		cmdArgs := append([]string{"-test.run=^TestFakeBurrowHelper$", "--"}, args...)
+		cmd := exec.CommandContext(ctx, exe, cmdArgs...) //nolint:gosec // test binary helper
+		cmd.Env = append(os.Environ(), "JERBOA_FAKE_BURROW_MODE="+mode)
+		return cmd
+	}
+}
+
+// TestVolumeSeed_FromImageHermeticErrorsAndFallback exercises the daemon's
+// image-seeding error codes, cleanup on mid-export failure, and legacy burrow
+// fallback warning without needing a real burrow binary.
+func TestVolumeSeed_FromImageHermeticErrorsAndFallback(t *testing.T) {
+	startSrv := func(t *testing.T, withImages bool, burrowMode string) (*api.Client, *image.Store, *volume.Store) {
+		t.Helper()
+		dir := t.TempDir()
+		volStore, err := volume.NewStore(filepath.Join(dir, "volumes"))
+		require.NoError(t, err)
+		sock := "unix://" + filepath.Join(dir, "j.sock")
+		srv, err := NewServer(vm.NewMockManager(), nil, sock, nil, "test")
+		require.NoError(t, err)
+		var imgStore *image.Store
+		if withImages {
+			imgStore, err = image.NewStore(filepath.Join(dir, "images"))
+			require.NoError(t, err)
+			srv.SetImageStore(imgStore)
+		}
+		srv.SetVolumeStore(volStore)
+		srv.EnableBurrow(fakeBurrowFunc(t, burrowMode))
+
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		go func() { _ = srv.Serve(ctx) }()
+
+		var client *api.Client
+		require.Eventually(t, func() bool {
+			var dialErr error
+			client, dialErr = api.DialWithToken(sock, "")
+			return dialErr == nil
+		}, 2*time.Second, 10*time.Millisecond)
+		t.Cleanup(func() { _ = client.Close() })
+		return client, imgStore, volStore
+	}
+
+	ctx := context.Background()
+
+	// 1. Disabled image store returns method-not-found error.
+	t.Run("image_store_disabled", func(t *testing.T) {
+		client, _, _ := startSrv(t, false, "tar")
+		vol, err := client.VolumeCreate(ctx, "v1", 8<<20)
+		require.NoError(t, err)
+		_, err = client.VolumeSeed(ctx, api.VolumeSeedParams{
+			VolumeName: vol.ID, DiskPath: vol.DiskPath, Label: vol.Label, SizeBytes: vol.SizeBytes,
+			Image: "sha256:0000000000000000000000000000000000000000000000000000000000000000", Src: "/data",
+		}, bytes.NewReader(nil))
+		require.ErrorContains(t, err, "image store disabled")
+	})
+
+	// 2. Non-sha256 image ref and missing subtree map to invalid-params errors.
+	t.Run("invalid_ref_and_missing_subtree", func(t *testing.T) {
+		client, imgStore, _ := startSrv(t, true, "tar")
+		diskFile := filepath.Join(t.TempDir(), "fake.img")
+		require.NoError(t, os.WriteFile(diskFile, []byte("fake-disk-bytes"), 0o600))
+		require.NoError(t, imgStore.Put("seedimg", "v1", image.Manifest{SchemaVersion: 2, Kernel: image.KernelJerboa, Platform: "linux/amd64", DiskSize: 15}, diskFile))
+		m, _, err := imgStore.Get("seedimg:v1")
+		require.NoError(t, err)
+		vol, err := client.VolumeCreate(ctx, "v2", 8<<20)
+		require.NoError(t, err)
+
+		_, err = client.VolumeSeed(ctx, api.VolumeSeedParams{
+			VolumeName: vol.ID, DiskPath: vol.DiskPath, Label: vol.Label, SizeBytes: vol.SizeBytes,
+			Image: "seedimg:v1", Src: "/data",
+		}, bytes.NewReader(nil))
+		require.ErrorContains(t, err, "must be a sha256 digest")
+
+		_, err = client.VolumeSeed(ctx, api.VolumeSeedParams{
+			VolumeName: vol.ID, DiskPath: vol.DiskPath, Label: vol.Label, SizeBytes: vol.SizeBytes,
+			Image: m.DiskDigest, Src: "/missing",
+		}, bytes.NewReader(nil))
+		require.ErrorContains(t, err, "no files found under --src")
+	})
+
+	// 3. Mid-way export failure returns error and leaves no scratch/pin files behind.
+	t.Run("export_failure_cleans_up", func(t *testing.T) {
+		client, imgStore, _ := startSrv(t, true, "export-fail")
+		diskFile := filepath.Join(t.TempDir(), "fake.img")
+		require.NoError(t, os.WriteFile(diskFile, []byte("fake-disk-bytes"), 0o600))
+		require.NoError(t, imgStore.Put("seedimg", "v1", image.Manifest{SchemaVersion: 2, Kernel: image.KernelJerboa, Platform: "linux/amd64", DiskSize: 15}, diskFile))
+		m, _, err := imgStore.Get("seedimg:v1")
+		require.NoError(t, err)
+		vol, err := client.VolumeCreate(ctx, "v3", 8<<20)
+		require.NoError(t, err)
+
+		_, err = client.VolumeSeed(ctx, api.VolumeSeedParams{
+			VolumeName: vol.ID, DiskPath: vol.DiskPath, Label: vol.Label, SizeBytes: vol.SizeBytes,
+			Image: m.DiskDigest, Src: "/data",
+		}, bytes.NewReader(nil))
+		require.ErrorContains(t, err, "export seed image")
+
+		require.Eventually(t, func() bool {
+			entries, readErr := os.ReadDir(filepath.Join(imgStore.Root(), imagePinsDirName))
+			return readErr != nil || len(entries) == 0
+		}, 2*time.Second, 10*time.Millisecond, "pin and scratch directories must be cleaned up on export failure")
+	})
+
+	// 4. Legacy burrow without tar support falls back and reports a clear warning.
+	t.Run("legacy_burrow_fallback_warning", func(t *testing.T) {
+		client, imgStore, _ := startSrv(t, true, "legacy")
+		diskFile := filepath.Join(t.TempDir(), "fake.img")
+		require.NoError(t, os.WriteFile(diskFile, []byte("fake-disk-bytes"), 0o600))
+		require.NoError(t, imgStore.Put("seedimg", "v1", image.Manifest{SchemaVersion: 2, Kernel: image.KernelJerboa, Platform: "linux/amd64", DiskSize: 15}, diskFile))
+		m, _, err := imgStore.Get("seedimg:v1")
+		require.NoError(t, err)
+		vol, err := client.VolumeCreate(ctx, "v4", 8<<20)
+		require.NoError(t, err)
+
+		res, err := client.VolumeSeed(ctx, api.VolumeSeedParams{
+			VolumeName: vol.ID, DiskPath: vol.DiskPath, Label: vol.Label, SizeBytes: vol.SizeBytes,
+			Image: m.DiskDigest, Src: "/data",
+		}, bytes.NewReader(nil))
+		require.NoError(t, err)
+		require.NotEmpty(t, res.Warnings)
+		require.Contains(t, res.Warnings[0], "did not preserve per-file ownership")
+	})
+}

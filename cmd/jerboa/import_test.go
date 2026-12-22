@@ -73,6 +73,10 @@ func TestMergeImportConfig(t *testing.T) {
 	args, _, _, cwd = mergeImportConfig(cfg, true, derived, []string{"--port", "6380"}, true, nil, "/srv")
 	require.Equal(t, []string{"--port", "6380"}, args)
 	require.Equal(t, "/srv", cwd)
+
+	// Secret-looking ENV keys are flagged unless overridden by --env.
+	require.Equal(t, []string{"API_TOKEN", "POSTGRES_PASSWORD"},
+		secretLookingEnvKeys([]string{"API_TOKEN", "PATH", "POSTGRES_PASSWORD", "SECRET_KEY"}, map[string]string{"SECRET_KEY": "cleared"}))
 }
 
 func TestVolumeCmd_CreateAndSeedFromImageEndToEnd(t *testing.T) {
@@ -184,4 +188,13 @@ path = "/usr/sbin/mysqld"
 	vCmd3.SetErr(&bytes.Buffer{})
 	vCmd3.SetArgs([]string{"seed", "mysqldata2", "--image", "mysql-local:8.4", "--from-dir", proj})
 	require.ErrorContains(t, vCmd3.ExecuteContext(ctx), "mutually exclusive")
+
+	// 4. Failed `volume create --seed-image` rolls back the newly created volume.
+	vCmdFail := newVolumeCmd(&ep, &storePath, &outFmt, &verbose)
+	vCmdFail.SetOut(&bytes.Buffer{})
+	vCmdFail.SetErr(&bytes.Buffer{})
+	vCmdFail.SetArgs([]string{"create", "mysqldata-fail", "--size", "32M", "--seed-image", "mysql-local:8.4", "--src", "/does-not-exist"})
+	require.Error(t, vCmdFail.ExecuteContext(ctx))
+	_, err = client.VolumeGet(ctx, "mysqldata-fail")
+	require.Error(t, err, "unseeded volume must be removed after --seed-image failure")
 }

@@ -101,7 +101,13 @@ func ExportTar(ctx context.Context, run BurrowFunc, diskPath, tarPath string) (*
 // ExportTemp exports diskPath to a temporary POSIX tar file owned by the
 // returned Exported value. The caller must call Close to remove it.
 func ExportTemp(ctx context.Context, run BurrowFunc, diskPath string) (*Exported, error) {
-	f, err := os.CreateTemp("", "jerboa-export-*.tar")
+	return ExportTempInDir(ctx, run, diskPath, "")
+}
+
+// ExportTempInDir exports diskPath to a temporary POSIX tar file inside dir
+// (or os.TempDir when dir is empty). The caller must call Close to remove it.
+func ExportTempInDir(ctx context.Context, run BurrowFunc, diskPath, dir string) (*Exported, error) {
+	f, err := os.CreateTemp(dir, "jerboa-export-*.tar")
 	if err != nil {
 		return nil, fmt.Errorf("export image: create temp tar: %w", err)
 	}
