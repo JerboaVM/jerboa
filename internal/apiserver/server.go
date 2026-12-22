@@ -96,8 +96,9 @@ type Server struct {
 	autoRemoving map[*vm.VM]chan struct{}
 	// nameMu serializes the VM-name uniqueness check with VM creation so two
 	// concurrent runs cannot both register the same name.
-	nameMu     sync.Mutex
-	resourceMu sync.Mutex
+	nameMu      sync.Mutex
+	resourceMu  sync.Mutex
+	seedingVols map[string]struct{}
 	// paths is where the daemon's data lives, for System.DF/Prune/Check.
 	paths SystemPaths
 }

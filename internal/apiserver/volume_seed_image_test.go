@@ -234,6 +234,9 @@ func TestFakeBurrowHelper(t *testing.T) {
 			_, _ = os.Stderr.WriteString("simulated export I/O error\n")
 			os.Exit(1)
 		}
+		if mode == "tar-slow" {
+			time.Sleep(250 * time.Millisecond)
+		}
 		dst := args[2]
 		f, err := os.Create(dst)
 		if err != nil {
@@ -397,5 +400,45 @@ func TestVolumeSeed_FromImageHermeticErrorsAndFallback(t *testing.T) {
 		require.NoError(t, err)
 		require.NotEmpty(t, res.Warnings)
 		require.Contains(t, res.Warnings[0], "did not preserve per-file ownership")
+	})
+
+	// 5. Concurrent seeds of the same volume have exactly one winner.
+	t.Run("concurrent_seed_exactly_one_winner", func(t *testing.T) {
+		client1, imgStore, _ := startSrv(t, true, "tar-slow")
+		diskFile := filepath.Join(t.TempDir(), "fake.img")
+		require.NoError(t, os.WriteFile(diskFile, []byte("fake-disk-bytes"), 0o600))
+		require.NoError(t, imgStore.Put("seedimg", "v1", image.Manifest{SchemaVersion: 2, Kernel: image.KernelJerboa, Platform: "linux/amd64", DiskSize: 15}, diskFile))
+		m, _, err := imgStore.Get("seedimg:v1")
+		require.NoError(t, err)
+		vol, err := client1.VolumeCreate(ctx, "v5", 8<<20)
+		require.NoError(t, err)
+
+		params := api.VolumeSeedParams{
+			VolumeName: vol.ID, DiskPath: vol.DiskPath, Label: vol.Label, SizeBytes: vol.SizeBytes,
+			Image: m.DiskDigest, Src: "/data",
+		}
+		errCh := make(chan error, 2)
+		go func() {
+			_, e := client1.VolumeSeed(ctx, params, bytes.NewReader(nil))
+			errCh <- e
+		}()
+		// Give the first seed a brief head start to claim seedingVols, then race a second.
+		time.Sleep(50 * time.Millisecond)
+		go func() {
+			_, e := client1.VolumeSeed(ctx, params, bytes.NewReader(nil))
+			errCh <- e
+		}()
+		e1, e2 := <-errCh, <-errCh
+		var wins int
+		var busyErr error
+		for _, e := range []error{e1, e2} {
+			if e == nil {
+				wins++
+			} else {
+				busyErr = e
+			}
+		}
+		require.Equal(t, 1, wins, "expected exactly one concurrent seed to win; errs: %v, %v", e1, e2)
+		require.ErrorContains(t, busyErr, "already being seeded")
 	})
 }

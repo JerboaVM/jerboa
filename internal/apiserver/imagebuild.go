@@ -82,6 +82,11 @@ func (s *Server) handleVolumeSeed(ctx context.Context, params json.RawMessage, s
 	// store are moved in with 'jerboa volume migrate'.
 	s.resourceMu.Lock()
 	defer s.resourceMu.Unlock()
+	if _, busy := s.seedingVols[p.VolumeName]; busy {
+		drain(stream)
+		s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: fmt.Sprintf("volume %q is already being seeded", p.VolumeName)})
+		return
+	}
 	vol, err := s.volStore.Get(p.VolumeName)
 	if err != nil {
 		drain(stream)
@@ -209,6 +214,9 @@ func (s *Server) handleVolumeSeedFromImage(ctx context.Context, p api.VolumeSeed
 		if err := s.volumeUnused(vol.DiskPath); err != nil {
 			return -32000, err
 		}
+		if _, busy := s.seedingVols[p.VolumeName]; busy {
+			return -32000, fmt.Errorf("volume %q is already being seeded", p.VolumeName)
+		}
 		_, imgDisk, err := s.imgStore.Get(p.Image)
 		if err != nil {
 			return -32000, fmt.Errorf("seed image %s: %w", p.Image, err)
@@ -217,6 +225,10 @@ func (s *Server) handleVolumeSeedFromImage(ctx context.Context, p api.VolumeSeed
 		if err != nil {
 			return -32000, fmt.Errorf("pin seed image %s: %w", p.Image, err)
 		}
+		if s.seedingVols == nil {
+			s.seedingVols = make(map[string]struct{})
+		}
+		s.seedingVols[p.VolumeName] = struct{}{}
 		diskPath = vol.DiskPath
 		imgPin = pin
 		return 0, nil
@@ -226,6 +238,11 @@ func (s *Server) handleVolumeSeedFromImage(ctx context.Context, p api.VolumeSeed
 		s.writeError(conn, reqID, &api.RPCError{Code: prepCode, Message: prepErr.Error()})
 		return
 	}
+	defer func() {
+		s.resourceMu.Lock()
+		delete(s.seedingVols, p.VolumeName)
+		s.resourceMu.Unlock()
+	}()
 
 	ctx, cancel, drained := watchHangup(ctx, stream, conn)
 	defer cancel()
@@ -243,7 +260,9 @@ func (s *Server) handleVolumeSeedFromImage(ctx context.Context, p api.VolumeSeed
 	scratchBase := s.imagePinsRoot()
 	if scratchBase != "" {
 		if mkErr := os.MkdirAll(scratchBase, 0o700); mkErr != nil {
-			scratchBase = ""
+			<-drained
+			s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: "create seed scratch root: " + mkErr.Error()})
+			return
 		}
 	}
 	workDir, err := os.MkdirTemp(scratchBase, "seed-*")
