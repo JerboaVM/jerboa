@@ -662,7 +662,7 @@ a guest.
 
 ### Console or log output loses colours or cursor movement
 
-`jerboa logs`, `compose logs`, `pkg load` and attach output remove terminal
+`jerboa logs`, `compose logs` and attach output remove terminal
 control sequences from guest output, so a guest cannot move the cursor, retitle
 the window or write to the clipboard of your terminal.
 

@@ -44,7 +44,7 @@ cd "$TMPDIR/php-${VERSION}"
   --with-pdo-sqlite \
   --with-zlib
 make -j"$(nproc)" || make
-make install DESTDIR="$TMPDIR/install"
+make install INSTALL_ROOT="$TMPDIR/install"
 
 BINARY="$TMPDIR/install/usr/local/bin/php"
 if [ ! -f "$BINARY" ]; then
