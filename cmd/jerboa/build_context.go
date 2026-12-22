@@ -73,12 +73,14 @@ func buildContextReader(program pkg.File, programPath string, pkgFiles []pkg.Fil
 	go func() {
 		tw := tar.NewWriter(pw)
 		err := func() error {
-			if err := addFileToTar(tw, program, buildProgramPath); err != nil {
-				return err
+			if program.HostPath != "" {
+				if err := addFileToTar(tw, program, buildProgramPath); err != nil {
+					return err
+				}
 			}
 			files := make([]pkg.File, 0, len(pkgFiles))
 			for _, f := range pkgFiles {
-				if isProgramFile(f, program.HostPath, programPath) {
+				if program.HostPath != "" && isProgramFile(f, program.HostPath, programPath) {
 					continue
 				}
 				files = append(files, f)

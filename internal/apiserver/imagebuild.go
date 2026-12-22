@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -188,14 +189,28 @@ func (s *Server) handleImageGet(params json.RawMessage) (any, *api.RPCError) {
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, &api.RPCError{Code: -32602, Message: "invalid params: " + err.Error()}
 	}
-	m, _, err := s.imgStore.Get(p.Ref)
+	m, diskPath, err := s.imgStore.Get(p.Ref)
 	if errors.Is(err, image.ErrNotFound) {
 		return nil, &api.RPCError{Code: api.CodeNotFound, Message: err.Error()}
 	}
 	if err != nil {
 		return nil, &api.RPCError{Code: -32000, Message: err.Error()}
 	}
-	return s.imageManifestResult(m), nil
+	res := s.imageManifestResult(m)
+	if s.burrow != nil && diskPath != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if km, kerr := image.ReadKernelManifest(ctx, s.burrow, diskPath); kerr == nil {
+			proc := km.Process()
+			res.Program = km.Program
+			res.Args = km.Args
+			res.Env = km.Env
+			res.Cwd = proc.Cwd
+			res.User = proc.User
+			res.Fork = proc.Fork
+		}
+	}
+	return res, nil
 }
 
 // handleImageRemove deletes a name:tag (or sha) reference from the store.
@@ -262,15 +277,27 @@ func (s *Server) handleImageRemove(params json.RawMessage) (any, *api.RPCError) 
 
 // imageManifestResult converts a stored manifest to its wire representation.
 func (s *Server) imageManifestResult(m image.Manifest) api.ImageManifestResult {
+	var base *api.BaseImageResult
+	if m.Base != nil {
+		base = &api.BaseImageResult{
+			Ref:        m.Base.Ref,
+			DiskDigest: m.Base.DiskDigest,
+		}
+	}
 	return api.ImageManifestResult{
 		StoredSize:   s.imageStoredSize(m.DiskDigest),
 		Name:         m.Name,
 		Architecture: m.Architecture, Platform: m.Platform, Packages: m.Packages,
+		Base:       base,
 		Tag:        m.Tag,
 		DiskDigest: m.DiskDigest,
 		DiskSize:   m.DiskSize,
 		Created:    m.Created.UTC().Format("2006-01-02T15:04:05Z07:00"),
 		Layout:     m.Layout,
+		Memory:     m.Config.Memory,
+		CPUs:       m.Config.CPUs,
+		Ports:      m.Config.Ports,
+		MinDisk:    m.Config.MinDiskSize,
 		Kernel:     m.Kernel,
 		Recipe:     m.Recipe,
 	}
@@ -341,20 +368,145 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 		return
 	}
 
-	binaryPath, pkgFiles, err := splitProgram(files, p.Program)
-	if err != nil {
-		// extractBuildContext stops at the tar's EOF, leaving the frame
-		// terminator unread; drain it so the client's stream close does not race
-		// the connection closing (broken pipe) before it reads this error.
-		<-drained
-		s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: err.Error()})
-		return
-	}
+	var (
+		binaryPath string
+		pkgFiles   []pkg.File
+		baseDir    string
+		baseTar    string
+		baseDigest string
+		baseRef    string
+	)
+	programPath := p.ProgramPath
+	entrypoint := p.Entrypoint
+	args := p.Args
+	env := p.Env
+	user := p.User
+	cwd := p.Cwd
+	fork := p.Fork
+	memory := p.Memory
+	cpus := p.CPUs
+	ports := p.Ports
+	diskSize := p.DiskSize
+	platform := p.Platform
 
-	if _, err := pkg.ValidateImage(binaryPath, p.ProgramPath, pkgFiles, p.Platform); err != nil {
-		<-drained
-		s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: err.Error()})
-		return
+	if p.BaseImage != "" {
+		if !strings.HasPrefix(p.BaseImage, "sha256:") {
+			<-drained
+			s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: fmt.Sprintf("base_image must be a sha256 digest, got %q", p.BaseImage)})
+			return
+		}
+		baseManifest, baseDisk, err := s.imgStore.Get(p.BaseImage)
+		if err != nil {
+			<-drained
+			s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: fmt.Sprintf("base image %s: %v", p.BaseImage, err)})
+			return
+		}
+		if platform != "" && baseManifest.Platform != "" && platform != baseManifest.Platform {
+			<-drained
+			s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: fmt.Sprintf("base image platform %s conflicts with requested %s", baseManifest.Platform, platform)})
+			return
+		}
+		if platform == "" {
+			platform = baseManifest.Platform
+		}
+		var baseKM image.KernelManifest
+		if image.BurrowSupportsTar(ctx, s.burrow) {
+			ex, err := image.ExportTemp(ctx, s.burrow, baseDisk)
+			if err != nil {
+				<-drained
+				s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: fmt.Sprintf("export base image: %v", err)})
+				return
+			}
+			defer func() { _ = ex.Close() }()
+			baseTar = ex.TarPath
+			baseKM = ex.KernelManifest
+		} else {
+			ex, err := image.ExtractTemp(ctx, s.burrow, baseDisk)
+			if err != nil {
+				<-drained
+				s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: fmt.Sprintf("extract base image: %v", err)})
+				return
+			}
+			defer func() { _ = ex.Close() }()
+			baseDir = ex.Dir
+			baseKM = ex.KernelManifest
+		}
+		baseDigest = baseManifest.DiskDigest
+		baseRef = p.BaseRef
+
+		if p.Program != "" {
+			binaryPath, pkgFiles, err = splitProgram(files, p.Program)
+			if err != nil {
+				<-drained
+				s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: err.Error()})
+				return
+			}
+		} else {
+			pkgFiles = files
+		}
+		if programPath == "" && binaryPath == "" {
+			programPath = baseKM.Program
+		}
+		if programPath == "" && binaryPath == "" {
+			<-drained
+			s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: "build: base image has no program and build provided none"})
+			return
+		}
+		if entrypoint == "" && len(args) == 0 && !p.ArgsOverride {
+			args = baseKM.Args
+		}
+		baseEnv, err := baseKM.EnvMap()
+		if err != nil {
+			<-drained
+			s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: fmt.Sprintf("base image env: %v", err)})
+			return
+		}
+		mergedEnv := make(map[string]string, len(baseEnv)+len(env))
+		for k, v := range baseEnv {
+			mergedEnv[k] = v
+		}
+		for k, v := range env {
+			mergedEnv[k] = v
+		}
+		env = mergedEnv
+		baseProc := baseKM.Process()
+		if user == "" {
+			user = baseProc.User
+		}
+		if cwd == "" {
+			cwd = baseProc.Cwd
+		}
+		if fork == 0 {
+			fork = baseProc.Fork
+		}
+		if memory == "" {
+			memory = baseManifest.Config.Memory
+		}
+		if cpus == 0 {
+			cpus = baseManifest.Config.CPUs
+		}
+		if len(ports) == 0 && !p.PortsOverride {
+			ports = baseManifest.Config.Ports
+		}
+		if diskSize == "" && baseManifest.Config.MinDiskSize > 0 {
+			diskSize = strconv.FormatInt(baseManifest.Config.MinDiskSize, 10)
+		}
+	} else {
+		binaryPath, pkgFiles, err = splitProgram(files, p.Program)
+		if err != nil {
+			// extractBuildContext stops at the tar's EOF, leaving the frame
+			// terminator unread; drain it so the client's stream close does not race
+			// the connection closing (broken pipe) before it reads this error.
+			<-drained
+			s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: err.Error()})
+			return
+		}
+
+		if _, err := pkg.ValidateImage(binaryPath, programPath, pkgFiles, platform); err != nil {
+			<-drained
+			s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: err.Error()})
+			return
+		}
 	}
 	if len(p.SBOM) > 0 {
 		if err := sbom.Check(p.SBOM); err != nil {
@@ -378,23 +530,28 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 	}
 	var warnings []string
 	m, err := builder.Build(ctx, image.BuildConfig{
-		Name:     p.Name,
-		Platform: p.Platform, Packages: p.Packages,
+		Name:        p.Name,
+		Platform:    platform,
+		Packages:    p.Packages,
 		Tag:         p.Tag,
 		BinaryPath:  binaryPath,
-		ProgramPath: p.ProgramPath,
+		BaseDir:     baseDir,
+		BaseTar:     baseTar,
+		BaseRef:     baseRef,
+		BaseDigest:  baseDigest,
+		ProgramPath: programPath,
 		BurrowRun:   s.burrow,
-		Memory:      p.Memory,
-		CPUs:        p.CPUs,
+		Memory:      memory,
+		CPUs:        cpus,
 		PkgFiles:    pkgFiles,
-		Entrypoint:  p.Entrypoint,
-		Args:        p.Args,
-		Env:         p.Env,
-		Process:     image.Process{User: p.User, Cwd: p.Cwd, Fork: p.Fork},
+		Entrypoint:  entrypoint,
+		Args:        args,
+		Env:         env,
+		Process:     image.Process{User: user, Cwd: cwd, Fork: fork},
 		Templates:   p.Templates,
 		Port:        p.Port,
-		Ports:       p.Ports,
-		DiskSize:    p.DiskSize,
+		Ports:       ports,
+		DiskSize:    diskSize,
 		Created:     created,
 		Output:      io.Discard,
 		Warn:        func(w string) { warnings = append(warnings, w) },

@@ -45,6 +45,25 @@ func (e *Exported) Close() error {
 	return nil
 }
 
+// BurrowSupportsTar reports whether the burrow binary run by fn supports the
+// `export` subcommand and `mkfs --from-tar` flag. Used so builds can prefer
+// cross-platform tar layering when available and fall back to Unix directory
+// extraction on older burrow binaries.
+func BurrowSupportsTar(ctx context.Context, run BurrowFunc) bool {
+	if run == nil {
+		return false
+	}
+	cmd := run(ctx, "--help")
+	out := &boundedBuffer{max: burrowSaidMax}
+	cmd.Stdout = out
+	cmd.Stderr = out
+	if err := cmd.Run(); err != nil {
+		return false
+	}
+	s := out.String()
+	return strings.Contains(s, "export") && strings.Contains(s, "--from-tar")
+}
+
 // ExportTar reads the kernel manifest of diskPath and exports its filesystem
 // tree as a POSIX PAX/USTAR tar archive at tarPath using `burrow export`.
 // Works identically on Linux, macOS and Windows.

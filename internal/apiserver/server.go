@@ -1469,7 +1469,7 @@ func (s *Server) handleDaemonVersion() (any, *api.RPCError) {
 	// image that needs them there rather than make one that fails at start.
 	// shared_folders says Run honors RunParams.SharedFolders: a daemon
 	// without it, or whose Spark cannot share folders, would drop them.
-	info := map[string]string{"version": s.version, "build_process": "1", "volume_copy": "1", "templates": "1"}
+	info := map[string]string{"version": s.version, "build_process": "1", "volume_copy": "1", "templates": "1", "base_image": "1"}
 	if s.maxSharedFolders() > 0 {
 		info["shared_folders"] = "1"
 	}
