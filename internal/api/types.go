@@ -424,6 +424,9 @@ type BuildParams struct {
 	User string `json:"user,omitempty"`
 	Cwd  string `json:"cwd,omitempty"`
 	Fork int    `json:"fork,omitempty"`
+	// ForkOverride tells the daemon to replace the base image's fork limit
+	// with Fork even when Fork is 0 (disabling fork).
+	ForkOverride bool `json:"fork_override,omitempty"`
 	// Templates are the configuration files a run renders from its
 	// environment ([templates] in unikernel.toml). A daemon that predates
 	// them ignores them: the CLI asks first (DaemonInfo.Templates).

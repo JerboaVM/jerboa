@@ -406,7 +406,7 @@ Key flags:
 
 | Key | Description |
 |---|---|
-| `from` | Base image to build on top of (e.g. `"jerboa/python:3.12"`). Inherits files, program, args, env, user, cwd, fork, memory, cpus and ports; project settings win (explicit `args = []` or `ports = []` clears inherited values). Cannot be combined with `--pkg` or `[build] pkg_source` |
+| `from` | Base image to build on top of (e.g. `"jerboa/python:3.12"`). Inherits files, program, args, env, user, cwd, fork, memory, cpus and ports; project settings win (explicit `args = []`, `ports = []` or `fork = 0` clears inherited values). Cannot be combined with `--pkg` or `[build] pkg_source` |
 | `[[copy]]` | Repeatable table (`src`, `dst`) copying a project file or directory (`src`, relative to the project root, never escaping it or following symlinks outside it) to an absolute guest path `dst`. In a `lang = "raw"` build with `[[copy]]` and no `[build] include`, only the copied files are packaged |
 
 Relevant `[build]` keys:

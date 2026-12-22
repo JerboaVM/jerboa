@@ -135,7 +135,13 @@ func TestImageBuild_FromChainInheritance(t *testing.T) {
 	}))
 	require.NoError(t, err)
 
-	gotA, err := client.ImageGet(ctx, "base-a:v1")
+	// Plain ImageGet skips reading the kernel manifest (fast metadata lookup).
+	fastA, err := client.ImageGet(ctx, "base-a:v1")
+	require.NoError(t, err)
+	require.Equal(t, resA.DiskDigest, fastA.DiskDigest)
+	require.Empty(t, fastA.Program)
+
+	gotA, err := client.ImageGetWithKernel(ctx, "base-a:v1")
 	require.NoError(t, err)
 	require.Equal(t, "/usr/bin/myruntime", gotA.Program)
 	require.Equal(t, []string{"--base-arg"}, gotA.Args)
@@ -164,7 +170,7 @@ func TestImageBuild_FromChainInheritance(t *testing.T) {
 	require.Equal(t, "base-a:v1", resB.Base.Ref)
 	require.Equal(t, resA.DiskDigest, resB.Base.DiskDigest)
 
-	gotB, err := client.ImageGet(ctx, "mid-b:v1")
+	gotB, err := client.ImageGetWithKernel(ctx, "mid-b:v1")
 	require.NoError(t, err)
 	require.Equal(t, "/usr/bin/myruntime", gotB.Program)
 	require.Equal(t, []string{"--base-arg"}, gotB.Args)
@@ -197,7 +203,7 @@ func TestImageBuild_FromChainInheritance(t *testing.T) {
 	require.NotNil(t, resC.Base)
 	require.Equal(t, resB.DiskDigest, resC.Base.DiskDigest)
 
-	gotC, err := client.ImageGet(ctx, "top-c:v1")
+	gotC, err := client.ImageGetWithKernel(ctx, "top-c:v1")
 	require.NoError(t, err)
 	require.Equal(t, "/usr/bin/myruntime", gotC.Program)
 	require.Equal(t, []string{"/app.py"}, gotC.Args)

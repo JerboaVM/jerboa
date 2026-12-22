@@ -178,29 +178,81 @@ func (s *Server) handleImageList() (any, *api.RPCError) {
 	return out, nil
 }
 
-// pinImageDisk creates a temporary hard link to diskPath inside the same
-// directory (same filesystem, so os.Link avoids EXDEV and multi-GB copies) so
-// the caller can release resourceMu before running slow burrow operations
-// without racing against a concurrent Image.Remove.
-func pinImageDisk(diskPath string) (string, func(), error) {
-	dir, err := os.MkdirTemp(filepath.Dir(diskPath), ".jerboa-pin-*")
-	if err != nil {
-		dir, err = os.MkdirTemp("", "jerboa-pin-*")
-		if err != nil {
-			return "", nil, fmt.Errorf("pin image disk: %w", err)
-		}
+const imagePinsDirName = ".jerboa-pins"
+
+// imagePinsRoot returns the daemon-owned directory inside the image store used
+// for temporary disk pins. Because it lives on the same filesystem as the
+// stored disks, os.Link succeeds without copying and a single RemoveAll on
+// daemon startup reclaims anything left behind by a killed daemon.
+func (s *Server) imagePinsRoot() string {
+	if s.imgStore == nil || s.imgStore.Root() == "" {
+		return ""
 	}
-	cleanup := func() { _ = os.RemoveAll(dir) }
+	return filepath.Join(s.imgStore.Root(), imagePinsDirName)
+}
+
+// sweepImagePins removes any leftover disk-pin directories left behind if a
+// previous daemon was killed mid-build or mid-inspect.
+func (s *Server) sweepImagePins() {
+	root := s.imagePinsRoot()
+	if root == "" {
+		return
+	}
+	if err := os.RemoveAll(root); err != nil && !errors.Is(err, os.ErrNotExist) {
+		slog.Warn("sweep image pins", "path", root, "err", err)
+	}
+}
+
+// diskPin holds either a completed hard-link pin or an open file handle to the
+// source disk so the slow copy fallback (when hard links are unsupported) can
+// run after resourceMu is released without racing against Image.Remove.
+type diskPin struct {
+	dir  string
+	path string
+	src  *os.File
+}
+
+// startPinImageDisk pins diskPath while the caller holds resourceMu. On
+// filesystems supporting hard links it creates the link immediately; otherwise
+// it opens diskPath (pinning the inode/handle) so finish() can copy the bytes
+// after resourceMu is released.
+func startPinImageDisk(pinRoot, diskPath string) (*diskPin, error) {
+	return startPinImageDiskWithLink(pinRoot, diskPath, os.Link)
+}
+
+func startPinImageDiskWithLink(pinRoot, diskPath string, linkFn func(string, string) error) (*diskPin, error) {
+	baseDir := pinRoot
+	if baseDir == "" {
+		baseDir = filepath.Dir(diskPath)
+	} else if err := os.MkdirAll(baseDir, 0o700); err != nil {
+		baseDir = filepath.Dir(diskPath)
+	}
+	dir, err := os.MkdirTemp(baseDir, "pin-*")
+	if err != nil {
+		return nil, fmt.Errorf("pin image disk: %w", err)
+	}
 	pinned := filepath.Join(dir, filepath.Base(diskPath))
-	if err := os.Link(diskPath, pinned); err == nil {
-		return pinned, cleanup, nil
+	if err := linkFn(diskPath, pinned); err == nil {
+		return &diskPin{dir: dir, path: pinned}, nil
 	}
 	src, err := os.Open(diskPath) //nolint:gosec // controlled image store path
 	if err != nil {
-		cleanup()
-		return "", nil, fmt.Errorf("pin image disk: %w", err)
+		_ = os.RemoveAll(dir)
+		return nil, fmt.Errorf("pin image disk: %w", err)
 	}
-	dst, err := os.Create(pinned) //nolint:gosec // controlled temp path
+	return &diskPin{dir: dir, path: pinned, src: src}, nil
+}
+
+// finish completes any pending copy fallback outside resourceMu and returns the
+// pinned disk path plus a cleanup function.
+func (p *diskPin) finish() (string, func(), error) {
+	cleanup := func() { _ = os.RemoveAll(p.dir) }
+	if p.src == nil {
+		return p.path, cleanup, nil
+	}
+	src := p.src
+	p.src = nil
+	dst, err := os.Create(p.path) //nolint:gosec // controlled temp path
 	if err != nil {
 		_ = src.Close()
 		cleanup()
@@ -221,7 +273,7 @@ func pinImageDisk(diskPath string) (string, func(), error) {
 		cleanup()
 		return "", nil, fmt.Errorf("pin image disk: %w", closeSrcErr)
 	}
-	return pinned, cleanup, nil
+	return p.path, cleanup, nil
 }
 
 // validateBaseRef bounds and validates the human-readable base_ref supplied by
@@ -244,36 +296,36 @@ func validateBaseRef(ref string) error {
 	return nil
 }
 
-// handleImageGet returns the manifest for a single reference.
-func (s *Server) handleImageGet(params json.RawMessage) (any, *api.RPCError) {
+// handleImageGet returns the manifest for a single reference. The in-image
+// kernel manifest (program, args, env, user, cwd, fork) is only read via burrow
+// when include_kernel is true, keeping hot paths like run and sign lock- and
+// subprocess-free.
+func (s *Server) handleImageGet(ctx context.Context, params json.RawMessage) (any, *api.RPCError) {
 	if s.imgStore == nil {
 		return nil, &api.RPCError{Code: -32601, Message: "method not found: Image.Get (image store disabled)"}
 	}
 	var p struct {
-		Ref string `json:"ref"`
+		Ref           string `json:"ref"`
+		IncludeKernel bool   `json:"include_kernel,omitempty"`
 	}
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, &api.RPCError{Code: -32602, Message: "invalid params: " + err.Error()}
 	}
 	var (
-		m          image.Manifest
-		pinnedDisk string
-		unpin      func()
-		err        error
+		m   image.Manifest
+		pin *diskPin
+		err error
 	)
 	func() {
 		s.resourceMu.Lock()
 		defer s.resourceMu.Unlock()
 		var diskPath string
 		m, diskPath, err = s.imgStore.Get(p.Ref)
-		if err != nil || s.burrow == nil || diskPath == "" {
+		if err != nil || !p.IncludeKernel || s.burrow == nil || diskPath == "" {
 			return
 		}
-		pinnedDisk, unpin, err = pinImageDisk(diskPath)
+		pin, err = startPinImageDisk(s.imagePinsRoot(), diskPath)
 	}()
-	if unpin != nil {
-		defer unpin()
-	}
 	if errors.Is(err, image.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
 		return nil, &api.RPCError{Code: api.CodeNotFound, Message: err.Error()}
 	}
@@ -281,21 +333,25 @@ func (s *Server) handleImageGet(params json.RawMessage) (any, *api.RPCError) {
 		return nil, &api.RPCError{Code: -32000, Message: err.Error()}
 	}
 	res := s.imageManifestResult(m)
-	if s.burrow != nil && pinnedDisk != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		km, kerr := image.ReadKernelManifest(ctx, s.burrow, pinnedDisk)
-		if kerr != nil {
-			slog.Warn("image get: read kernel manifest", "ref", p.Ref, "err", kerr)
-		} else {
-			proc := km.Process()
-			res.Program = km.Program
-			res.Args = km.Args
-			res.Env = km.Env
-			res.Cwd = proc.Cwd
-			res.User = proc.User
-			res.Fork = proc.Fork
+	if pin != nil {
+		pinnedDisk, unpin, perr := pin.finish()
+		if perr != nil {
+			return nil, &api.RPCError{Code: -32000, Message: perr.Error()}
 		}
+		defer unpin()
+		kctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		km, kerr := image.ReadKernelManifest(kctx, s.burrow, pinnedDisk)
+		if kerr != nil {
+			return nil, &api.RPCError{Code: -32000, Message: fmt.Sprintf("read kernel manifest: %v", kerr)}
+		}
+		proc := km.Process()
+		res.Program = km.Program
+		res.Args = km.Args
+		res.Env = km.Env
+		res.Cwd = proc.Cwd
+		res.User = proc.User
+		res.Fork = proc.Fork
 	}
 	return res, nil
 }
@@ -491,8 +547,7 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 		// burrow exports do not block unrelated VM start/stop/remove calls.
 		var (
 			baseManifest image.Manifest
-			pinnedBase   string
-			unpinBase    func()
+			basePin      *diskPin
 			baseKM       image.KernelManifest
 			baseCleanup  func() error
 		)
@@ -511,7 +566,7 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 			if platform == "" {
 				platform = baseManifest.Platform
 			}
-			pinnedBase, unpinBase, err = pinImageDisk(baseDisk)
+			basePin, err = startPinImageDisk(s.imagePinsRoot(), baseDisk)
 			if err != nil {
 				return -32000, fmt.Errorf("pin base image %s: %w", p.BaseImage, err)
 			}
@@ -520,6 +575,12 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 		if baseErr != nil {
 			<-drained
 			s.writeError(conn, reqID, &api.RPCError{Code: baseCode, Message: baseErr.Error()})
+			return
+		}
+		pinnedBase, unpinBase, err := basePin.finish()
+		if err != nil {
+			<-drained
+			s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: fmt.Sprintf("pin base image %s: %v", p.BaseImage, err)})
 			return
 		}
 		defer unpinBase()
@@ -605,7 +666,7 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 		if cwd == "" {
 			cwd = baseProc.Cwd
 		}
-		if fork == 0 {
+		if fork == 0 && !p.ForkOverride {
 			fork = baseProc.Fork
 		}
 		if memory == "" {

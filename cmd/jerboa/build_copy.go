@@ -195,7 +195,7 @@ func resolveBaseImage(cmd *cobra.Command, endpoint, fromRef, platform string, ve
 	}
 
 	if !verify && identity == "" {
-		got, err := client.ImageGet(cmd.Context(), fromRef)
+		got, err := client.ImageGetWithKernel(cmd.Context(), fromRef)
 		if err == nil && (platform == "" || got.Platform == "" || got.Platform == platform) {
 			return got, nil
 		}
@@ -218,7 +218,7 @@ func resolveBaseImage(cmd *cobra.Command, endpoint, fromRef, platform string, ve
 	if pullErr != nil {
 		return api.ImageManifestResult{}, fmt.Errorf("pull base image %s: %w", fromRef, pullErr)
 	}
-	got, err := client.ImageGet(cmd.Context(), pulled.Image.DiskDigest)
+	got, err := client.ImageGetWithKernel(cmd.Context(), pulled.Image.DiskDigest)
 	if err != nil {
 		return api.ImageManifestResult{}, fmt.Errorf("inspect pulled base image %s: %w", fromRef, err)
 	}

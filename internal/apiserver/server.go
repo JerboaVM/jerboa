@@ -177,6 +177,7 @@ func NewServer(mgr vm.Manager, netStore *network.Store, endpoint string, shutdow
 func (s *Server) Serve(ctx context.Context) error {
 	s.sweepEphemeralVolumes()
 	s.sweepConfigVolumes()
+	s.sweepImagePins()
 	if s.netStore != nil {
 		live := make(map[string]bool)
 		leases := make(map[string][]string)
@@ -583,7 +584,7 @@ func (s *Server) dispatch(ctx context.Context, req *api.Request, conn net.Conn, 
 	case "Image.List":
 		return s.handleImageList()
 	case "Image.Get":
-		return s.handleImageGet(req.Params)
+		return s.handleImageGet(ctx, req.Params)
 	case "Image.Remove":
 		return s.handleImageRemove(req.Params)
 	case "Image.Recipe":

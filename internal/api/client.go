@@ -729,12 +729,27 @@ func (c *Client) ImageList(ctx context.Context) ([]ImageManifestResult, error) {
 	return out, nil
 }
 
-// ImageGet returns the manifest for a single name:tag (or sha) reference.
+// ImageGet returns the stored manifest for a single name:tag (or sha)
+// reference without reading the disk's in-image kernel manifest.
 func (c *Client) ImageGet(ctx context.Context, ref string) (ImageManifestResult, error) {
 	var out ImageManifestResult
 	p := struct {
 		Ref string `json:"ref"`
 	}{Ref: ref}
+	if err := c.call(ctx, "Image.Get", p, &out); err != nil {
+		return ImageManifestResult{}, clientErr("image get", err)
+	}
+	return out, nil
+}
+
+// ImageGetWithKernel returns the stored manifest enriched with the in-image
+// kernel manifest (program, args, env, user, cwd, fork) read from the disk.
+func (c *Client) ImageGetWithKernel(ctx context.Context, ref string) (ImageManifestResult, error) {
+	var out ImageManifestResult
+	p := struct {
+		Ref           string `json:"ref"`
+		IncludeKernel bool   `json:"include_kernel,omitempty"`
+	}{Ref: ref, IncludeKernel: true}
 	if err := c.call(ctx, "Image.Get", p, &out); err != nil {
 		return ImageManifestResult{}, clientErr("image get", err)
 	}

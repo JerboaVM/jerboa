@@ -32,11 +32,13 @@ type Config struct {
 	// Init is how the image's database is initialized from the environment
 	// the first time a volume holds its data.
 	Init *InitConfig `toml:"init"`
-	// ArgsDefined and PortsDefined report whether [program] args or [run] ports
-	// were explicitly present in unikernel.toml (even as an empty list []), so
-	// builds with `from` can distinguish "clear inherited values" from "omitted".
+	// ArgsDefined, PortsDefined and ForkDefined report whether [program] args,
+	// [run] ports or [program] fork were explicitly present in unikernel.toml
+	// (even as [] or 0), so builds with `from` can distinguish "clear inherited
+	// values" from "omitted".
 	ArgsDefined  bool `toml:"-"`
 	PortsDefined bool `toml:"-"`
+	ForkDefined  bool `toml:"-"`
 }
 
 // CopyConfig is one [[copy]] entry in unikernel.toml: copies a project file
@@ -254,6 +256,14 @@ func parseConfig(path string, data []byte) (*Config, error) {
 	}
 	cfg.ArgsDefined = cfg.Program.Args != nil
 	cfg.PortsDefined = cfg.Run.Ports != nil
+	var presence struct {
+		Program struct {
+			Fork *int `toml:"fork"`
+		} `toml:"program"`
+	}
+	if err := toml.Unmarshal(data, &presence); err == nil {
+		cfg.ForkDefined = presence.Program.Fork != nil
+	}
 
 	if err := validateConfig(&cfg); err != nil {
 		return nil, fmt.Errorf("validate config %s: %w", path, err)

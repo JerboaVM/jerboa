@@ -210,7 +210,7 @@ ports = ["8080:8080"]
 	require.NoError(t, err)
 	defer func() { _ = client.Close() }()
 
-	baseImg, err := client.ImageGet(ctx, "rawbase:v1")
+	baseImg, err := client.ImageGetWithKernel(ctx, "rawbase:v1")
 	require.NoError(t, err)
 	require.Equal(t, "/usr/bin/srv", baseImg.Program)
 
@@ -231,7 +231,7 @@ APP_ENV = "prod"
 	out, err = runBuild(appProj, "--name", "myapp", "--tag", "v1")
 	require.NoError(t, err, "myapp build output: %s", out)
 
-	appImg, err := client.ImageGet(ctx, "myapp:v1")
+	appImg, err := client.ImageGetWithKernel(ctx, "myapp:v1")
 	require.NoError(t, err)
 	require.NotNil(t, appImg.Base)
 	require.Equal(t, "rawbase:v1", appImg.Base.Ref)
@@ -263,7 +263,7 @@ APP_ENV = "prod"
 	// 3. CLI --from overrides unikernel.toml (e.g. pointing at myapp:v1).
 	out, err = runBuild(appProj, "--from", "myapp:v1", "--name", "myapp", "--tag", "v2")
 	require.NoError(t, err, "myapp v2 output: %s", out)
-	appV2, err := client.ImageGet(ctx, "myapp:v2")
+	appV2, err := client.ImageGetWithKernel(ctx, "myapp:v2")
 	require.NoError(t, err)
 	require.NotNil(t, appV2.Base)
 	require.Equal(t, appImg.DiskDigest, appV2.Base.DiskDigest)
@@ -272,21 +272,23 @@ APP_ENV = "prod"
 	_, err = runBuild(appProj, "--name", "bad", "--pkg", "node:20")
 	require.ErrorContains(t, err, "cannot be combined")
 
-	// 5. Explicit empty args = [] and ports = [] clear inherited values.
+	// 5. Explicit empty args = [], ports = [] and fork = 0 clear inherited values.
 	clearProj := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(clearProj, "unikernel.toml"), []byte(`
 from = "rawbase:v1"
 
 [program]
 args = []
+fork = 0
 
 [run]
 ports = []
 `), 0o644))
 	out, err = runBuild(clearProj, "--name", "cleared", "--tag", "v1")
 	require.NoError(t, err, "cleared build output: %s", out)
-	clearedImg, err := client.ImageGet(ctx, "cleared:v1")
+	clearedImg, err := client.ImageGetWithKernel(ctx, "cleared:v1")
 	require.NoError(t, err)
 	require.Empty(t, clearedImg.Args)
 	require.Empty(t, clearedImg.Ports)
+	require.Equal(t, 0, clearedImg.Fork)
 }
