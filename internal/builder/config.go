@@ -10,15 +10,21 @@ import (
 
 	"github.com/AitorConS/jerboa/internal/image"
 	"github.com/AitorConS/jerboa/internal/imageconfig"
+	"github.com/AitorConS/jerboa/internal/naming"
 )
 
 const ConfigFileName = "unikernel.toml"
 
 type Config struct {
+	// From names a base image to build on top of (e.g. "jerboa/python:3.12").
+	// Files, program, args, env, user, cwd, fork, memory, cpus and ports are
+	// inherited from the base image unless overridden in this project.
+	From    string        `toml:"from"`
 	Build   BuildConfig   `toml:"build"`
 	Run     RunConfig     `toml:"run"`
 	Env     EnvConfig     `toml:"env"`
 	Program ProgramConfig `toml:"program"`
+	Copy    []CopyConfig  `toml:"copy"`
 	Stages  []StageConfig `toml:"stages"`
 	// Templates are the configuration files a run renders from its
 	// environment (see internal/imageconfig).
@@ -26,6 +32,21 @@ type Config struct {
 	// Init is how the image's database is initialized from the environment
 	// the first time a volume holds its data.
 	Init *InitConfig `toml:"init"`
+	// ArgsDefined, PortsDefined and ForkDefined report whether [program] args,
+	// [run] ports or [program] fork were explicitly present in unikernel.toml
+	// (even as [] or 0), so builds with `from` can distinguish "clear inherited
+	// values" from "omitted".
+	ArgsDefined  bool `toml:"-"`
+	PortsDefined bool `toml:"-"`
+	ForkDefined  bool `toml:"-"`
+}
+
+// CopyConfig is one [[copy]] entry in unikernel.toml: copies a project file
+// or directory (Src, relative to the project root) into the image at Dst
+// (an absolute guest path).
+type CopyConfig struct {
+	Src string `toml:"src"`
+	Dst string `toml:"dst"`
 }
 
 // InitConfig is [init].
@@ -233,6 +254,16 @@ func parseConfig(path string, data []byte) (*Config, error) {
 	if err := toml.Unmarshal(data, &cfg); err != nil {
 		return nil, fmt.Errorf("parse config %s: %w", path, err)
 	}
+	cfg.ArgsDefined = cfg.Program.Args != nil
+	cfg.PortsDefined = cfg.Run.Ports != nil
+	var presence struct {
+		Program struct {
+			Fork *int `toml:"fork"`
+		} `toml:"program"`
+	}
+	if err := toml.Unmarshal(data, &presence); err == nil {
+		cfg.ForkDefined = presence.Program.Fork != nil
+	}
 
 	if err := validateConfig(&cfg); err != nil {
 		return nil, fmt.Errorf("validate config %s: %w", path, err)
@@ -242,18 +273,28 @@ func parseConfig(path string, data []byte) (*Config, error) {
 }
 
 func validateConfig(cfg *Config) error {
+	if cfg.From != "" {
+		if err := validateFromRef(cfg.From); err != nil {
+			return fmt.Errorf("from: %w", err)
+		}
+	}
+
 	if cfg.Build.Lang != "" {
 		if _, err := ParseLang(cfg.Build.Lang); err != nil {
 			return fmt.Errorf("build.lang: %w", err)
 		}
 	}
 
-	// [program] is only meaningful for raw builds. The inverse (raw with no
-	// [program]) is allowed here: the build falls back to the Program/Args
-	// declared by the ops package's own package.manifest, and only errors at
-	// build time if no package provides one.
-	if !strings.EqualFold(cfg.Build.Lang, "raw") && cfg.Program.Path != "" {
-		return fmt.Errorf(`program: only valid when build.lang = "raw"`)
+	// [program] path is valid for raw builds and for images built on top of a
+	// base image (from), where the project may override the base's program.
+	if !strings.EqualFold(cfg.Build.Lang, "raw") && cfg.From == "" && cfg.Program.Path != "" {
+		return fmt.Errorf(`program: only valid when build.lang = "raw" or from is set`)
+	}
+
+	for i, c := range cfg.Copy {
+		if err := validateCopy(c); err != nil {
+			return fmt.Errorf("copy[%d]: %w", i, err)
+		}
 	}
 
 	if err := (image.Process{User: cfg.Program.User, Cwd: cfg.Program.Cwd, Fork: cfg.Program.Fork}).Validate(); err != nil {
@@ -298,6 +339,74 @@ func validateConfig(cfg *Config) error {
 		}
 	}
 
+	return nil
+}
+
+// validateFromRef accepts a local image name[:tag], a registry reference
+// (namespace/name[:tag][@sha256:...]), or a sha256:<hex> disk digest.
+func validateFromRef(ref string) error {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return fmt.Errorf("base image reference cannot be empty")
+	}
+	if strings.ContainsAny(ref, " \t\r\n\x00") {
+		return fmt.Errorf("invalid base image reference %q", ref)
+	}
+	if hexPart, ok := strings.CutPrefix(ref, "sha256:"); ok {
+		if len(hexPart) != 64 || strings.TrimLeft(hexPart, "0123456789abcdefABCDEF") != "" {
+			return fmt.Errorf("invalid base image digest %q", ref)
+		}
+		return nil
+	}
+	if strings.Contains(ref, "/") {
+		if _, err := naming.ParseImageReference(ref); err != nil {
+			return err
+		}
+		return nil
+	}
+	name, tag, hasTag := strings.Cut(ref, ":")
+	if hasTag && tag == "" {
+		return fmt.Errorf("invalid base image reference %q: empty tag", ref)
+	}
+	return naming.ValidateLocalImageName(name, tag)
+}
+
+// validateCopy checks that a [[copy]] entry's Src stays inside the project
+// (relative, no "..") and Dst is a clean absolute guest path (no "..").
+func validateCopy(c CopyConfig) error {
+	if strings.TrimSpace(c.Src) == "" {
+		return fmt.Errorf("src is required")
+	}
+	if strings.ContainsRune(c.Src, 0) {
+		return fmt.Errorf("src contains NUL byte")
+	}
+	if filepath.IsAbs(c.Src) || strings.HasPrefix(c.Src, "/") || strings.HasPrefix(c.Src, `\`) {
+		return fmt.Errorf("src must be relative to the project root, got %q", c.Src)
+	}
+	// Reject Windows drive-prefixed paths (e.g. C:foo) on every host.
+	if len(c.Src) >= 2 && c.Src[1] == ':' {
+		return fmt.Errorf("src must be relative to the project root, got %q", c.Src)
+	}
+	for _, part := range strings.Split(strings.ReplaceAll(c.Src, `\`, "/"), "/") {
+		if part == ".." {
+			return fmt.Errorf("src must not escape the project root, got %q", c.Src)
+		}
+	}
+	if strings.TrimSpace(c.Dst) == "" {
+		return fmt.Errorf("dst is required")
+	}
+	if strings.ContainsRune(c.Dst, 0) {
+		return fmt.Errorf("dst contains NUL byte")
+	}
+	dst := filepath.ToSlash(c.Dst)
+	if !strings.HasPrefix(dst, "/") {
+		return fmt.Errorf("dst must be an absolute path inside the image, got %q", c.Dst)
+	}
+	for _, part := range strings.Split(dst, "/") {
+		if part == ".." {
+			return fmt.Errorf("dst must not contain %q, got %q", "..", c.Dst)
+		}
+	}
 	return nil
 }
 

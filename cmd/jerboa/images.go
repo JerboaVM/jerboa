@@ -50,7 +50,7 @@ func newImagesCmd(endpoint *string, outputFmt *string) *cobra.Command {
 			return err
 		}
 		defer client.Close()
-		m, err := client.ImageGet(cmd.Context(), args[0])
+		m, err := client.ImageGetWithKernel(cmd.Context(), args[0])
 		if err != nil {
 			return err
 		}

@@ -44,6 +44,10 @@ type BuildConfig struct {
 	// UID/GID owners, symbolic links, hard links and case-sensitive names on
 	// Linux, macOS and Windows. Mutually exclusive with BaseDir.
 	BaseTar string
+	// BaseRef and BaseDigest record the parent image this build layered on top
+	// of (from / --from). When BaseDigest is non-empty, Manifest.Base is populated.
+	BaseRef    string
+	BaseDigest string
 	// ProgramPath, when non-empty, is the in-image guest path at which the
 	// program is placed and from which it is executed (e.g.
 	// "usr/local/postgresql/bin/postgres"). The program the image runs,
@@ -270,12 +274,20 @@ func (b *Builder) Build(ctx context.Context, cfg BuildConfig) (Manifest, error) 
 		return Manifest{}, fmt.Errorf("build: stat image: %w", err)
 	}
 
+	var base *BaseImage
+	if cfg.BaseDigest != "" {
+		base = &BaseImage{
+			Ref:        cfg.BaseRef,
+			DiskDigest: cfg.BaseDigest,
+		}
+	}
 	m := Manifest{
 		SchemaVersion: SchemaKernel,
 		Kernel:        KernelJerboa,
 		Architecture:  architecture,
 		Platform:      platform,
 		Packages:      cfg.Packages,
+		Base:          base,
 		Name:          cfg.Name,
 		Tag:           cfg.Tag,
 		Created:       created(cfg.Created),

@@ -48,6 +48,9 @@ func newBuildCmd(endpoint *string, verbose *bool) *cobra.Command {
 	var (
 		name        string
 		tag         string
+		fromFlag    string
+		verify      bool
+		identity    string
 		memory      string
 		cpus        int
 		port        int
@@ -177,6 +180,15 @@ project markers (go.mod, package.json, etc.).`,
 				fmt.Fprintln(cmd.ErrOrStderr(), describeBuildSandbox(cfg, sandbox))
 			}
 
+			// Effective base image: explicit --from flag > top-level `from` in unikernel.toml.
+			fromRef := fromFlag
+			if fromRef == "" && cfg != nil {
+				fromRef = cfg.From
+			}
+			if fromRef != "" && !info.IsDir() {
+				return fmt.Errorf("build: --from only applies when building from a directory")
+			}
+
 			// Effective package list: [build] pkgs from unikernel.toml first, then
 			// --pkg flags appended (deduplicated). Package source precedence:
 			// explicit --pkg-source flag > [build] pkg_source > "ops" default.
@@ -186,6 +198,9 @@ project markers (go.mod, package.json, etc.).`,
 					pkgSource = cfg.Build.PkgSource
 				}
 			}
+			if fromRef != "" && (len(pkgs) > 0 || cmd.Flags().Changed("pkg-source") || (cfg != nil && cfg.Build.PkgSource != "")) {
+				return fmt.Errorf("build: from and --pkg/--pkg-source cannot be combined; build on top of a base image with from instead")
+			}
 			if err := builder.ValidatePkgSource(pkgSource); err != nil {
 				return fmt.Errorf("build: --pkg-source: %w", err)
 			}
@@ -193,7 +208,17 @@ project markers (go.mod, package.json, etc.).`,
 			// The image's run defaults: [run] memory/cpus unless an explicit
 			// flag overrides them, checked before anything is resolved or built: the daemon
 			// refuses to run an image whose defaults it would not accept.
+			// When building on top of a base image (from), unset memory/cpus are
+			// sent empty/0 so the daemon inherits the base image's defaults.
 			runMemory, runCPUs := memory, cpus
+			if fromRef != "" {
+				if !cmd.Flags().Changed("memory") {
+					runMemory = ""
+				}
+				if !cmd.Flags().Changed("cpus") {
+					runCPUs = 0
+				}
+			}
 			if info.IsDir() && cfg != nil {
 				if !cmd.Flags().Changed("memory") && cfg.Run.Memory != "" {
 					runMemory = cfg.Run.Memory
@@ -208,6 +233,17 @@ project markers (go.mod, package.json, etc.).`,
 			// They are baked into the image manifest and inherited at run time
 			// (see jerboa run).
 			memory, cpus = runMemory, runCPUs
+
+			var baseInfo api.ImageManifestResult
+			if fromRef != "" {
+				sp.Start("Resolving base image " + fromRef)
+				baseInfo, err = resolveBaseImage(cmd, *endpoint, fromRef, platform, verify, identity)
+				if err != nil {
+					sp.Fail("Base image resolution failed")
+					return fmt.Errorf("build: %w", err)
+				}
+				sp.Done(fmt.Sprintf("Base image %s (%s)", fromRef, shortDigest(baseInfo.DiskDigest)))
+			}
 
 			var pkgFiles []pkg.File
 			if len(pkgs) > 0 {
@@ -269,7 +305,7 @@ project markers (go.mod, package.json, etc.).`,
 					var buildEntrypoint string
 					var driverEnv map[string]string
 					var cleanupBinary bool
-					binaryPath, programPath, buildEntrypoint, programArgs, driverEnv, cleanupBinary, err = buildSingle(cmd, srcPath, cfg, sandbox, lang, platform, &pkgFiles, pkgSource, pkgs, infoW, subW)
+					binaryPath, programPath, buildEntrypoint, programArgs, driverEnv, cleanupBinary, err = buildSingle(cmd, srcPath, cfg, sandbox, lang, platform, fromRef, &pkgFiles, pkgSource, pkgs, infoW, subW)
 					builtBinary = cleanupBinary
 					if cleanupBinary && binaryPath != "" {
 						defer func() { _ = os.Remove(binaryPath) }()
@@ -340,21 +376,25 @@ project markers (go.mod, package.json, etc.).`,
 
 			// Preflight: catch at build time what would otherwise be a cryptic
 			// boot failure inside the guest (dynamic binary without its loader,
-			// missing shared libraries, absent entrypoint script...).
-			if _, err := pkg.ValidateImage(binaryPath, programPath, pkgFiles, "linux/"+packageArchFor(cmd.Context())); err != nil {
-				return fmt.Errorf("build: %w", err)
-			}
-			if !noPreflight {
-				findings := preflight.CheckImagePlatform(binaryPath, pkgFiles, entrypoint, programPath, "linux/"+packageArchFor(cmd.Context()))
-				if len(findings) > 0 {
-					fmt.Fprintf(cmd.ErrOrStderr(), "Preflight found problems with the image contents:\n%s", preflight.Format(findings))
+			// missing shared libraries, absent entrypoint script...). When
+			// building on top of a base image, the daemon validates the merged
+			// base + overlay ELF closure directly.
+			if fromRef == "" {
+				if _, err := pkg.ValidateImage(binaryPath, programPath, pkgFiles, "linux/"+packageArchFor(cmd.Context())); err != nil {
+					return fmt.Errorf("build: %w", err)
 				}
-				if preflight.HasErrors(findings) {
-					return fmt.Errorf("build: preflight failed (the image would not boot); fix the findings above or rerun with --no-preflight to skip the check")
+				if !noPreflight {
+					findings := preflight.CheckImagePlatform(binaryPath, pkgFiles, entrypoint, programPath, "linux/"+packageArchFor(cmd.Context()))
+					if len(findings) > 0 {
+						fmt.Fprintf(cmd.ErrOrStderr(), "Preflight found problems with the image contents:\n%s", preflight.Format(findings))
+					}
+					if preflight.HasErrors(findings) {
+						return fmt.Errorf("build: preflight failed (the image would not boot); fix the findings above or rerun with --no-preflight to skip the check")
+					}
 				}
 			}
 
-			if sizeReportF != "" {
+			if sizeReportF != "" && binaryPath != "" {
 				report, err := buildSizeReport(binaryPath, programPath, pkgFiles)
 				if err != nil {
 					return fmt.Errorf("build: %w", err)
@@ -373,10 +413,19 @@ project markers (go.mod, package.json, etc.).`,
 			if info.IsDir() {
 				sourceDir = srcPath
 			}
+			var sbomBase *sbom.BaseImage
+			sbomProgramPath := programPath
+			if fromRef != "" {
+				sbomBase = &sbom.BaseImage{Ref: fromRef, DiskDigest: baseInfo.DiskDigest}
+				if sbomProgramPath == "" && binaryPath == "" {
+					sbomProgramPath = baseInfo.Program
+				}
+			}
 			bom, err := sbom.Generate(sbom.Input{
 				Platform:    "linux/" + packageArchFor(cmd.Context()),
 				Program:     binaryPath,
-				ProgramPath: programPath,
+				ProgramPath: sbomProgramPath,
+				Base:        sbomBase,
 				Files:       pkgFiles,
 				Packages:    pkgRefs,
 				SourceDir:   sourceDir,
@@ -413,44 +462,55 @@ project markers (go.mod, package.json, etc.).`,
 				return err
 			}
 
-			program := pkg.File{HostPath: binaryPath}
-			if builtBinary {
-				// What the build produced, as it is now: the context streams
-				// it only if it is still this file.
-				walked, err := os.Lstat(binaryPath)
-				if err != nil {
-					sp.Fail("Image assembly failed")
-					return fmt.Errorf("build: %w", err)
+			var program pkg.File
+			contextProgram := ""
+			if binaryPath != "" {
+				program = pkg.File{HostPath: binaryPath}
+				contextProgram = buildProgramPath
+				if builtBinary {
+					// What the build produced, as it is now: the context streams
+					// it only if it is still this file.
+					walked, err := os.Lstat(binaryPath)
+					if err != nil {
+						sp.Fail("Image assembly failed")
+						return fmt.Errorf("build: %w", err)
+					}
+					if !walked.Mode().IsRegular() {
+						sp.Fail("Image assembly failed")
+						return fmt.Errorf("build: the build output %s is not a regular file: did a build step replace it?", binaryPath)
+					}
+					program.Walked = walked
 				}
-				if !walked.Mode().IsRegular() {
-					sp.Fail("Image assembly failed")
-					return fmt.Errorf("build: the build output %s is not a regular file: did a build step replace it?", binaryPath)
-				}
-				program.Walked = walked
 			}
 			pr := buildContextReader(program, programPath, pkgFiles)
 			defer func() { _ = pr.Close() }()
 			res, err := client.ImageBuild(cmd.Context(), api.BuildParams{
-				Name:     name,
-				Platform: "linux/" + packageArchFor(cmd.Context()), Packages: pkgRefs,
-				Tag:         tag,
-				Program:     buildProgramPath,
-				ProgramPath: programPath,
-				Memory:      memory,
-				CPUs:        cpus,
-				Entrypoint:  entrypoint,
-				Args:        programArgs,
-				Env:         pkgEnv,
-				User:        programCfg.User,
-				Cwd:         programCfg.Cwd,
-				Fork:        programCfg.Fork,
-				Templates:   templates,
-				Port:        port,
-				Ports:       runPorts,
-				DiskSize:    diskSize,
-				Kernel:      image.KernelJerboa,
-				Created:     sourceDateEpoch(),
-				SBOM:        bom,
+				Name:          name,
+				Platform:      "linux/" + packageArchFor(cmd.Context()),
+				Packages:      pkgRefs,
+				Tag:           tag,
+				BaseImage:     baseInfo.DiskDigest,
+				BaseRef:       fromRef,
+				Program:       contextProgram,
+				ProgramPath:   programPath,
+				Memory:        memory,
+				CPUs:          cpus,
+				Entrypoint:    entrypoint,
+				Args:          programArgs,
+				ArgsOverride:  cfg != nil && cfg.ArgsDefined,
+				Env:           pkgEnv,
+				User:          programCfg.User,
+				Cwd:           programCfg.Cwd,
+				Fork:          programCfg.Fork,
+				ForkOverride:  cfg != nil && cfg.ForkDefined,
+				Templates:     templates,
+				Port:          port,
+				Ports:         runPorts,
+				PortsOverride: cfg != nil && cfg.PortsDefined,
+				DiskSize:      diskSize,
+				Kernel:        image.KernelJerboa,
+				Created:       sourceDateEpoch(),
+				SBOM:          bom,
 			}, pr)
 			if err != nil {
 				sp.Fail("Image assembly failed")
@@ -490,6 +550,9 @@ project markers (go.mod, package.json, etc.).`,
 	}
 	cmd.Flags().StringVar(&name, "name", "", "image name (default: binary filename)")
 	cmd.Flags().StringVar(&tag, "tag", "latest", "image tag")
+	cmd.Flags().StringVar(&fromFlag, "from", "", "base image to build on top of (overrides from in unikernel.toml)")
+	cmd.Flags().BoolVar(&verify, "verify", false, "require a valid signature when pulling the base image")
+	cmd.Flags().StringVar(&identity, "identity", "", "require a base image signature from this publisher identity")
 	cmd.Flags().StringVar(&memory, "memory", "256M", "default VM memory")
 	cmd.Flags().IntVar(&cpus, "cpus", 1, "default VM CPU count")
 	cmd.Flags().StringArrayVar(&pkgs, "pkg", nil, "include package in image (e.g. postgresql:18.7 with --pkg-source jerboa, node:20) (repeatable; appended to [build] pkgs from unikernel.toml)")
@@ -553,7 +616,7 @@ func runBuildCommand(ctx context.Context, sb builder.Sandbox, network bool, dir,
 // cleanupBinary is true only when binaryPath is a temporary build artifact the
 // caller owns and must delete; it is false when binaryPath points into the
 // package store (raw/interpreted runtimes), which must never be removed.
-func buildSingle(cmd *cobra.Command, srcPath string, cfg *builder.Config, sandbox builder.Sandbox, langFlag string, platformFlag string, pkgFiles *[]pkg.File, pkgSource string, userPkgs []string, infoW io.Writer, subW io.Writer) (string, string, string, []string, map[string]string, bool, error) {
+func buildSingle(cmd *cobra.Command, srcPath string, cfg *builder.Config, sandbox builder.Sandbox, langFlag string, platformFlag string, fromRef string, pkgFiles *[]pkg.File, pkgSource string, userPkgs []string, infoW io.Writer, subW io.Writer) (string, string, string, []string, map[string]string, bool, error) {
 	var langHint builder.Lang
 	var err error
 	switch {
@@ -577,7 +640,14 @@ func buildSingle(cmd *cobra.Command, srcPath string, cfg *builder.Config, sandbo
 
 	detected, err := builder.DetectLanguage(srcPath, langHint)
 	if err != nil {
-		return "", "", "", nil, nil, false, fmt.Errorf("build: %w", err)
+		// When building on top of a base image (from) without a language
+		// marker (e.g. only [[copy]], [env] or [program] overrides), treat it
+		// as a raw layer on top of the base image.
+		if fromRef != "" && langHint == builder.LangUnknown {
+			detected = builder.LangRaw
+		} else {
+			return "", "", "", nil, nil, false, fmt.Errorf("build: %w", err)
+		}
 	}
 	driver, err := builder.GetDriver(detected)
 	if err != nil {
@@ -616,6 +686,16 @@ func buildSingle(cmd *cobra.Command, srcPath string, cfg *builder.Config, sandbo
 		}
 	}
 
+	// Collect [[copy]] files after [build] run so build commands can generate
+	// artifacts that [[copy]] places into the image.
+	if cfg != nil && len(cfg.Copy) > 0 {
+		copyFiles, err := collectCopyFiles(srcPath, cfg.Copy)
+		if err != nil {
+			return "", "", "", nil, nil, false, fmt.Errorf("build: %w", err)
+		}
+		*pkgFiles = append(*pkgFiles, copyFiles...)
+	}
+
 	result, err := driver.Build(cmd.Context(), srcPath, builder.Options{
 		Entrypoint:     cfgEntrypoint,
 		BuildArgs:      buildArgs,
@@ -638,7 +718,8 @@ func buildSingle(cmd *cobra.Command, srcPath string, cfg *builder.Config, sandbo
 		var programArgs []string
 		env := make(map[string]string)
 
-		if detected == builder.LangRaw {
+		switch {
+		case detected == builder.LangRaw:
 			var prog opsProgram
 			fromOps := false
 			if cfg != nil {
@@ -648,24 +729,38 @@ func buildSingle(cmd *cobra.Command, srcPath string, cfg *builder.Config, sandbo
 			// No [program] in unikernel.toml: fall back to the Program/Args the
 			// ops package itself declares in its package.manifest, so e.g.
 			// `jerboa build . --lang raw --pkg eyberg/mysql` works with zero config.
-			if prog.Path == "" && pkgSource == "ops" && len(userPkgs) > 0 {
+			if prog.Path == "" && fromRef == "" && pkgSource == "ops" && len(userPkgs) > 0 {
 				prog = loadOpsProgramDefaults(userPkgs, packageArchFor(cmd.Context()))
 				fromOps = prog.Path != ""
 			}
-			if prog.Path == "" {
+			if prog.Path == "" && fromRef == "" {
 				return "", "", "", nil, nil, false, fmt.Errorf(
-					"build: raw build needs a program: add [program] path = \"...\" to %s, or use an ops --pkg whose package.manifest declares one",
+					"build: raw build needs a program: add [program] path = \"...\" to %s, or build on top of a base image with from",
 					builder.ConfigFileName)
 			}
-			runtimeBinary, programPath, err = opsProgramFile(*pkgFiles, prog)
-			if err != nil {
-				return "", "", "", nil, nil, false, fmt.Errorf("build: %w", err)
-			}
-			if fromOps {
-				fmt.Fprintf(infoW, "using program from ops package manifest: /%s %s\n", strings.TrimPrefix(programPath, "/"), strings.Join(prog.Args, " "))
+			if prog.Path != "" {
+				runtimeBinary, programPath, err = opsProgramFile(*pkgFiles, prog)
+				if err != nil {
+					if fromRef != "" {
+						// Program lives in the base image (e.g. /usr/bin/ruby).
+						runtimeBinary = ""
+						programPath = strings.TrimPrefix(filepath.ToSlash(prog.Path), "/")
+					} else {
+						return "", "", "", nil, nil, false, fmt.Errorf("build: %w", err)
+					}
+				}
+				if fromOps {
+					fmt.Fprintf(infoW, "using program from ops package manifest: /%s %s\n", strings.TrimPrefix(programPath, "/"), strings.Join(prog.Args, " "))
+				}
 			}
 			programArgs = prog.Args
-		} else {
+		case fromRef != "":
+			// Interpreted build on top of a base image: the runtime binary
+			// comes from the base image; only the project files and entrypoint
+			// are layered on top.
+			runtimeBinary = ""
+			programPath = ""
+		default:
 			autoPkgs := filterCoveredAutoPkgs(result.Packages, userPkgs)
 			resolvedPkgs, err := resolveAutoPackages(cmd.Context(), autoPkgs, pkgSource)
 			if err != nil {
@@ -688,14 +783,24 @@ func buildSingle(cmd *cobra.Command, srcPath string, cfg *builder.Config, sandbo
 			}
 		}
 
-		srcFiles, err := sourceFiles(result.SourceDir, detected, include)
-		if err != nil {
-			return "", "", "", nil, nil, false, fmt.Errorf("build: collect source files: %w", err)
+		// When building a raw image that explicitly declares [[copy]] and no
+		// [build] include list, only the [[copy]] entries are packaged (so
+		// config-only layers and raw official images do not pull in README.md
+		// or unikernel.toml).
+		collectAllSources := true
+		if detected == builder.LangRaw && cfg != nil && len(cfg.Copy) > 0 && len(cfg.Build.Include) == 0 {
+			collectAllSources = false
 		}
-		if ep := strings.TrimPrefix(path.Clean("/"+filepath.ToSlash(result.Entrypoint)), "/"); result.Entrypoint != "" && !include.Match(ep) {
-			return "", "", "", nil, nil, false, fmt.Errorf("build: [build] include does not match the entrypoint %q; add it to the allowlist", ep)
+		if collectAllSources {
+			srcFiles, err := sourceFiles(result.SourceDir, detected, include)
+			if err != nil {
+				return "", "", "", nil, nil, false, fmt.Errorf("build: collect source files: %w", err)
+			}
+			if ep := strings.TrimPrefix(path.Clean("/"+filepath.ToSlash(result.Entrypoint)), "/"); result.Entrypoint != "" && !include.Match(ep) {
+				return "", "", "", nil, nil, false, fmt.Errorf("build: [build] include does not match the entrypoint %q; add it to the allowlist", ep)
+			}
+			*pkgFiles = append(*pkgFiles, srcFiles...)
 		}
-		*pkgFiles = append(*pkgFiles, srcFiles...)
 
 		for k, v := range result.Env {
 			env[k] = v

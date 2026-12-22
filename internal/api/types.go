@@ -286,6 +286,9 @@ type DaemonInfo struct {
 	// Daemon.Shutdown with ShutdownParams.KeepVMs leaves them running for
 	// the next daemon. A daemon without it ends its VMs when it exits.
 	KeepVMs bool
+	// BaseImage is true when Image.Build accepts BuildParams.BaseImage to
+	// layer a build on top of a stored base image (from / --from).
+	BaseImage bool
 }
 
 // ProtoVersion is the wire protocol version this build speaks. Client and daemon
@@ -391,19 +394,29 @@ type BuildParams struct {
 	Packages []pkg.Reference `json:"packages,omitempty"`
 	Name     string          `json:"name"`
 	Tag      string          `json:"tag,omitempty"`
+	// BaseImage is the disk digest ("sha256:<hex>") of a base image already in
+	// the daemon's store to layer this build on top of (from / --from).
+	BaseImage string `json:"base_image,omitempty"`
+	// BaseRef is the human-readable reference of BaseImage (e.g.
+	// "jerboa/python:3.12"), recorded in the built manifest for provenance.
+	BaseRef string `json:"base_ref,omitempty"`
 	// Program is the guest path (within the context tar) of the main ELF
 	// binary. All other tar entries are treated as additional image files.
-	Program string `json:"program"`
+	// Empty when BaseImage is set and the program is inherited from the base.
+	Program string `json:"program,omitempty"`
 	// ProgramPath, when set, is the in-image guest path at which the program is
 	// placed and executed (e.g. "usr/local/postgresql/bin/postgres"). Empty runs
 	// the program flat at /program. Used by lang="raw" builds so binaries
 	// resolve their installation prefix and $ORIGIN-relative libraries.
-	ProgramPath string            `json:"program_path,omitempty"`
-	Memory      string            `json:"memory,omitempty"`
-	CPUs        int               `json:"cpus,omitempty"`
-	Entrypoint  string            `json:"entrypoint,omitempty"`
-	Args        []string          `json:"args,omitempty"`
-	Env         map[string]string `json:"env,omitempty"`
+	ProgramPath string   `json:"program_path,omitempty"`
+	Memory      string   `json:"memory,omitempty"`
+	CPUs        int      `json:"cpus,omitempty"`
+	Entrypoint  string   `json:"entrypoint,omitempty"`
+	Args        []string `json:"args,omitempty"`
+	// ArgsOverride tells the daemon to replace the base image's args with Args
+	// even when Args is empty.
+	ArgsOverride bool              `json:"args_override,omitempty"`
+	Env          map[string]string `json:"env,omitempty"`
 	// User ("UID:GID"), Cwd and Fork are [program] user, cwd and fork: who
 	// the program runs as, where it starts and the most processes it may
 	// have at once (the kernel's fork capability; 0 is none). A daemon
@@ -411,6 +424,9 @@ type BuildParams struct {
 	User string `json:"user,omitempty"`
 	Cwd  string `json:"cwd,omitempty"`
 	Fork int    `json:"fork,omitempty"`
+	// ForkOverride tells the daemon to replace the base image's fork limit
+	// with Fork even when Fork is 0 (disabling fork).
+	ForkOverride bool `json:"fork_override,omitempty"`
 	// Templates are the configuration files a run renders from its
 	// environment ([templates] in unikernel.toml). A daemon that predates
 	// them ignores them: the CLI asks first (DaemonInfo.Templates).
@@ -419,6 +435,9 @@ type BuildParams struct {
 	// Ports holds default host:guest port-publish specs (from [run] ports in
 	// unikernel.toml), baked into the image manifest for run-time inheritance.
 	Ports []string `json:"ports,omitempty"`
+	// PortsOverride tells the daemon to replace the base image's ports with
+	// Ports even when Ports is empty.
+	PortsOverride bool `json:"ports_override,omitempty"`
 	// DiskSize sets the minimum image size passed to mkfs (e.g. "512M", "1G").
 	// Use when the default content-based size leaves insufficient free space
 	// for runtime writes (e.g. database temp tablespaces, log files).
@@ -464,14 +483,21 @@ type VolumeSeedResult struct {
 	SizeBytes int64  `json:"size_bytes"`
 }
 
+// BaseImageResult describes the parent image an image was built on top of.
+type BaseImageResult struct {
+	Ref        string `json:"ref,omitempty"`
+	DiskDigest string `json:"disk_digest"`
+}
+
 // ImageManifestResult is the wire representation of a built image manifest.
 type ImageManifestResult struct {
-	Architecture string          `json:"architecture,omitempty"`
-	Platform     string          `json:"platform,omitempty"`
-	Packages     []pkg.Reference `json:"packages,omitempty"`
-	Name         string          `json:"name"`
-	Tag          string          `json:"tag"`
-	DiskDigest   string          `json:"disk_digest"`
+	Architecture string           `json:"architecture,omitempty"`
+	Platform     string           `json:"platform,omitempty"`
+	Packages     []pkg.Reference  `json:"packages,omitempty"`
+	Base         *BaseImageResult `json:"base,omitempty"`
+	Name         string           `json:"name"`
+	Tag          string           `json:"tag"`
+	DiskDigest   string           `json:"disk_digest"`
 	// DiskSize is the length of the disk the VM sees, which includes free
 	// room for the guest to write into.
 	DiskSize int64 `json:"disk_size"`
@@ -481,6 +507,18 @@ type ImageManifestResult struct {
 	StoredSize int64  `json:"stored_size,omitempty"`
 	Created    string `json:"created"`
 	Layout     string `json:"layout,omitempty"`
+	// Run defaults baked into the manifest.
+	Memory  string   `json:"memory,omitempty"`
+	CPUs    int      `json:"cpus,omitempty"`
+	Ports   []string `json:"ports,omitempty"`
+	MinDisk int64    `json:"min_disk_size,omitempty"`
+	// In-disk kernel manifest fields (populated on Image.Get when burrow is available).
+	Program string   `json:"program,omitempty"`
+	Args    []string `json:"args,omitempty"`
+	Env     []string `json:"env,omitempty"`
+	Cwd     string   `json:"cwd,omitempty"`
+	User    string   `json:"user,omitempty"`
+	Fork    int      `json:"fork,omitempty"`
 	// Kernel is the kernel the image is for: "jerboa"; "" from a daemon
 	// that built it for the C kernel.
 	Kernel string `json:"kernel,omitempty"`

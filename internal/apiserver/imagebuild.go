@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -177,25 +178,182 @@ func (s *Server) handleImageList() (any, *api.RPCError) {
 	return out, nil
 }
 
-// handleImageGet returns the manifest for a single reference.
-func (s *Server) handleImageGet(params json.RawMessage) (any, *api.RPCError) {
+const imagePinsDirName = ".jerboa-pins"
+
+// imagePinsRoot returns the daemon-owned directory inside the image store used
+// for temporary disk pins. Because it lives on the same filesystem as the
+// stored disks, os.Link succeeds without copying and a single RemoveAll on
+// daemon startup reclaims anything left behind by a killed daemon.
+func (s *Server) imagePinsRoot() string {
+	if s.imgStore == nil || s.imgStore.Root() == "" {
+		return ""
+	}
+	return filepath.Join(s.imgStore.Root(), imagePinsDirName)
+}
+
+// sweepImagePins removes any leftover disk-pin directories left behind if a
+// previous daemon was killed mid-build or mid-inspect.
+func (s *Server) sweepImagePins() {
+	root := s.imagePinsRoot()
+	if root == "" {
+		return
+	}
+	if err := os.RemoveAll(root); err != nil && !errors.Is(err, os.ErrNotExist) {
+		slog.Warn("sweep image pins", "path", root, "err", err)
+	}
+}
+
+// diskPin holds either a completed hard-link pin or an open file handle to the
+// source disk so the slow copy fallback (when hard links are unsupported) can
+// run after resourceMu is released without racing against Image.Remove.
+type diskPin struct {
+	dir  string
+	path string
+	src  *os.File
+}
+
+// startPinImageDisk pins diskPath while the caller holds resourceMu. On
+// filesystems supporting hard links it creates the link immediately; otherwise
+// it opens diskPath (pinning the inode/handle) so finish() can copy the bytes
+// after resourceMu is released.
+func startPinImageDisk(pinRoot, diskPath string) (*diskPin, error) {
+	return startPinImageDiskWithLink(pinRoot, diskPath, os.Link)
+}
+
+func startPinImageDiskWithLink(pinRoot, diskPath string, linkFn func(string, string) error) (*diskPin, error) {
+	baseDir := pinRoot
+	if baseDir == "" {
+		baseDir = filepath.Dir(diskPath)
+	} else if err := os.MkdirAll(baseDir, 0o700); err != nil {
+		baseDir = filepath.Dir(diskPath)
+	}
+	dir, err := os.MkdirTemp(baseDir, "pin-*")
+	if err != nil {
+		return nil, fmt.Errorf("pin image disk: %w", err)
+	}
+	pinned := filepath.Join(dir, filepath.Base(diskPath))
+	if err := linkFn(diskPath, pinned); err == nil {
+		return &diskPin{dir: dir, path: pinned}, nil
+	}
+	src, err := os.Open(diskPath) //nolint:gosec // controlled image store path
+	if err != nil {
+		_ = os.RemoveAll(dir)
+		return nil, fmt.Errorf("pin image disk: %w", err)
+	}
+	return &diskPin{dir: dir, path: pinned, src: src}, nil
+}
+
+// finish completes any pending copy fallback outside resourceMu and returns the
+// pinned disk path plus a cleanup function.
+func (p *diskPin) finish() (string, func(), error) {
+	cleanup := func() { _ = os.RemoveAll(p.dir) }
+	if p.src == nil {
+		return p.path, cleanup, nil
+	}
+	src := p.src
+	p.src = nil
+	dst, err := os.Create(p.path) //nolint:gosec // controlled temp path
+	if err != nil {
+		_ = src.Close()
+		cleanup()
+		return "", nil, fmt.Errorf("pin image disk: %w", err)
+	}
+	_, copyErr := io.Copy(dst, src)
+	closeSrcErr := src.Close()
+	closeDstErr := dst.Close()
+	if copyErr != nil {
+		cleanup()
+		return "", nil, fmt.Errorf("pin image disk: %w", copyErr)
+	}
+	if closeDstErr != nil {
+		cleanup()
+		return "", nil, fmt.Errorf("pin image disk: %w", closeDstErr)
+	}
+	if closeSrcErr != nil {
+		cleanup()
+		return "", nil, fmt.Errorf("pin image disk: %w", closeSrcErr)
+	}
+	return p.path, cleanup, nil
+}
+
+// validateBaseRef bounds and validates the human-readable base_ref supplied by
+// a build client before it is stored in Manifest.Base.Ref and the image SBOM.
+func validateBaseRef(ref string) error {
+	if ref == "" {
+		return nil
+	}
+	if len(ref) > 256 {
+		return fmt.Errorf("base_ref exceeds 256 bytes")
+	}
+	if strings.TrimSpace(ref) != ref {
+		return fmt.Errorf("base_ref %q must not have leading or trailing whitespace", ref)
+	}
+	for _, r := range ref {
+		if r < 0x20 || r == 0x7f || r == ' ' || r == '\t' || r == '"' || r == '\'' || r == '\\' {
+			return fmt.Errorf("base_ref %q contains invalid character %q", ref, r)
+		}
+	}
+	return nil
+}
+
+// handleImageGet returns the manifest for a single reference. The in-image
+// kernel manifest (program, args, env, user, cwd, fork) is only read via burrow
+// when include_kernel is true, keeping hot paths like run and sign lock- and
+// subprocess-free.
+func (s *Server) handleImageGet(ctx context.Context, params json.RawMessage) (any, *api.RPCError) {
 	if s.imgStore == nil {
 		return nil, &api.RPCError{Code: -32601, Message: "method not found: Image.Get (image store disabled)"}
 	}
 	var p struct {
-		Ref string `json:"ref"`
+		Ref           string `json:"ref"`
+		IncludeKernel bool   `json:"include_kernel,omitempty"`
 	}
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, &api.RPCError{Code: -32602, Message: "invalid params: " + err.Error()}
 	}
-	m, _, err := s.imgStore.Get(p.Ref)
-	if errors.Is(err, image.ErrNotFound) {
+	var (
+		m   image.Manifest
+		pin *diskPin
+		err error
+	)
+	func() {
+		s.resourceMu.Lock()
+		defer s.resourceMu.Unlock()
+		var diskPath string
+		m, diskPath, err = s.imgStore.Get(p.Ref)
+		if err != nil || !p.IncludeKernel || s.burrow == nil || diskPath == "" {
+			return
+		}
+		pin, err = startPinImageDisk(s.imagePinsRoot(), diskPath)
+	}()
+	if errors.Is(err, image.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
 		return nil, &api.RPCError{Code: api.CodeNotFound, Message: err.Error()}
 	}
 	if err != nil {
 		return nil, &api.RPCError{Code: -32000, Message: err.Error()}
 	}
-	return s.imageManifestResult(m), nil
+	res := s.imageManifestResult(m)
+	if pin != nil {
+		pinnedDisk, unpin, perr := pin.finish()
+		if perr != nil {
+			return nil, &api.RPCError{Code: -32000, Message: perr.Error()}
+		}
+		defer unpin()
+		kctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		km, kerr := image.ReadKernelManifest(kctx, s.burrow, pinnedDisk)
+		if kerr != nil {
+			return nil, &api.RPCError{Code: -32000, Message: fmt.Sprintf("read kernel manifest: %v", kerr)}
+		}
+		proc := km.Process()
+		res.Program = km.Program
+		res.Args = km.Args
+		res.Env = km.Env
+		res.Cwd = proc.Cwd
+		res.User = proc.User
+		res.Fork = proc.Fork
+	}
+	return res, nil
 }
 
 // handleImageRemove deletes a name:tag (or sha) reference from the store.
@@ -262,15 +420,27 @@ func (s *Server) handleImageRemove(params json.RawMessage) (any, *api.RPCError) 
 
 // imageManifestResult converts a stored manifest to its wire representation.
 func (s *Server) imageManifestResult(m image.Manifest) api.ImageManifestResult {
+	var base *api.BaseImageResult
+	if m.Base != nil {
+		base = &api.BaseImageResult{
+			Ref:        m.Base.Ref,
+			DiskDigest: m.Base.DiskDigest,
+		}
+	}
 	return api.ImageManifestResult{
 		StoredSize:   s.imageStoredSize(m.DiskDigest),
 		Name:         m.Name,
 		Architecture: m.Architecture, Platform: m.Platform, Packages: m.Packages,
+		Base:       base,
 		Tag:        m.Tag,
 		DiskDigest: m.DiskDigest,
 		DiskSize:   m.DiskSize,
 		Created:    m.Created.UTC().Format("2006-01-02T15:04:05Z07:00"),
 		Layout:     m.Layout,
+		Memory:     m.Config.Memory,
+		CPUs:       m.Config.CPUs,
+		Ports:      m.Config.Ports,
+		MinDisk:    m.Config.MinDiskSize,
 		Kernel:     m.Kernel,
 		Recipe:     m.Recipe,
 	}
@@ -341,20 +511,192 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 		return
 	}
 
-	binaryPath, pkgFiles, err := splitProgram(files, p.Program)
-	if err != nil {
-		// extractBuildContext stops at the tar's EOF, leaving the frame
-		// terminator unread; drain it so the client's stream close does not race
-		// the connection closing (broken pipe) before it reads this error.
-		<-drained
-		s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: err.Error()})
-		return
-	}
+	var (
+		binaryPath string
+		pkgFiles   []pkg.File
+		baseDir    string
+		baseTar    string
+		baseDigest string
+		baseRef    string
+	)
+	programPath := p.ProgramPath
+	entrypoint := p.Entrypoint
+	args := p.Args
+	env := p.Env
+	user := p.User
+	cwd := p.Cwd
+	fork := p.Fork
+	memory := p.Memory
+	cpus := p.CPUs
+	ports := p.Ports
+	diskSize := p.DiskSize
+	platform := p.Platform
 
-	if _, err := pkg.ValidateImage(binaryPath, p.ProgramPath, pkgFiles, p.Platform); err != nil {
-		<-drained
-		s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: err.Error()})
-		return
+	if p.BaseImage != "" {
+		if !strings.HasPrefix(p.BaseImage, "sha256:") {
+			<-drained
+			s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: fmt.Sprintf("base_image must be a sha256 digest, got %q", p.BaseImage)})
+			return
+		}
+		if err := validateBaseRef(p.BaseRef); err != nil {
+			<-drained
+			s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: err.Error()})
+			return
+		}
+		// Hold resourceMu only for the store lookup and hard-link pin so slow
+		// burrow exports do not block unrelated VM start/stop/remove calls.
+		var (
+			baseManifest image.Manifest
+			basePin      *diskPin
+			baseKM       image.KernelManifest
+			baseCleanup  func() error
+		)
+		baseCode, baseErr := func() (int, error) {
+			s.resourceMu.Lock()
+			defer s.resourceMu.Unlock()
+			var baseDisk string
+			var err error
+			baseManifest, baseDisk, err = s.imgStore.Get(p.BaseImage)
+			if err != nil {
+				return -32000, fmt.Errorf("base image %s: %w", p.BaseImage, err)
+			}
+			if platform != "" && baseManifest.Platform != "" && platform != baseManifest.Platform {
+				return -32602, fmt.Errorf("base image platform %s conflicts with requested %s", baseManifest.Platform, platform)
+			}
+			if platform == "" {
+				platform = baseManifest.Platform
+			}
+			basePin, err = startPinImageDisk(s.imagePinsRoot(), baseDisk)
+			if err != nil {
+				return -32000, fmt.Errorf("pin base image %s: %w", p.BaseImage, err)
+			}
+			return 0, nil
+		}()
+		if baseErr != nil {
+			<-drained
+			s.writeError(conn, reqID, &api.RPCError{Code: baseCode, Message: baseErr.Error()})
+			return
+		}
+		pinnedBase, unpinBase, err := basePin.finish()
+		if err != nil {
+			<-drained
+			s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: fmt.Sprintf("pin base image %s: %v", p.BaseImage, err)})
+			return
+		}
+		defer unpinBase()
+		if image.BurrowSupportsTar(ctx, s.burrow) {
+			ex, err := image.ExportTemp(ctx, s.burrow, pinnedBase)
+			if err != nil {
+				<-drained
+				s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: fmt.Sprintf("export base image: %v", err)})
+				return
+			}
+			baseTar = ex.TarPath
+			baseKM = ex.KernelManifest
+			baseCleanup = ex.Close
+		} else {
+			ex, err := image.ExtractTemp(ctx, s.burrow, pinnedBase)
+			if err != nil {
+				<-drained
+				s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: fmt.Sprintf("extract base image: %v", err)})
+				return
+			}
+			baseDir = ex.Dir
+			baseKM = ex.KernelManifest
+			baseCleanup = ex.Close
+		}
+		defer func() { _ = baseCleanup() }()
+		baseDigest = baseManifest.DiskDigest
+		baseRef = p.BaseRef
+
+		if p.Program != "" {
+			binaryPath, pkgFiles, err = splitProgram(files, p.Program)
+			if err != nil {
+				<-drained
+				s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: err.Error()})
+				return
+			}
+			valProg := programPath
+			if valProg == "" {
+				valProg = baseKM.Program
+			}
+			if baseTar != "" {
+				if _, err := pkg.ValidateImageWithBaseTar(binaryPath, valProg, baseTar, true, pkgFiles, platform); err != nil {
+					<-drained
+					s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: err.Error()})
+					return
+				}
+			} else if _, err := pkg.ValidateImageWithBase(binaryPath, valProg, baseDir, true, pkgFiles, platform); err != nil {
+				<-drained
+				s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: err.Error()})
+				return
+			}
+		} else {
+			pkgFiles = files
+		}
+		if programPath == "" && binaryPath == "" {
+			programPath = baseKM.Program
+		}
+		if programPath == "" && binaryPath == "" {
+			<-drained
+			s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: "build: base image has no program and build provided none"})
+			return
+		}
+		if entrypoint == "" && len(args) == 0 && !p.ArgsOverride {
+			args = baseKM.Args
+		}
+		baseEnv, err := baseKM.EnvMap()
+		if err != nil {
+			<-drained
+			s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: fmt.Sprintf("base image env: %v", err)})
+			return
+		}
+		mergedEnv := make(map[string]string, len(baseEnv)+len(env))
+		for k, v := range baseEnv {
+			mergedEnv[k] = v
+		}
+		for k, v := range env {
+			mergedEnv[k] = v
+		}
+		env = mergedEnv
+		baseProc := baseKM.Process()
+		if user == "" {
+			user = baseProc.User
+		}
+		if cwd == "" {
+			cwd = baseProc.Cwd
+		}
+		if fork == 0 && !p.ForkOverride {
+			fork = baseProc.Fork
+		}
+		if memory == "" {
+			memory = baseManifest.Config.Memory
+		}
+		if cpus == 0 {
+			cpus = baseManifest.Config.CPUs
+		}
+		if len(ports) == 0 && !p.PortsOverride {
+			ports = baseManifest.Config.Ports
+		}
+		if diskSize == "" && baseManifest.Config.MinDiskSize > 0 {
+			diskSize = strconv.FormatInt(baseManifest.Config.MinDiskSize, 10)
+		}
+	} else {
+		binaryPath, pkgFiles, err = splitProgram(files, p.Program)
+		if err != nil {
+			// extractBuildContext stops at the tar's EOF, leaving the frame
+			// terminator unread; drain it so the client's stream close does not race
+			// the connection closing (broken pipe) before it reads this error.
+			<-drained
+			s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: err.Error()})
+			return
+		}
+
+		if _, err := pkg.ValidateImage(binaryPath, programPath, pkgFiles, platform); err != nil {
+			<-drained
+			s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: err.Error()})
+			return
+		}
 	}
 	if len(p.SBOM) > 0 {
 		if err := sbom.Check(p.SBOM); err != nil {
@@ -378,23 +720,28 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 	}
 	var warnings []string
 	m, err := builder.Build(ctx, image.BuildConfig{
-		Name:     p.Name,
-		Platform: p.Platform, Packages: p.Packages,
+		Name:        p.Name,
+		Platform:    platform,
+		Packages:    p.Packages,
 		Tag:         p.Tag,
 		BinaryPath:  binaryPath,
-		ProgramPath: p.ProgramPath,
+		BaseDir:     baseDir,
+		BaseTar:     baseTar,
+		BaseRef:     baseRef,
+		BaseDigest:  baseDigest,
+		ProgramPath: programPath,
 		BurrowRun:   s.burrow,
-		Memory:      p.Memory,
-		CPUs:        p.CPUs,
+		Memory:      memory,
+		CPUs:        cpus,
 		PkgFiles:    pkgFiles,
-		Entrypoint:  p.Entrypoint,
-		Args:        p.Args,
-		Env:         p.Env,
-		Process:     image.Process{User: p.User, Cwd: p.Cwd, Fork: p.Fork},
+		Entrypoint:  entrypoint,
+		Args:        args,
+		Env:         env,
+		Process:     image.Process{User: user, Cwd: cwd, Fork: fork},
 		Templates:   p.Templates,
 		Port:        p.Port,
-		Ports:       p.Ports,
-		DiskSize:    p.DiskSize,
+		Ports:       ports,
+		DiskSize:    diskSize,
 		Created:     created,
 		Output:      io.Discard,
 		Warn:        func(w string) { warnings = append(warnings, w) },

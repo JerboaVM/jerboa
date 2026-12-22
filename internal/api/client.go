@@ -415,7 +415,7 @@ func (c *Client) DaemonInfo(ctx context.Context) (DaemonInfo, error) {
 	if err := c.call(ctx, "Daemon.Version", nil, &resp); err != nil {
 		return DaemonInfo{}, clientErr("daemon version", err)
 	}
-	return DaemonInfo{Version: resp["version"], Kernel: resp["kernel"], BuildProcess: resp["build_process"] == "1", VolumeCopy: resp["volume_copy"] == "1", Templates: resp["templates"] == "1", SharedFolders: resp["shared_folders"] == "1", KeepVMs: resp["keep_vms"] == "1"}, nil
+	return DaemonInfo{Version: resp["version"], Kernel: resp["kernel"], BuildProcess: resp["build_process"] == "1", VolumeCopy: resp["volume_copy"] == "1", Templates: resp["templates"] == "1", SharedFolders: resp["shared_folders"] == "1", KeepVMs: resp["keep_vms"] == "1", BaseImage: resp["base_image"] == "1"}, nil
 }
 
 // NetworkCreate creates a new network.
@@ -729,12 +729,27 @@ func (c *Client) ImageList(ctx context.Context) ([]ImageManifestResult, error) {
 	return out, nil
 }
 
-// ImageGet returns the manifest for a single name:tag (or sha) reference.
+// ImageGet returns the stored manifest for a single name:tag (or sha)
+// reference without reading the disk's in-image kernel manifest.
 func (c *Client) ImageGet(ctx context.Context, ref string) (ImageManifestResult, error) {
 	var out ImageManifestResult
 	p := struct {
 		Ref string `json:"ref"`
 	}{Ref: ref}
+	if err := c.call(ctx, "Image.Get", p, &out); err != nil {
+		return ImageManifestResult{}, clientErr("image get", err)
+	}
+	return out, nil
+}
+
+// ImageGetWithKernel returns the stored manifest enriched with the in-image
+// kernel manifest (program, args, env, user, cwd, fork) read from the disk.
+func (c *Client) ImageGetWithKernel(ctx context.Context, ref string) (ImageManifestResult, error) {
+	var out ImageManifestResult
+	p := struct {
+		Ref           string `json:"ref"`
+		IncludeKernel bool   `json:"include_kernel,omitempty"`
+	}{Ref: ref, IncludeKernel: true}
 	if err := c.call(ctx, "Image.Get", p, &out); err != nil {
 		return ImageManifestResult{}, clientErr("image get", err)
 	}

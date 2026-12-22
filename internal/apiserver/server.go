@@ -177,6 +177,7 @@ func NewServer(mgr vm.Manager, netStore *network.Store, endpoint string, shutdow
 func (s *Server) Serve(ctx context.Context) error {
 	s.sweepEphemeralVolumes()
 	s.sweepConfigVolumes()
+	s.sweepImagePins()
 	if s.netStore != nil {
 		live := make(map[string]bool)
 		leases := make(map[string][]string)
@@ -583,7 +584,7 @@ func (s *Server) dispatch(ctx context.Context, req *api.Request, conn net.Conn, 
 	case "Image.List":
 		return s.handleImageList()
 	case "Image.Get":
-		return s.handleImageGet(req.Params)
+		return s.handleImageGet(ctx, req.Params)
 	case "Image.Remove":
 		return s.handleImageRemove(req.Params)
 	case "Image.Recipe":
@@ -1469,7 +1470,7 @@ func (s *Server) handleDaemonVersion() (any, *api.RPCError) {
 	// image that needs them there rather than make one that fails at start.
 	// shared_folders says Run honors RunParams.SharedFolders: a daemon
 	// without it, or whose Spark cannot share folders, would drop them.
-	info := map[string]string{"version": s.version, "build_process": "1", "volume_copy": "1", "templates": "1"}
+	info := map[string]string{"version": s.version, "build_process": "1", "volume_copy": "1", "templates": "1", "base_image": "1"}
 	if s.maxSharedFolders() > 0 {
 		info["shared_folders"] = "1"
 	}

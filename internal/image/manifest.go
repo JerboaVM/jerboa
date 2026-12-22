@@ -24,10 +24,20 @@ const schemaC = 1
 // superblock, and its VMs take their configuration on the control channel.
 const KernelJerboa = "jerboa"
 
+// BaseImage records the parent image an image was built on top of (from).
+type BaseImage struct {
+	// Ref is the human-readable reference (e.g. "jerboa/python:3.12").
+	Ref string `json:"ref,omitempty"`
+	// DiskDigest is the exact sha256 disk digest of the base image.
+	DiskDigest string `json:"diskDigest"`
+}
+
 // Manifest describes a unikernel disk image.
 type Manifest struct {
 	Platform string          `json:"platform,omitempty"`
 	Packages []pkg.Reference `json:"packages,omitempty"`
+	// Base is the parent image this image was built on top of, if any.
+	Base *BaseImage `json:"base,omitempty"`
 	// Architecture is the guest ISA. Empty legacy manifests are x86_64.
 	Architecture string `json:"architecture,omitempty"`
 	// SchemaVersion is SchemaKernel.
@@ -154,6 +164,11 @@ func validate(m Manifest) error {
 	}
 	if m.DiskSize <= 0 {
 		return fmt.Errorf("diskSize must be positive")
+	}
+	if m.Base != nil {
+		if len(m.Base.DiskDigest) < 8 || m.Base.DiskDigest[:7] != "sha256:" {
+			return fmt.Errorf("base.diskDigest must start with sha256")
+		}
 	}
 	return nil
 }

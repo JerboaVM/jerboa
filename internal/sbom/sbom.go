@@ -97,14 +97,25 @@ type Property struct {
 	Value string `json:"value"`
 }
 
+// BaseImage describes the parent image an image was built on top of.
+type BaseImage struct {
+	// Ref is the human-readable image reference (e.g. "jerboa/python:3.12").
+	Ref string
+	// DiskDigest is the exact sha256 disk digest ("sha256:<hex>").
+	DiskDigest string
+}
+
 // Input is what an image is built from.
 type Input struct {
 	// Platform is the image's platform, such as linux/arm64.
 	Platform string
 	// Program is the host path of the program the image runs, and
-	// ProgramPath its path in the image (empty for /program).
+	// ProgramPath its path in the image (empty for /program). Program may be
+	// empty when Base is set and the program is inherited from the base image.
 	Program     string
 	ProgramPath string
+	// Base is the parent image this image was built on top of, if any.
+	Base *BaseImage
 	// Files are the files that enter the image.
 	Files []pkg.File
 	// Packages are the packages the image was built with.
@@ -125,11 +136,16 @@ func Generate(in Input) ([]byte, error) {
 		return nil, err
 	}
 	c := collector{seen: map[string]bool{}}
+	if in.Base != nil && in.Base.DiskDigest != "" {
+		c.add(baseImageComponent(*in.Base))
+	}
 	for _, r := range in.Packages {
 		c.add(packageComponent(r))
 	}
-	if err := c.goModules(in.Program); err != nil {
-		return nil, err
+	if in.Program != "" {
+		if err := c.goModules(in.Program); err != nil {
+			return nil, err
+		}
 	}
 	for _, f := range in.Files {
 		if f.IsDir || f.HostPath == "" {
@@ -200,6 +216,41 @@ func serialNumber(data []byte) string {
 	u[8] = u[8]&0x3f | 0x80
 	h := hex.EncodeToString(u)
 	return "urn:uuid:" + h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
+}
+
+// baseImageComponent records the parent image an image was built on top of.
+func baseImageComponent(b BaseImage) Component {
+	name := b.Ref
+	version := ""
+	if name == "" {
+		name = b.DiskDigest
+	} else {
+		// Strip digest suffix if present, then split tag.
+		withoutDigest, _, _ := strings.Cut(name, "@")
+		if idx := strings.LastIndex(withoutDigest, ":"); idx > strings.LastIndex(withoutDigest, "/") {
+			name = withoutDigest[:idx]
+			version = withoutDigest[idx+1:]
+		} else {
+			name = withoutDigest
+		}
+	}
+	shaHex := strings.TrimPrefix(b.DiskDigest, "sha256:")
+	props := []Property{{Name: "jerboa:disk-digest", Value: b.DiskDigest}}
+	if b.Ref != "" {
+		props = append(props, Property{Name: "jerboa:base-image", Value: b.Ref})
+	}
+	var hashes []Hash
+	if len(shaHex) == 64 {
+		hashes = []Hash{{Alg: "SHA-256", Content: shaHex}}
+	}
+	return Component{
+		Type:       "container",
+		BOMRef:     "base:" + b.DiskDigest,
+		Name:       name,
+		Version:    version,
+		Hashes:     hashes,
+		Properties: props,
+	}
 }
 
 // programComponent is the document's subject: the program the image runs.
