@@ -583,9 +583,6 @@ func (m *FirecrackerManager) validateFCPlatform(cfg Config) error {
 			return fmt.Errorf("shared network requires a valid IPv4 address, subnet and gateway")
 		}
 	}
-	if cfg.TapName != "" {
-		return fmt.Errorf("a Spark VM cannot use a TAP device")
-	}
 	if len(cfg.PortMaps) > 64 {
 		return fmt.Errorf("a Spark VM supports at most 64 port mappings")
 	}

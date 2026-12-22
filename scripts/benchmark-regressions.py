@@ -2,7 +2,7 @@
 """Run the reported workloads against an isolated daemon and local packages.
 
 Requires sysbench:1.0.20, iperf3:3.18 and fio-noshm:3.39 packages for the
-native guest architecture; --firecracker names the Spark executable.
+native guest architecture.
 Each case must finish and satisfy its result checks; partial results fail.
 """
 import argparse
@@ -23,7 +23,7 @@ import time
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("bin", "firecracker", "packages", "work"):
+    for name in ("bin", "spark", "packages", "work"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--cases", default="memory,network,disk")
     parser.add_argument("--redis-benchmark", default="redis-benchmark", help="host client executable for the optional redis case")
@@ -64,7 +64,7 @@ def main():
     results = {"metadata": {"platform": platform.platform(),
                            "kernel_sha256": hashlib.sha256(kernel.read_bytes()).hexdigest(),
                            "cases": cases, "docker_image": a.docker_image,
-                           "firecracker_sha256": hashlib.sha256(a.firecracker.read_bytes()).hexdigest(),
+                           "spark_sha256": hashlib.sha256(a.spark.read_bytes()).hexdigest(),
                            "fio_engine": a.fio_engine,
                            "network_seconds": a.network_seconds,
                            "udp_rates": a.udp_rates.split(",")}}
@@ -178,8 +178,7 @@ def main():
 
     daemon_log = (a.work / "daemon.log").open("w")
     daemon = subprocess.Popen([str(a.bin.resolve() / "jerboad"), "--host", endpoint,
-                               # --firecracker names the VMM, which is Spark now.
-                               "--spark-bin", str(a.firecracker.resolve()),
+                               "--spark-bin", str(a.spark.resolve()),
                                "--jerboa-kernel", str(a.jerboa_kernel.resolve()), "--burrow", str(burrow.resolve())],
                               env=env, stdout=daemon_log, stderr=daemon_log)
     try:

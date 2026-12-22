@@ -131,7 +131,7 @@ type BuildConfig struct {
 	Include []string `toml:"include"`
 	// Dirs lists absolute directories to create (empty) inside the image —
 	// analogous to a Dockerfile's mkdir/VOLUME. Use for volume mount points (a
-	// TFS volume can only be mounted onto a directory that already exists in the
+	// volume can only be mounted onto a directory that already exists in the
 	// root image) and for scratch paths the program writes to at runtime.
 	Dirs []string `toml:"dirs"`
 	// InstallScripts lets npm run dependencies' install scripts (preinstall,

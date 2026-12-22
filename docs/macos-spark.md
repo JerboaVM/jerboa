@@ -323,11 +323,8 @@ jerboa run backend:latest --network app -e DATABASE_HOST=postgres \
 
 Both images must contain ARM64 executables compatible with the Jerboa kernel.
 A working network does not make an x86 PostgreSQL package executable on HVF.
-The OPS PostgreSQL packages consulted on 2026-09-13 are x86_64. A separate
-[ARM64 PostgreSQL fixture]({% link postgres-arm64.md %}) now builds a pinned
-experimental pthread fork and tests real SQL from another guest, including
-volume persistence after server replacement. It is not stock PostgreSQL or a
-production/durability qualification. The general shared-network regression
+The ops PostgreSQL packages are x86_64 only; the first-party `postgresql`
+package (`pkg_source = "jerboa"`) has an ARM64 build. The general shared-network regression
 still uses an ARM64 HTTP/UDP guest and reports that distinction explicitly.
 
 Compose accepts the existing network list or an attachment mapping:
@@ -335,7 +332,7 @@ Compose accepts the existing network list or an attachment mapping:
 ```yaml
 services:
   postgres:
-    image: postgres-arm64:latest
+    image: postgres:latest
     health_check: tcp:5432
     networks:
       app:

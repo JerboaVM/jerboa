@@ -17,7 +17,7 @@ import (
 // logicalNetworkNameRe matches the name of the network a VM joins.
 var logicalNetworkNameRe = regexp.MustCompile(`^[a-zA-Z0-9_.:-]{1,128}$`)
 
-// memoryRe matches QEMU memory strings: a positive integer with an optional
+// memoryRe matches memory sizes: a positive integer with an optional
 // binary unit suffix (e.g. "512", "256M", "1G", "2GiB").
 var memoryRe = regexp.MustCompile(`^[1-9][0-9]*([KkMmGgTt]i?[Bb]?)?$`)
 
@@ -49,9 +49,9 @@ func checkEnvValue(key, val string) error {
 }
 
 // validateVMConfig checks user-supplied VM configuration before it is turned
-// into a QEMU command line. It validates the syntactic shape of network, memory
+// into a Spark configuration. It validates the syntactic shape of network, memory
 // and address fields so malformed input fails fast with a descriptive error
-// naming the offending field, instead of producing a cryptic QEMU error.
+// naming the offending field, instead of producing a cryptic VMM error.
 //
 // It deliberately does not touch the filesystem: image and volume paths are
 // resolved and existence-checked by the image store layer before reaching here.

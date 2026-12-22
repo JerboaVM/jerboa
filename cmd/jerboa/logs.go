@@ -47,7 +47,7 @@ func newLogsCmd(socketPath *string) *cobra.Command {
 			fmt.Fprint(guestOutput(cmd.OutOrStdout(), raw), resp.Logs)
 			// Explain known guest failure signatures (fork/exec attempts, missing
 			// shared libraries...) so the user does not have to decode them.
-			printNanosHints(cmd.ErrOrStderr(), resp.Logs, programEnded(cmd.Context(), client, args[0]))
+			printGuestHints(cmd.ErrOrStderr(), resp.Logs, programEnded(cmd.Context(), client, args[0]))
 			return nil
 		},
 	}

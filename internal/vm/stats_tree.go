@@ -46,8 +46,8 @@ func newTreeStatsCollector(pid int, v *VM) StatsCollector {
 		s.rootStart = usage.start
 	}
 	// The Spark executable is an API supervisor. Its VMM, network
-	// broker and authority are descendants, while native QEMU is accounted as
-	// the single process it has always been.
+	// broker and authority are descendants; any other process is accounted
+	// as a single one.
 	s.tree = processIsNativeFCSupervisor(pid, v.ID)
 	return s
 }

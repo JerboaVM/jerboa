@@ -17,7 +17,7 @@ import (
 // can be used again at once: jerboa run --rm --name rr …; jerboa stop rr;
 // jerboa run --rm --name rr … used to fail now and then with "vm name "rr"
 // is already in use" (F-B of the v0.1.4 rc1 report). The removal is made to
-// find the VM busy first, as it does while a Firecracker stop still holds
+// find the VM busy first, as it does while a stop still holds
 // its lifecycle claim, which delays it by a retry.
 func TestStopOfAnAutoRemovedVMReturnsOnceItIsRemoved(t *testing.T) {
 	for _, tc := range []struct {

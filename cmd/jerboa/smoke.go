@@ -72,16 +72,16 @@ func runSmokeTest(cmd *cobra.Command, client *api.Client, ref string) error {
 			}
 			// Fail fast on a recognized failure signature instead of waiting out
 			// the whole window.
-			if len(scanNanosHints(logs, state == "stopped")) > 0 {
+			if len(scanGuestHints(logs, state == "stopped")) > 0 {
 				done = true
 			}
 		}
 	}
 
 	ended := state == "stopped"
-	if hints := scanNanosHints(logs, ended); len(hints) > 0 {
+	if hints := scanGuestHints(logs, ended); len(hints) > 0 {
 		fmt.Fprintf(errW, "Smoke test failed — guest output:\n%s\n", indentLines(tailLines(sanitizeTerminal(logs), 20)))
-		printNanosHints(errW, logs, ended)
+		printGuestHints(errW, logs, ended)
 		return fmt.Errorf("build: smoke test: the image booted but the program failed (see hints above)")
 	}
 	if state == "stopped" && strings.TrimSpace(logs) == "" {

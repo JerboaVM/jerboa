@@ -21,7 +21,7 @@ const (
 	manifestName     = "manifest.json"
 )
 
-// Component is one file of a Firecracker/HVF snapshot artifact.
+// Component is one file of a snapshot artifact.
 type Component struct {
 	Size   int64  `json:"size"`
 	SHA256 string `json:"sha256"`

@@ -44,8 +44,8 @@ func Inherited(extra ...string) []string {
 }
 
 // minimalEnv is what a VMM or mkfs gets from this process's environment: how
-// to find programs and libraries' data, where home and temporary files are
-// (QEMU puts its snapshot=on overlay in TMPDIR), and the locale. The Windows
+// to find programs and libraries' data, where home and temporary files are,
+// and the locale. The Windows
 // names are what a Windows process needs to start at all.
 var minimalEnv = map[string]bool{
 	"PATH": true, "HOME": true, "USER": true, "LOGNAME": true,

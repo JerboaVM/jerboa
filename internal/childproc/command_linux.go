@@ -17,9 +17,8 @@ import (
 // itself to start a program without its ambient capabilities: HandleReexec
 // then clears them and execs the program in the same process.
 //
-// The systemd unit gives the daemon CAP_NET_ADMIN, CAP_NET_RAW and
-// CAP_NET_BIND_SERVICE as ambient capabilities, which are kept across execve.
-// QEMU, Firecracker and mkfs need none of them, so a guest that took over its
+// A service unit can give the daemon ambient capabilities, such as
+// CAP_NET_BIND_SERVICE, and they are kept across execve. Spark and mkfs need none of them, so a guest that took over its
 // VMM, or a package that took over mkfs, must not get them either. Go's exec
 // cannot clear ambient capabilities in the child before execve, hence the
 // re-exec.

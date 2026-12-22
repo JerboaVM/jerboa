@@ -9,11 +9,11 @@ import (
 	"github.com/AitorConS/jerboa/internal/hypervisor"
 )
 
-// nanosHint maps a known guest failure message to an explanation of what it
+// guestHint maps a known guest failure message to an explanation of what it
 // means in a unikernel and how to fix it. The Jerboa kernel runs a single
 // process and its error strings are terse; matching them here turns "google the panic"
 // into an inline explanation.
-type nanosHint struct {
+type guestHint struct {
 	// pattern is matched as a case-insensitive substring of the serial output.
 	pattern string
 	// hint explains the cause and the fix, shown to the user on stderr.
@@ -26,10 +26,10 @@ type nanosHint struct {
 	onlyIfFailed bool
 }
 
-// nanosHintTable lists the known failure signatures, most specific first: the
+// guestHintTable lists the known failure signatures, most specific first: the
 // first pattern that matches a given log wins over later, more generic ones
 // (e.g. "popen failure: Cannot allocate memory" must explain fork/exec, not OOM).
-var nanosHintTable = []nanosHint{
+var guestHintTable = []guestHint{
 	{
 		pattern: "popen failure",
 		hint: "The program tried to launch a child process (fork/exec). The Jerboa kernel has no exec,\n" +
@@ -51,7 +51,7 @@ var nanosHintTable = []nanosHint{
 		pattern: "could not locate my own executable",
 		hint: "The program looks up its own path (/proc/self/exe) to find its install prefix, but it\n" +
 			"was placed at a different path than it expects. Set [program] path in unikernel.toml\n" +
-			"to the FULL in-image path (e.g. /usr/local/pgsql/bin/postgres), not a bare name that\n" +
+			"to the FULL in-image path (e.g. /usr/local/bin/postgres), not a bare name that\n" +
 			"may match a same-named launcher stub at the image root.",
 	},
 	{
@@ -94,15 +94,15 @@ var nanosHintTable = []nanosHint{
 	},
 }
 
-// scanNanosHints returns the hints whose pattern appears in logs, in table
+// scanGuestHints returns the hints whose pattern appears in logs, in table
 // order, at most once each. ended reports whether the program has stopped;
 // signatures that healthy programs also print (onlyIfFailed) are left out
 // unless it stopped with an error (programFailed).
-func scanNanosHints(logs string, ended bool) []nanosHint {
+func scanGuestHints(logs string, ended bool) []guestHint {
 	failed := ended && programFailed(logs)
 	lower := strings.ToLower(logs)
-	var matched []nanosHint
-	for _, h := range nanosHintTable {
+	var matched []guestHint
+	for _, h := range guestHintTable {
 		if h.onlyIfFailed && !failed {
 			continue
 		}
@@ -168,11 +168,11 @@ func lastExitStatus(logs string) (int, bool) {
 	return code, true
 }
 
-// printNanosHints scans logs for known failure signatures and prints an
+// printGuestHints scans logs for known failure signatures and prints an
 // explanation block for each match. No output when nothing matches. ended is
-// as for scanNanosHints.
-func printNanosHints(w io.Writer, logs string, ended bool) {
-	for _, h := range scanNanosHints(logs, ended) {
+// as for scanGuestHints.
+func printGuestHints(w io.Writer, logs string, ended bool) {
+	for _, h := range scanGuestHints(logs, ended) {
 		fmt.Fprintf(w, "\nhint: matched %q\n", h.pattern)
 		for _, line := range strings.Split(h.hint, "\n") {
 			fmt.Fprintf(w, "  %s\n", line)
@@ -209,7 +209,7 @@ func (h *hintCollector) Write(p []byte) (int, error) {
 // PrintHints scans the retained output and prints matched hints to w. The
 // stream it collected ends when the VM stops, so the program has ended.
 func (h *hintCollector) PrintHints(w io.Writer) {
-	printNanosHints(w, string(h.buf), true)
+	printGuestHints(w, string(h.buf), true)
 }
 
 // PrintHintsAfter is PrintHints for a stream that ended with streamErr. A
@@ -219,5 +219,5 @@ func (h *hintCollector) PrintHints(w io.Writer) {
 func (h *hintCollector) PrintHintsAfter(w io.Writer, streamErr error) {
 	logs := string(h.buf)
 	ended := streamErr == nil || strings.Contains(logs, kernelExitPrefix) || strings.Contains(logs, vmmErrorMarker)
-	printNanosHints(w, logs, ended)
+	printGuestHints(w, logs, ended)
 }

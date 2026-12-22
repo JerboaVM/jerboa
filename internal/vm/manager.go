@@ -10,7 +10,7 @@ import (
 type Manager interface {
 	// Create registers a new VM with the given config.
 	Create(ctx context.Context, cfg Config) (*VM, error)
-	// Start launches the QEMU process for the VM with the given id.
+	// Start launches the VMM process for the VM with the given id.
 	Start(ctx context.Context, id string) error
 	// Stop gracefully shuts down the VM: SIGTERM, 30s grace, then SIGKILL.
 	Stop(ctx context.Context, id string) error

@@ -312,7 +312,7 @@ project markers (go.mod, package.json, etc.).`,
 				programCfg = cfg.Program
 				diskSize = cfg.Build.DiskSize
 				// Bake declared directories (e.g. volume mount points) into the
-				// image as empty dirs. A TFS volume can only be mounted onto a
+				// image as empty dirs. A volume can only be mounted onto a
 				// directory that already exists in the root image.
 				for _, d := range cfg.Build.Dirs {
 					guest := strings.TrimPrefix(filepath.ToSlash(filepath.Clean("/"+d)), "/")

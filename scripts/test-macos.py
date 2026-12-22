@@ -161,17 +161,6 @@ def main():
                 assert any('exceeded' in w for w in info(vm).get('warnings',[]))
                 cli('rm',vm);vm=None
                 print('Raw ARM64 disks, native accounting, CPU priority and RSS watchdog OK',flush=True)
-                # Legacy x86 images must be rejected unless explicitly emulated.
-                if (BIN/'tools/x86/boot.img').exists():
-                    cli('build',str(project),'--platform','linux/amd64','--name','x86-smoke')
-                    r=subprocess.run([str(BIN/'jerboa'),'run','x86-smoke:latest'],env=env,text=True,capture_output=True,timeout=10)
-                    assert r.returncode and 'ARM64' in r.stderr,r
-                    vm=cli('run','x86-smoke:latest','--emulate-x86','-p',f'127.0.0.1:{port}:8080')
-                    result=wait_for(lambda:get(f'http://127.0.0.1:{port}/'),'explicit x86 compatibility',45)
-                    assert result['arch']=='amd64',result
-                    cli('stop',vm);cli('rm',vm);vm=None
-                    print('Explicit x86 TCG compatibility boots; no implicit emulation OK',flush=True)
-                else: print('x86 compatibility skipped: optional tools/x86 not installed',flush=True)
                 if os.getenv('JERBOA_TEST_RUNTIMES')=='1':
                     node=work/'node';node.mkdir();(node/'node_modules').mkdir()
                     (node/'package.json').write_text('{"name":"native-node-test","version":"1.0.0","main":"index.js","engines":{"node":"20"}}')

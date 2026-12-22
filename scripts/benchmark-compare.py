@@ -5,8 +5,8 @@ Two ways to use it:
 
   # Run both builds, interleaved, and compare them.
   benchmark-compare.py --packages PACKAGES \\
-      --base-bin BASE/dist --base-firecracker BASE/firecracker \\
-      --new-bin NEW/dist --new-firecracker NEW/firecracker [--rounds 3]
+      --base-bin BASE/dist --base-spark BASE/spark \\
+      --new-bin NEW/dist --new-spark NEW/spark [--rounds 3]
 
   # Compare results.json files that already exist.
   benchmark-compare.py --base base1.json base2.json --new new1.json new2.json
@@ -73,7 +73,7 @@ def compare(base, new, threshold_scale=1.0):
 
 def run(script, build, args, work):
     command = [sys.executable, str(script), "--bin", str(build["bin"]),
-               "--firecracker", str(build["firecracker"]), "--packages", str(args.packages), "--work", str(work),
+               "--spark", str(build["spark"]), "--packages", str(args.packages), "--work", str(work),
                "--cases", args.cases, "--network-seconds", str(args.network_seconds), "--fio-engine", args.fio_engine]
     if build["jerboa_kernel"]:
         command += ["--jerboa-kernel", str(build["jerboa_kernel"])]
@@ -92,7 +92,7 @@ def main():
     parser.add_argument("--new", nargs="+", type=Path, help="results.json files of the new build")
     for side in ("base", "new"):
         parser.add_argument(f"--{side}-bin", type=Path)
-        parser.add_argument(f"--{side}-firecracker", type=Path)
+        parser.add_argument(f"--{side}-spark", type=Path)
         parser.add_argument(f"--{side}-jerboa-kernel", type=Path, help="Rust kernel to boot (default: BIN/jkernel)")
         parser.add_argument(f"--{side}-burrow", type=Path, help="burrow tool for the Rust kernel's images (default: BIN/burrow)")
     parser.add_argument("--packages", type=Path)
@@ -112,10 +112,10 @@ def main():
     else:
         builds = {}
         for side in ("base", "new"):
-            binary, vmm = getattr(a, side + "_bin"), getattr(a, side + "_firecracker")
+            binary, vmm = getattr(a, side + "_bin"), getattr(a, side + "_spark")
             if not binary or not vmm or not a.packages:
                 parser.error("give --base and --new results, or both builds and --packages")
-            builds[side] = {"bin": binary, "firecracker": vmm,
+            builds[side] = {"bin": binary, "spark": vmm,
                             "jerboa_kernel": getattr(a, side + "_jerboa_kernel"), "burrow": getattr(a, side + "_burrow")}
         if a.rounds < 1:
             parser.error("rounds must be at least one")

@@ -325,7 +325,6 @@ func TestNativeSparkUnsupportedConfigs(t *testing.T) {
 		"architecture": func(c *Config) { c.Architecture = "amd64" },
 		"cpus":         func(c *Config) { c.CPUs = 9 },
 		"memory":       func(c *Config) { c.Memory = "32M" },
-		"tap":          func(c *Config) { c.TapName = "tap0" },
 		"volumes":      func(c *Config) { c.Volumes = make([]VolumeMount, 4) },
 		"disk":         func(c *Config) { c.DiskBPS = 1024 },
 		"health":       func(c *Config) { c.HealthCheck = &HealthCheckConfig{Type: "tcp", Port: 8080} },

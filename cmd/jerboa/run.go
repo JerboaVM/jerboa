@@ -408,7 +408,7 @@ func splitImageArg(imgArg string) (imageRef, imagePath string, err error) {
 func rejectELF(path string) error {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil // let QEMU produce the real error
+		return nil // let the daemon report the real error
 	}
 	defer func() { _ = f.Close() }()
 	magic := make([]byte, 4)

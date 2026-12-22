@@ -26,7 +26,7 @@ type runtimeSpec struct {
 	Opts  map[string]string `json:"options,omitempty"`
 }
 
-// parseRuntimeSpec parses "qemu=jerboa,host=unix:///tmp/q.sock,layout=compact".
+// parseRuntimeSpec parses "new=jerboa,host=unix:///tmp/new.sock".
 // Values cannot contain commas; "args" holds space-separated extra run flags.
 func parseRuntimeSpec(s string) (runtimeSpec, error) {
 	label, rest, ok := strings.Cut(s, "=")

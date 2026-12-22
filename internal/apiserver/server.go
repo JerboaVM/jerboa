@@ -1139,7 +1139,7 @@ func (s *Server) autoRemoveSession(ctx context.Context, v *vm.VM, session *vm.At
 		}
 	}
 	// The VM's done channel closes while the operation that stopped it may
-	// still own the VM: a Firecracker Stop holds its lifecycle claim until
+	// still own the VM: a Stop holds its lifecycle claim until
 	// it has seen the VMM exit, through the same channel. A removal that
 	// finds the VM busy is tried again once that operation lets go, instead
 	// of leaving a --rm VM registered for good.
@@ -1208,7 +1208,7 @@ func (s *Server) removeVM(ctx context.Context, id string) error {
 
 // removeVMLocked removes v, and only v, for a caller that already holds
 // resourceMu. The caller resolved v; the removal never resolves its ID
-// again, because a Firecracker restart, which does not take resourceMu, can
+// again, because a VM restart, which does not take resourceMu, can
 // drop v meanwhile and leave a replacement that the ID or name would find.
 func (s *Server) removeVMLocked(ctx context.Context, v *vm.VM) error {
 	release := s.netStore != nil && v.Cfg.NetworkName != "" && v.Cfg.IPAddress != ""

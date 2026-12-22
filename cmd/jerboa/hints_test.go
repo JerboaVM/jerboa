@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestScanNanosHintsMatchesKnownFailures(t *testing.T) {
+func TestScanGuestHintsMatchesKnownFailures(t *testing.T) {
 	tests := []struct {
 		logs        string
 		wantPattern string
@@ -20,7 +20,7 @@ func TestScanNanosHintsMatchesKnownFailures(t *testing.T) {
 		{"[    0.412000] unimplemented system call 400 (args 0x0 0x0 0x0)", "unimplemented system call"},
 	}
 	for _, tt := range tests {
-		hints := scanNanosHints(tt.logs, true)
+		hints := scanGuestHints(tt.logs, true)
 		if len(hints) == 0 {
 			t.Errorf("no hint matched for %q", tt.logs)
 			continue
@@ -31,16 +31,16 @@ func TestScanNanosHintsMatchesKnownFailures(t *testing.T) {
 	}
 }
 
-func TestScanNanosHintsPopenBeforeOOM(t *testing.T) {
+func TestScanGuestHintsPopenBeforeOOM(t *testing.T) {
 	// "popen failure: Cannot allocate memory" must explain fork/exec, not OOM.
-	hints := scanNanosHints("popen failure: Cannot allocate memory", true)
+	hints := scanGuestHints("popen failure: Cannot allocate memory", true)
 	if len(hints) == 0 || hints[0].pattern != "popen failure" {
 		t.Fatalf("expected popen hint first, got %v", hints)
 	}
 }
 
-func TestScanNanosHintsCleanLogs(t *testing.T) {
-	if hints := scanNanosHints("database system is ready to accept connections", true); len(hints) != 0 {
+func TestScanGuestHintsCleanLogs(t *testing.T) {
+	if hints := scanGuestHints("database system is ready to accept connections", true); len(hints) != 0 {
 		t.Fatalf("expected no hints for healthy logs, got %v", hints)
 	}
 }
@@ -50,15 +50,15 @@ func TestScanNanosHintsCleanLogs(t *testing.T) {
 // it runs, that line must not be presented as the cause of a failure.
 func TestUnimplementedSyscallHintWaitsForTheProgramToEnd(t *testing.T) {
 	logs := "[    0.412000] unimplemented system call 236 (args 0x0 0x0 0x0)\nready for connections"
-	if hints := scanNanosHints(logs, false); len(hints) != 0 {
+	if hints := scanGuestHints(logs, false); len(hints) != 0 {
 		t.Fatalf("running program: got hints %v, want none", hints)
 	}
 	var out bytes.Buffer
-	printNanosHints(&out, logs, false)
+	printGuestHints(&out, logs, false)
 	if out.Len() != 0 {
 		t.Fatalf("running program: printed %q, want nothing", out.String())
 	}
-	if hints := scanNanosHints(logs, true); len(hints) != 1 || hints[0].pattern != "unimplemented system call" {
+	if hints := scanGuestHints(logs, true); len(hints) != 1 || hints[0].pattern != "unimplemented system call" {
 		t.Fatalf("ended program: got %v, want the syscall hint", hints)
 	}
 }
@@ -95,7 +95,7 @@ func TestUnimplementedSyscallHintOnlyForAFailedProgram(t *testing.T) {
 		// An earlier stop does not excuse a later failure.
 		{"failure after a stop", probe + "jk: exit 143\n[jerboa] stopped on request\njk: exit 143\n", true},
 	} {
-		got := len(scanNanosHints(tc.logs, true)) == 1
+		got := len(scanGuestHints(tc.logs, true)) == 1
 		if got != tc.hint {
 			t.Errorf("%s: hint shown = %v, want %v", tc.name, got, tc.hint)
 		}
@@ -105,7 +105,7 @@ func TestUnimplementedSyscallHintOnlyForAFailedProgram(t *testing.T) {
 // Signatures that only failing programs print are explained even while the VM
 // is still up (e.g. a server whose worker could not load a library).
 func TestFailureHintsDoNotWaitForTheProgramToEnd(t *testing.T) {
-	if hints := scanNanosHints("Error loading shared library libpq.so.5", false); len(hints) != 1 {
+	if hints := scanGuestHints("Error loading shared library libpq.so.5", false); len(hints) != 1 {
 		t.Fatalf("got %v, want the shared library hint", hints)
 	}
 }
@@ -183,9 +183,9 @@ func TestIndentLines(t *testing.T) {
 	}
 }
 
-func TestPrintNanosHintsFormat(t *testing.T) {
+func TestPrintGuestHintsFormat(t *testing.T) {
 	var out bytes.Buffer
-	printNanosHints(&out, "error loading shared library libssl.so.3", true)
+	printGuestHints(&out, "error loading shared library libssl.so.3", true)
 	s := out.String()
 	if !strings.Contains(s, `hint: matched "error loading shared library"`) {
 		t.Fatalf("missing hint header: %q", s)
@@ -194,7 +194,7 @@ func TestPrintNanosHintsFormat(t *testing.T) {
 		t.Fatalf("missing hint body: %q", s)
 	}
 	out.Reset()
-	printNanosHints(&out, "all good", true)
+	printGuestHints(&out, "all good", true)
 	if out.Len() != 0 {
 		t.Fatalf("expected no output for clean logs, got %q", out.String())
 	}
