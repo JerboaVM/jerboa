@@ -926,7 +926,7 @@ func TestDaemonFault_VolumeSeedVolumeMissing(t *testing.T) {
 func TestDaemonFault_VolumeSeedFromDir(t *testing.T) {
 	d := fdNew(t).all(fdOK(map[string]any{"id": "data"}))
 	res := fdRun(t, d.endpoint, "volume", "seed", "data", "--pkg", "x/y:1", "--from-dir", t.TempDir())
-	fdRequireCleanFailure(t, res, "two sources")
+	fdRequireCleanFailure(t, res, "mutually exclusive")
 	assert.Zero(t, d.count("Volume.Get"))
 
 	res = fdRun(t, d.endpoint, "volume", "seed", "data", "--from-dir", t.TempDir()+"/missing")
