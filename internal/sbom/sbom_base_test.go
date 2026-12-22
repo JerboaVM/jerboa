@@ -40,8 +40,12 @@ func TestGenerate_WithBaseImage(t *testing.T) {
 }
 
 func TestGenerate_WithProgramVersion(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "python3")
+	require.NoError(t, os.WriteFile(bin, []byte("fake-binary"), 0o755))
+
 	data, err := Generate(Input{
 		Platform:       "linux/amd64",
+		Program:        bin,
 		ProgramPath:    "/usr/local/bin/python3",
 		ProgramName:    "python",
 		ProgramVersion: "3.12.16",
@@ -59,10 +63,25 @@ func TestGenerate_WithProgramVersion(t *testing.T) {
 	require.Equal(t, "python", comp.Name)
 	require.Equal(t, "3.12.16", comp.Version)
 	require.Equal(t, "pkg:generic/python@3.12.16?platform=linux%2Famd64", comp.PURL)
+	require.Len(t, comp.Hashes, 1)
+
+	// ProgramVersion without a local binary (inherited from base) does not emit an empty-hash component.
+	dataInherited, err := Generate(Input{
+		Platform:       "linux/amd64",
+		ProgramPath:    "/usr/local/bin/python3",
+		ProgramName:    "python",
+		ProgramVersion: "3.12.16",
+		Tool:           "0.1.0",
+	})
+	require.NoError(t, err)
+	var bomInherited BOM
+	require.NoError(t, json.Unmarshal(dataInherited, &bomInherited))
+	require.Empty(t, bomInherited.Components)
 
 	// ProgramName without ProgramVersion updates metadata.component.name only (no PURL component).
 	dataNameOnly, err := Generate(Input{
 		Platform:    "linux/amd64",
+		Program:     bin,
 		ProgramPath: "/usr/local/bin/python3",
 		ProgramName: "python",
 		Tool:        "0.1.0",
@@ -73,23 +92,6 @@ func TestGenerate_WithProgramVersion(t *testing.T) {
 	require.Equal(t, "python", bomNameOnly.Metadata.Component.Name)
 	require.Empty(t, bomNameOnly.Metadata.Component.Version)
 	require.Empty(t, bomNameOnly.Components)
-
-	// With real binary file and no package ref, binary SHA-256 is carried on the program component.
-	bin := filepath.Join(t.TempDir(), "python3")
-	require.NoError(t, os.WriteFile(bin, []byte("fake-binary"), 0o755))
-	dataBin, err := Generate(Input{
-		Platform:       "linux/amd64",
-		Program:        bin,
-		ProgramPath:    "/usr/local/bin/python3",
-		ProgramName:    "python",
-		ProgramVersion: "3.12.16",
-		Tool:           "0.1.0",
-	})
-	require.NoError(t, err)
-	var bomBin BOM
-	require.NoError(t, json.Unmarshal(dataBin, &bomBin))
-	require.Len(t, bomBin.Components, 1)
-	require.Len(t, bomBin.Components[0].Hashes, 1)
 
 	// With duplicate package reference, PURL dedupes to 1 entry preserving the package's source property and digest.
 	pkgDigest := strings.Repeat("cd", 32)

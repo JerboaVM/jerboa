@@ -42,10 +42,9 @@ cd "$TMPDIR/php-${VERSION}"
   --with-libxml \
   --with-openssl \
   --with-pdo-sqlite \
-  --with-zlib \
-  2>&1 | tail -n 20
-make -j"$(nproc)" 2>&1 | tail -n 10
-make install DESTDIR="$TMPDIR/install" 2>&1 | tail -n 10
+  --with-zlib
+make -j"$(nproc)" || make
+make install DESTDIR="$TMPDIR/install"
 
 BINARY="$TMPDIR/install/usr/local/bin/php"
 if [ ! -f "$BINARY" ]; then

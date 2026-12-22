@@ -36,25 +36,11 @@
     "build_script": "scripts/build-python.sh"
   },
   {
-    "package": "ruby",
-    "version": "3.2.2",
-    "source_url": "https://cache.ruby-lang.org/pub/ruby/3.2/ruby-3.2.2.tar.gz",
-    "sha256": "96c57558871a6748de5bc9f274e93f4b5aad06cd8f37befa0e8d94e7b8a423bc",
-    "build_script": "scripts/build-ruby.sh"
-  },
-  {
     "package": "lua",
     "version": "5.4.6",
     "source_url": "https://www.lua.org/ftp/lua-5.4.6.tar.gz",
     "sha256": "7d5ea1b9cb6aa0b59ca3dde1c6adcb57ef83a1ba8e5432c0ecd06bf439b3ad88",
     "build_script": "scripts/build-lua.sh"
-  },
-  {
-    "package": "php",
-    "version": "8.3.0",
-    "source_url": "https://www.php.net/distributions/php-8.3.0.tar.xz",
-    "sha256": "1db84fec57125aa93638b51bb2b15103e12ac196e2f960f0d124275b2687ea54",
-    "build_script": "scripts/build-php.sh"
   },
   {
     "package": "nginx",

@@ -29,10 +29,9 @@ cd "$TMPDIR/ruby-${VERSION}"
   --disable-install-capi \
   --without-gmp \
   --without-jemalloc \
-  --with-out-ext=tk,tkutil,cgi \
-  2>&1 | tail -n 20
-make -j"$(nproc)" 2>&1 | tail -n 10
-make install DESTDIR="$TMPDIR/install" 2>&1 | tail -n 10
+  --with-out-ext=tk,tkutil,cgi
+make -j"$(nproc)" || make
+make install DESTDIR="$TMPDIR/install"
 
 BINARY="$TMPDIR/install/usr/local/bin/ruby"
 if [ ! -f "$BINARY" ]; then
