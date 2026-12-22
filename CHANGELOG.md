@@ -21,7 +21,7 @@ this 0.1.0 release and must reinstall.
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-12-23
+## [0.1.0] - 2026-12-22
 
 ### Added
 
@@ -63,9 +63,10 @@ this 0.1.0 release and must reinstall.
   `jerboa/python:<version>` (default `3.12`) base image automatically, pulling
   it from the registry when not already cached locally.
 - **Existing 0.1.1–0.1.5 installations must reinstall.**
-  Because the release line restarts at 0.1.0, neither `jerboa upgrade` nor
-  Jerboa Desktop downgrades from 0.1.1–0.1.5 automatically; reinstall 0.1.0
-  directly. Existing VMs, images and volumes on disk remain readable.
+  Because `release.IsNewer` (and Desktop's updater) compares semantic versions,
+  0.1.1–0.1.5 installations treat `v0.1.0` as not newer and do not prompt for
+  or apply an upgrade automatically; reinstall 0.1.0 directly. Existing VMs,
+  images and volumes on disk remain readable.
 
 ### Removed
 

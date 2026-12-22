@@ -136,9 +136,9 @@ class WorkflowContracts(unittest.TestCase):
    subprocess.run([sys.executable,'scripts/release/select-packages.py'],cwd=ROOT,check=True,env={**os.environ,'PACKAGE':'node','GITHUB_OUTPUT':str(out)})
    matrix=json.loads(out.read_text().splitlines()[0].split('=',1)[1])['include']
   by_arch={(m['version'],m['arch']):m for m in matrix}
-  self.assertEqual(by_arch[('20.11.0','arm64')]['runner'],'ubuntu-24.04-arm')
-  self.assertIn('linux-arm64',by_arch[('20.11.0','arm64')]['source_url'])
-  self.assertIn('linux-x64',by_arch[('20.11.0','amd64')]['source_url'])
+  self.assertEqual(by_arch[('22.24.0','arm64')]['runner'],'ubuntu-24.04-arm')
+  self.assertIn('linux-arm64',by_arch[('22.24.0','arm64')]['source_url'])
+  self.assertIn('linux-x64',by_arch[('22.24.0','amd64')]['source_url'])
   self.assertTrue(all('arm64' not in m for m in matrix))
   text=(ROOT/'.github/workflows/packages.yml').read_text()
   self.assertIn('image: ubuntu@sha256:',text)
@@ -759,4 +759,38 @@ class WorkflowContracts(unittest.TestCase):
    text=(ROOT/'.github/workflows'/name).read_text()
    self.assertNotIn('cp -p artifacts/',text)
    self.assertNotIn('verify "$KERNEL_LINUX" kernel-linux.tar.gz',text)
+ def test_benchmark_regressions_extract_package_archive(self):
+  import importlib.util, io, tarfile
+  spec=importlib.util.spec_from_file_location('bench_reg',ROOT/'scripts/benchmark-regressions.py')
+  mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
+  with tempfile.TemporaryDirectory() as d:
+   good=Path(d)/'good.tar.gz';bad=Path(d)/'bad.tar.gz'
+   with tarfile.open(good,'w:gz') as tf:
+    data=b'hello'
+    info=tarfile.TarInfo('usr/bin/app');info.size=len(data);info.mode=0o755
+    tf.addfile(info,io.BytesIO(data))
+   with tarfile.open(bad,'w:gz') as tf:
+    data=b'nope'
+    info=tarfile.TarInfo('../escape');info.size=len(data)
+    tf.addfile(info,io.BytesIO(data))
+   out1=Path(d)/'out1';out1.mkdir()
+   mod.extract_package_archive(good,out1)
+   self.assertEqual((out1/'usr/bin/app').read_bytes(),b'hello')
+   out2=Path(d)/'out2';out2.mkdir()
+   with self.assertRaises(Exception):
+    mod.extract_package_archive(bad,out2)
+   # Also verify the pre-3.12 fallback path without data_filter.
+   orig_hasattr=mod.tarfile
+   class LegacyTarModule:
+    open=staticmethod(tarfile.open)
+   mod.tarfile=LegacyTarModule
+   try:
+    out3=Path(d)/'out3';out3.mkdir()
+    mod.extract_package_archive(good,out3)
+    self.assertEqual((out3/'usr/bin/app').read_bytes(),b'hello')
+    out4=Path(d)/'out4';out4.mkdir()
+    with self.assertRaisesRegex(RuntimeError,'escapes rootfs'):
+     mod.extract_package_archive(bad,out4)
+   finally:
+    mod.tarfile=orig_hasattr
 if __name__=='__main__':unittest.main()

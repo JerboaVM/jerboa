@@ -336,3 +336,14 @@ func TestIsReleaseVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestIsNewer_RestartedLineDoesNotDowngrade(t *testing.T) {
+	for _, local := range []string{"0.1.1", "v0.1.1", "0.1.5", "v0.1.5"} {
+		if IsNewer(local, "v0.1.0") {
+			t.Errorf("IsNewer(%q, v0.1.0) = true, want false (existing 0.1.1-0.1.5 installs must not auto-downgrade)", local)
+		}
+	}
+	if !IsNewer("0.1.0", "v0.1.1") {
+		t.Errorf("IsNewer(0.1.0, v0.1.1) = false, want true")
+	}
+}

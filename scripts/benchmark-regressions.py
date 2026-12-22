@@ -22,6 +22,22 @@ import tarfile
 import time
 
 
+def extract_package_archive(archive: Path, rootfs: Path) -> None:
+    """Safely unpack a local package rootfs tar.gz into rootfs."""
+    with tarfile.open(archive, "r:gz") as tf:
+        if hasattr(tarfile, "data_filter"):
+            tf.extractall(rootfs, filter="data")
+            return
+        root_resolved = rootfs.resolve()
+        for m in tf.getmembers():
+            if m.issym() or m.islnk() or not (m.isfile() or m.isdir()):
+                raise RuntimeError(f"unsupported tar member in {archive}: {m.name}")
+            target = (rootfs / m.name).resolve()
+            if target != root_resolved and root_resolved not in target.parents:
+                raise RuntimeError(f"tar member escapes rootfs in {archive}: {m.name}")
+        tf.extractall(rootfs)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("bin", "spark", "packages", "work"):
@@ -109,8 +125,7 @@ def main():
         rootfs.mkdir(parents=True)
         pkg_name, pkg_ver = package.split(":", 1)
         archive = a.packages / pkg_name / pkg_ver / ("linux-" + arch) / "files.tar.gz"
-        with tarfile.open(archive, "r:gz") as tf:
-            tf.extractall(rootfs, filter="data")
+        extract_package_archive(archive, rootfs)
         config = ('[build]\nlang="raw"\n'
                   'disk_size="64M"\ndirs=["/data", "/tmp"]\n'
                   '[[copy]]\nsrc="rootfs"\ndst="/"\n'

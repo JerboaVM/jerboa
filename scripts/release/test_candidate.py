@@ -159,10 +159,9 @@ class ProtocolTests(unittest.TestCase):
         c.check_downgrade('v0.1.5','v0.1.0')
         c.check_downgrade('v0.1.0','v0.1.0')
         c.check_downgrade('v0.1.0','v0.1.1')
-        c.check_downgrade('v0.1.5','v0.1.3')
-        # Off the old line, only to the restarted one: not to an older 0.x.
-        for old,new in [('v0.1.1','v0.1.0'),('v0.1.4','v0.1.0'),('v0.1.6','v0.1.0'),('v0.64.0','v0.1.0'),('v0.1.5','v0.0.9'),('v0.1.5','v0.0.1')]:
-            with self.subTest(old=old),self.assertRaisesRegex(ValueError,'downgrade'):c.check_downgrade(old,new)
+        # Off the old line, only to v0.1.0 itself — not to another 0.1.x or older.
+        for old,new in [('v0.1.5','v0.1.3'),('v0.1.1','v0.1.0'),('v0.1.4','v0.1.0'),('v0.1.6','v0.1.0'),('v0.64.0','v0.1.0'),('v0.1.5','v0.0.9'),('v0.1.5','v0.0.1')]:
+            with self.subTest(old=old,new=new),self.assertRaisesRegex(ValueError,'downgrade'):c.check_downgrade(old,new)
 
     def test_installer_is_pinned_to_its_release_manifest(self):
         with tempfile.TemporaryDirectory() as td:
