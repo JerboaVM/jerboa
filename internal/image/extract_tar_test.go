@@ -3,6 +3,7 @@ package image
 import (
 	"archive/tar"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -637,7 +638,7 @@ func TestSubtreeTar_HardlinkBeforeOutsideTarget(t *testing.T) {
 	var gotUID, gotGID int
 	for {
 		hdr, err := tr.Next()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		require.NoError(t, err)

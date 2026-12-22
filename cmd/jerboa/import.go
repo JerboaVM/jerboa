@@ -19,22 +19,22 @@ import (
 
 func newImportCmd(endpoint *string, verbose *bool) *cobra.Command {
 	var (
-		nameFlag string
-		tagFlag  string
-		filePath string
+		nameFlag        string
+		tagFlag         string
+		filePath        string
 		argsFlag        []string
 		envFlags        []string
 		importSecretEnv bool
 		libs            []string
-		platform string
-		memory   string
-		cpus     int
-		ports    []string
-		cwd      string
-		user     string
-		fork     int
-		diskSize string
-		sbomOut  string
+		platform        string
+		memory          string
+		cpus            int
+		ports           []string
+		cwd             string
+		user            string
+		fork            int
+		diskSize        string
+		sbomOut         string
 	)
 	cmd := &cobra.Command{
 		Use:   "import <docker-image>",
