@@ -245,6 +245,15 @@ func guestPathOf(f File) string {
 
 // ValidateImage reuses the import resolver against only the files going onto disk.
 func ValidateImage(binary, program string, files []File, platform string) (string, error) {
+	return ValidateImageWithBase(binary, program, "", true, files, platform)
+}
+
+// ValidateImageWithBase validates the image's program binary and ELF closure
+// against an optional extracted base filesystem tree (baseDir) overlaid with
+// files. When overrideProgram is true, binary is placed at program on top of
+// baseDir; when false, binary is the already-resolved host path of program
+// inside baseDir (preserving any symlink at program).
+func ValidateImageWithBase(binary, program, baseDir string, overrideProgram bool, files []File, platform string) (string, error) {
 	actual, err := ELFPlatform(binary)
 	if err != nil {
 		return "", err
@@ -258,20 +267,88 @@ func ValidateImage(binary, program string, files []File, platform string) (strin
 	if program == "" {
 		program = "program"
 	}
-	all := append(append([]File{}, files...), File{HostPath: binary, GuestPath: program})
-	if err := ValidateFiles(all, platform); err != nil {
-		return "", err
+	checkFiles := append([]File{}, files...)
+	if overrideProgram {
+		checkFiles = append(checkFiles, File{HostPath: binary, GuestPath: program})
+	}
+	if len(checkFiles) > 0 {
+		if err := ValidateFiles(checkFiles, platform); err != nil {
+			return "", err
+		}
 	}
 	c := &containerFS{index: map[string]cfsEntry{}, hosts: map[string]string{}}
-	for _, f := range all {
-		if !f.IsDir {
-			gp := guestPathOf(f)
-			c.index[absClean(gp)] = cfsEntry{typeflag: '0'}
-			c.hosts[absClean(gp)] = f.HostPath
+	if baseDir != "" {
+		if err := indexBaseDir(c, baseDir); err != nil {
+			return "", err
 		}
+	}
+	for _, f := range checkFiles {
+		gp := absClean(guestPathOf(f))
+		gp = resolveContainerParent(c, gp)
+		if f.IsDir {
+			if _, exists := c.index[gp]; !exists {
+				c.index[gp] = cfsEntry{typeflag: '5'}
+			}
+			continue
+		}
+		c.index[gp] = cfsEntry{typeflag: '0'}
+		c.hosts[gp] = f.HostPath
 	}
 	_, err = c.elfClosure(program)
 	return platform, err
+}
+
+func indexBaseDir(c *containerFS, baseDir string) error {
+	var walk func(hostDir, guestPrefix string) error
+	walk = func(hostDir, guestPrefix string) error {
+		entries, err := os.ReadDir(hostDir)
+		if err != nil {
+			return fmt.Errorf("read base dir %s: %w", hostDir, err)
+		}
+		for _, de := range entries {
+			hostPath := filepath.Join(hostDir, de.Name())
+			guestPath := "/" + de.Name()
+			if guestPrefix != "" {
+				guestPath = guestPrefix + "/" + de.Name()
+			}
+			info, err := os.Lstat(hostPath)
+			if err != nil {
+				return fmt.Errorf("stat base entry %s: %w", guestPath, err)
+			}
+			switch {
+			case info.Mode()&os.ModeSymlink != 0:
+				target, err := os.Readlink(hostPath)
+				if err != nil {
+					return fmt.Errorf("readlink base entry %s: %w", guestPath, err)
+				}
+				c.index[guestPath] = cfsEntry{typeflag: '2', linkname: target}
+			case info.IsDir():
+				c.index[guestPath] = cfsEntry{typeflag: '5'}
+				if err := walk(hostPath, guestPath); err != nil {
+					return err
+				}
+			case info.Mode().IsRegular():
+				c.index[guestPath] = cfsEntry{typeflag: '0'}
+				c.hosts[guestPath] = hostPath
+			}
+		}
+		return nil
+	}
+	return walk(baseDir, "")
+}
+
+// resolveContainerParent resolves symlink components in the parent directory of
+// gp within c so an overlay file placed under a symlinked base directory (such
+// as /lib -> usr/lib) lands at the canonical path elfClosure inspects.
+func resolveContainerParent(c *containerFS, gp string) string {
+	dir := path.Dir(gp)
+	if dir == "/" || dir == "." {
+		return gp
+	}
+	if resolved, err := c.resolveEntry(dir, true); err == nil {
+		return path.Join(resolved, path.Base(gp))
+	}
+	return gp
 }
 
 func (s *Store) ForPlatform(platform string) (*Store, error) {

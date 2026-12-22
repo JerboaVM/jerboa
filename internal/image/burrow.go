@@ -88,23 +88,47 @@ func burrowArgs(cfg BuildConfig, img, from string, size int64) []string {
 	return append(args, cfg.Process.burrowArgs()...)
 }
 
-// stageTree lays out under dir what the image holds: every package file at
-// its guest path and the program at its own, last, so it wins over a
-// package file at the same path. It returns the bytes the files hold.
-func stageTree(cfg BuildConfig, dir string) (int64, error) {
+// stagedDirMode records a directory inside the staging tree whose POSIX mode
+// (including restrictive modes such as 0555) is applied after all overlay files
+// and templates have been placed.
+type stagedDirMode struct {
+	path string
+	mode os.FileMode
+}
+
+// stageTree lays out under dir what the image holds: an optional extracted
+// base tree first (preserving files, modes, directories, symlinks and hard
+// links), then every package/overlay file at its guest path, and finally the
+// program when BinaryPath is set so it wins over any base or package file at
+// the same path. It returns the bytes the files hold and directory modes to
+// apply once staging finishes.
+func stageTree(cfg BuildConfig, dir string) (int64, []stagedDirMode, error) {
 	var total int64
+	var dirModes []stagedDirMode
+	if cfg.BaseDir != "" {
+		baseBytes, baseDirs, err := stageBaseDir(cfg.BaseDir, dir)
+		if err != nil {
+			return 0, nil, err
+		}
+		total += baseBytes
+		dirModes = append(dirModes, baseDirs...)
+	}
 	place := func(host, guest string, isDir bool, mode os.FileMode) error {
 		rel := path.Clean("/" + filepath.ToSlash(guest))
 		if rel == "/" {
 			return fmt.Errorf("stage %s: names the root", guest)
 		}
-		dst := filepath.Join(dir, filepath.FromSlash(strings.TrimPrefix(rel, "/")))
 		if isDir {
-			return os.MkdirAll(dst, 0o755)
+			if _, err := ensureDirInRoot(dir, rel); err != nil {
+				return fmt.Errorf("stage %s: %w", guest, err)
+			}
+			return nil
 		}
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		parent, base, err := resolveParentInRoot(dir, rel, true)
+		if err != nil {
 			return fmt.Errorf("stage %s: %w", guest, err)
 		}
+		dst := filepath.Join(parent, base)
 		n, err := stageFile(host, dst, mode)
 		if err != nil {
 			return fmt.Errorf("stage %s: %w", guest, err)
@@ -118,21 +142,93 @@ func stageTree(cfg BuildConfig, dir string) (int64, error) {
 			guest = filepath.Base(f.HostPath)
 		}
 		if err := place(f.HostPath, guest, f.IsDir, 0); err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 	}
-	if err := place(cfg.BinaryPath, programGuestPath(cfg), false, 0o755); err != nil {
-		return 0, err
+	if cfg.BinaryPath != "" {
+		if err := place(cfg.BinaryPath, programGuestPath(cfg), false, 0o755); err != nil {
+			return 0, nil, err
+		}
 	}
 	// The kernel starts the program in its working directory, which burrow
 	// requires to be in the image: it is made, empty, when nothing put it
 	// there (as Docker's WORKDIR does).
 	if cfg.Process.Cwd != "" && cfg.Process.Cwd != "/" {
 		if err := place("", cfg.Process.Cwd, true, 0); err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 	}
-	return total, nil
+	return total, dirModes, nil
+}
+
+// stageBaseDir copies an extracted base image filesystem tree from srcRoot
+// into dstRoot without following symbolic links, preserving regular file
+// contents and modes, symbolic links, hard links and directory permissions.
+func stageBaseDir(srcRoot, dstRoot string) (int64, []stagedDirMode, error) {
+	var total int64
+	var dirModes []stagedDirMode
+	hardlinks := map[hardlinkID]string{}
+	var walk func(srcDir, dstDir string) error
+	walk = func(srcDir, dstDir string) error {
+		entries, err := os.ReadDir(srcDir)
+		if err != nil {
+			return fmt.Errorf("stage base %s: %w", srcDir, err)
+		}
+		sort.Slice(entries, func(i, j int) bool {
+			return entries[i].Name() < entries[j].Name()
+		})
+		for _, de := range entries {
+			name := de.Name()
+			src := filepath.Join(srcDir, name)
+			dst := filepath.Join(dstDir, name)
+			info, err := os.Lstat(src)
+			if err != nil {
+				return fmt.Errorf("stage base %s: %w", name, err)
+			}
+			mode := info.Mode()
+			switch {
+			case mode&os.ModeSymlink != 0:
+				target, err := os.Readlink(src)
+				if err != nil {
+					return fmt.Errorf("stage base readlink %s: %w", name, err)
+				}
+				if err := os.Symlink(target, dst); err != nil {
+					return fmt.Errorf("stage base symlink %s: %w", name, err)
+				}
+			case mode.IsDir():
+				if err := os.Mkdir(dst, 0o755); err != nil {
+					return fmt.Errorf("stage base mkdir %s: %w", name, err)
+				}
+				dirModes = append(dirModes, stagedDirMode{
+					path: dst,
+					mode: goModeFromPOSIX(posixMode(info)),
+				})
+				if err := walk(src, dst); err != nil {
+					return err
+				}
+			case mode.IsRegular():
+				if id, ok := fileHardlinkID(info); ok {
+					if first, seen := hardlinks[id]; seen {
+						if err := os.Link(first, dst); err != nil {
+							return fmt.Errorf("stage base hardlink %s: %w", name, err)
+						}
+						continue
+					}
+					hardlinks[id] = dst
+				}
+				n, err := stageFile(src, dst, goModeFromPOSIX(posixMode(info)))
+				if err != nil {
+					return fmt.Errorf("stage base %s: %w", name, err)
+				}
+				total += n
+			}
+		}
+		return nil
+	}
+	if err := walk(srcRoot, dstRoot); err != nil {
+		return 0, nil, err
+	}
+	return total, dirModes, nil
 }
 
 // stageFile copies src to dst, replacing dst. The mode is src's permission
@@ -157,7 +253,9 @@ func stageFile(src, dst string, mode os.FileMode) (int64, error) {
 	if err := os.Remove(dst); err != nil && !os.IsNotExist(err) {
 		return 0, fmt.Errorf("replace %s: %w", dst, err)
 	}
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	// Create owner-writable first so restrictive modes (e.g. 0444) do not
+	// interfere with writing, then apply the exact mode bits after closing.
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return 0, fmt.Errorf("create %s: %w", dst, err)
 	}
@@ -183,8 +281,8 @@ func buildBurrow(ctx context.Context, cfg BuildConfig, img string, minDisk int64
 	if err != nil {
 		return fmt.Errorf("stage image tree: %w", err)
 	}
-	defer func() { _ = os.RemoveAll(dir) }()
-	held, err := stageTree(cfg, dir)
+	defer func() { _ = RemoveTree(dir) }()
+	held, dirModes, err := stageTree(cfg, dir)
 	if err != nil {
 		return err
 	}
@@ -197,6 +295,13 @@ func buildBurrow(ctx context.Context, cfg BuildConfig, img string, minDisk int64
 			for _, w := range warnings {
 				cfg.Warn(w)
 			}
+		}
+	}
+	// Apply base directory permissions deepest-first so restrictive modes
+	// (such as 0555) do not block placing overlay files or templates inside.
+	for i := len(dirModes) - 1; i >= 0; i-- {
+		if err := os.Chmod(dirModes[i].path, dirModes[i].mode); err != nil {
+			return fmt.Errorf("stage directory mode: %w", err)
 		}
 	}
 	// Room for what the files hold, their metadata and what the program
