@@ -415,3 +415,48 @@ func TestWriteMergedTar_HardlinkPromotionOrder(t *testing.T) {
 	require.Equal(t, byte(tar.TypeReg), seen["z-link.txt"])
 	require.Equal(t, byte(tar.TypeReg), seen["orig.txt"])
 }
+
+func TestTarIndex_ReadFileChainedHardLinksAndErrors(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "chain.tar")
+	f, err := os.Create(p)
+	require.NoError(t, err)
+	tw := tar.NewWriter(f)
+	require.NoError(t, tw.WriteHeader(&tar.Header{
+		Name: "real.txt", Typeflag: tar.TypeReg, Mode: 0o644, Size: 7, Format: tar.FormatPAX,
+	}))
+	_, err = tw.Write([]byte("payload"))
+	require.NoError(t, err)
+	require.NoError(t, tw.WriteHeader(&tar.Header{
+		Name: "link1.txt", Typeflag: tar.TypeLink, Linkname: "real.txt", Format: tar.FormatPAX,
+	}))
+	require.NoError(t, tw.WriteHeader(&tar.Header{
+		Name: "link2.txt", Typeflag: tar.TypeLink, Linkname: "link1.txt", Format: tar.FormatPAX,
+	}))
+	require.NoError(t, tw.WriteHeader(&tar.Header{
+		Name: "loop-a", Typeflag: tar.TypeLink, Linkname: "loop-b", Format: tar.FormatPAX,
+	}))
+	require.NoError(t, tw.WriteHeader(&tar.Header{
+		Name: "loop-b", Typeflag: tar.TypeLink, Linkname: "loop-a", Format: tar.FormatPAX,
+	}))
+	require.NoError(t, tw.Close())
+	require.NoError(t, f.Close())
+
+	idx, err := IndexTar(p)
+	require.NoError(t, err)
+
+	got, err := idx.ReadFile("/link2.txt", 1024)
+	require.NoError(t, err)
+	require.Equal(t, "payload", string(got))
+
+	_, err = idx.ReadFile("/loop-a", 1024)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "too many hard link hops")
+
+	// Simulate missing offset for a non-empty file -> must error, not return empty bytes.
+	broken := idx.entries["real.txt"]
+	broken.HasOffset = false
+	idx.entries["real.txt"] = broken
+	_, err = idx.ReadFile("/real.txt", 1024)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "missing data offset")
+}

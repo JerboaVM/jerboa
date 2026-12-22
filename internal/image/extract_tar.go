@@ -114,6 +114,7 @@ func SnapshotTar(tarPath string) ([]TreeEntry, error) {
 	defer func() { _ = f.Close() }()
 	tr := tar.NewReader(f)
 	var entries []TreeEntry
+	count := 0
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -121,6 +122,10 @@ func SnapshotTar(tarPath string) ([]TreeEntry, error) {
 		}
 		if err != nil {
 			return nil, fmt.Errorf("snapshot tar: %w", err)
+		}
+		count++
+		if count > maxTarEntries {
+			return nil, fmt.Errorf("snapshot tar: archive exceeds %d entries", maxTarEntries)
 		}
 		rel, ok, err := cleanTarRel(hdr.Name)
 		if err != nil {
@@ -202,6 +207,7 @@ type TarEntryMeta struct {
 	Linkname   string
 	Order      int   // 0-based order of appearance in the tar archive
 	DataOffset int64 // byte offset of payload start in tarPath (regular files)
+	HasOffset  bool  // true when DataOffset was recorded via Seek
 }
 
 // TarIndex indexes a POSIX tar archive in memory so Jerboa can resolve guest
@@ -249,10 +255,14 @@ func IndexTar(tarPath string) (*TarIndex, error) {
 			tf = tar.TypeReg
 		}
 		var dataOff int64
+		var hasOff bool
 		if tf == tar.TypeReg {
-			if off, serr := f.Seek(0, io.SeekCurrent); serr == nil {
-				dataOff = off
+			off, serr := f.Seek(0, io.SeekCurrent)
+			if serr != nil {
+				return nil, fmt.Errorf("index tar seek %s: %w", rel, serr)
 			}
+			dataOff = off
+			hasOff = true
 		}
 		idx.entries[rel] = TarEntryMeta{
 			Path:       rel,
@@ -265,6 +275,7 @@ func IndexTar(tarPath string) (*TarIndex, error) {
 			Linkname:   hdr.Linkname,
 			Order:      order,
 			DataOffset: dataOff,
+			HasOffset:  hasOff,
 		}
 	}
 	return idx, nil
@@ -407,7 +418,10 @@ func (idx *TarIndex) ReadFile(guestPath string, maxBytes int64) ([]byte, error) 
 	if err != nil {
 		return nil, err
 	}
-	if meta.Typeflag == tar.TypeLink {
+	for hops := 0; meta.Typeflag == tar.TypeLink; hops++ {
+		if hops >= maxSymlinkHops {
+			return nil, fmt.Errorf("/%s: too many hard link hops", guestPath)
+		}
 		target, ok, err := cleanTarRel(meta.Linkname)
 		if err != nil || !ok {
 			return nil, fmt.Errorf("/%s: invalid hard link target %q", resolved, meta.Linkname)
@@ -424,25 +438,28 @@ func (idx *TarIndex) ReadFile(guestPath string, maxBytes int64) ([]byte, error) 
 	if meta.Size > maxBytes {
 		return nil, fmt.Errorf("/%s exceeds %d bytes", resolved, maxBytes)
 	}
+	if meta.Size == 0 {
+		return []byte{}, nil
+	}
+	if !meta.HasOffset {
+		return nil, fmt.Errorf("/%s: missing data offset in tar index", resolved)
+	}
 	f, err := os.Open(idx.tarPath) //nolint:gosec // controlled exported image tar
 	if err != nil {
 		return nil, fmt.Errorf("open base tar: %w", err)
 	}
 	defer func() { _ = f.Close() }()
-	if meta.DataOffset > 0 {
-		if _, err := f.Seek(meta.DataOffset, io.SeekStart); err != nil {
-			return nil, fmt.Errorf("seek /%s in base tar: %w", resolved, err)
-		}
-		data, err := io.ReadAll(io.LimitReader(f, meta.Size))
-		if err != nil {
-			return nil, fmt.Errorf("read /%s from base tar: %w", resolved, err)
-		}
-		if int64(len(data)) != meta.Size {
-			return nil, fmt.Errorf("short read /%s from base tar: got %d, want %d", resolved, len(data), meta.Size)
-		}
-		return data, nil
+	if _, err := f.Seek(meta.DataOffset, io.SeekStart); err != nil {
+		return nil, fmt.Errorf("seek /%s in base tar: %w", resolved, err)
 	}
-	return []byte{}, nil
+	data, err := io.ReadAll(io.LimitReader(f, meta.Size))
+	if err != nil {
+		return nil, fmt.Errorf("read /%s from base tar: %w", resolved, err)
+	}
+	if int64(len(data)) != meta.Size {
+		return nil, fmt.Errorf("short read /%s from base tar: got %d, want %d", resolved, len(data), meta.Size)
+	}
+	return data, nil
 }
 
 // DefaultHome mirrors defaultHome for a base tar: the single directory under

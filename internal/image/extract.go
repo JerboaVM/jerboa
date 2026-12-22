@@ -580,7 +580,10 @@ func joinInRoot(absRoot string, trail []string) (string, error) {
 		elems = append(elems, c)
 	}
 	joined := filepath.Clean(filepath.Join(elems...))
-	if joined != absRoot && !strings.HasPrefix(joined, absRoot+string(filepath.Separator)) {
+	if joined == absRoot {
+		return absRoot, nil
+	}
+	if !strings.HasPrefix(joined, absRoot+string(filepath.Separator)) {
 		return "", fmt.Errorf("guest path %q escapes root", strings.Join(trail, "/"))
 	}
 	return joined, nil
