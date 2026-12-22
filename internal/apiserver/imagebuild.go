@@ -184,7 +184,7 @@ func (s *Server) handleImageList() (any, *api.RPCError) {
 func pinImageDisk(diskPath string) (string, func(), error) {
 	dir, err := os.MkdirTemp("", "jerboa-pin-*")
 	if err != nil {
-		return "", nil, err
+		return "", nil, fmt.Errorf("pin image disk: %w", err)
 	}
 	cleanup := func() { _ = os.RemoveAll(dir) }
 	pinned := filepath.Join(dir, filepath.Base(diskPath))
@@ -194,28 +194,28 @@ func pinImageDisk(diskPath string) (string, func(), error) {
 	src, err := os.Open(diskPath) //nolint:gosec // controlled image store path
 	if err != nil {
 		cleanup()
-		return "", nil, err
+		return "", nil, fmt.Errorf("pin image disk: %w", err)
 	}
 	dst, err := os.Create(pinned) //nolint:gosec // controlled temp path
 	if err != nil {
 		_ = src.Close()
 		cleanup()
-		return "", nil, err
+		return "", nil, fmt.Errorf("pin image disk: %w", err)
 	}
 	_, copyErr := io.Copy(dst, src)
 	closeSrcErr := src.Close()
 	closeDstErr := dst.Close()
 	if copyErr != nil {
 		cleanup()
-		return "", nil, copyErr
+		return "", nil, fmt.Errorf("pin image disk: %w", copyErr)
 	}
 	if closeDstErr != nil {
 		cleanup()
-		return "", nil, closeDstErr
+		return "", nil, fmt.Errorf("pin image disk: %w", closeDstErr)
 	}
 	if closeSrcErr != nil {
 		cleanup()
-		return "", nil, closeSrcErr
+		return "", nil, fmt.Errorf("pin image disk: %w", closeSrcErr)
 	}
 	return pinned, cleanup, nil
 }
