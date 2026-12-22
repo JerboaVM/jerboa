@@ -213,39 +213,32 @@ lang = "raw"
 	require.Empty(t, cfg.Program.Path)
 }
 
-func TestLoadConfigPkgs(t *testing.T) {
+func TestLoadConfigPkgsRejectedWithMigrationHint(t *testing.T) {
 	dir := t.TempDir()
 	content := `[build]
 lang = "raw"
 pkgs = ["eyberg/postgresql:11.3.0"]
-pkg_source = "ops"
-`
-	require.NoError(t, os.WriteFile(filepath.Join(dir, ConfigFileName), []byte(content), 0o644))
-
-	cfg, err := LoadConfig(dir)
-	require.NoError(t, err)
-	require.Equal(t, []string{"eyberg/postgresql:11.3.0"}, cfg.Build.Pkgs)
-	require.Equal(t, "ops", cfg.Build.PkgSource)
-}
-
-func TestLoadConfigInvalidPkgSource(t *testing.T) {
-	dir := t.TempDir()
-	content := `[build]
-lang = "raw"
-pkg_source = "dockerhub"
 `
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ConfigFileName), []byte(content), 0o644))
 
 	_, err := LoadConfig(dir)
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "build.pkg_source")
+	require.Contains(t, err.Error(), "build.pkgs was removed")
+	require.Contains(t, err.Error(), "from")
 }
 
-func TestValidatePkgSource(t *testing.T) {
-	require.NoError(t, ValidatePkgSource("ops"))
-	require.NoError(t, ValidatePkgSource("jerboa"))
-	require.Error(t, ValidatePkgSource("docker"))
-	require.Error(t, ValidatePkgSource(""))
+func TestLoadConfigPkgSourceRejectedWithMigrationHint(t *testing.T) {
+	dir := t.TempDir()
+	content := `[build]
+lang = "raw"
+pkg_source = "ops"
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ConfigFileName), []byte(content), 0o644))
+
+	_, err := LoadConfig(dir)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "build.pkg_source was removed")
+	require.Contains(t, err.Error(), "from")
 }
 
 func TestLoadConfigProgramWithoutRaw(t *testing.T) {

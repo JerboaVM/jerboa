@@ -244,11 +244,10 @@ func (e *env) runOK(timeout time.Duration, args ...string) string {
 	return res.stdout
 }
 
-// seedVolume makes a volume holding the engine's data directory as its
-// package made it.
+// seedVolume makes a volume holding the engine's data directory from its image.
 func (e *env) seedVolume(eng dbEngine, name string) {
 	e.t.Helper()
-	args := []string{"volume", "create", name, "--size", "2G", "--seed-pkg", eng.pkg, "--pkg-source", "jerboa", "--src", eng.data}
+	args := []string{"volume", "create", name, "--size", "2G", "--seed-image", eng.name, "--src", eng.data}
 	e.runOK(20*time.Minute, args...)
 }
 

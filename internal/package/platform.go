@@ -3,8 +3,6 @@ package pkg
 import (
 	"archive/tar"
 	"bytes"
-	"compress/gzip"
-	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -15,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/AitorConS/jerboa/internal/naming"
 )
 
 // Provenance records reproducible source identity, never host paths or image environment.
@@ -459,85 +459,6 @@ func resolveContainerParent(c *containerFS, gp string) string {
 	return gp
 }
 
-func (s *Store) ForPlatform(platform string) (*Store, error) {
-	if err := ValidatePlatform(platform); err != nil {
-		return nil, err
-	}
-	return &Store{root: s.root, platform: platform, mu: s.mu, verifying: s.verifying}, nil
-}
-
-// Verify checks legacy content in place; it never rewrites the original package.
-func (s *Store) Verify(p Package, platform string) ([]File, Reference, error) {
-	selected := &Store{root: s.root, mu: s.mu, verifying: s.verifying}
-	if p.Platform != "" {
-		var err error
-		selected, err = s.ForPlatform(p.Platform)
-		if err != nil {
-			return nil, Reference{}, err
-		}
-	}
-	if p.Platform != "" && p.Platform != platform {
-		return nil, Reference{}, fmt.Errorf("package platform %s conflicts with %s", p.Platform, platform)
-	}
-	// Digests saved by an earlier build are reused for files that have not
-	// changed since, so an unchanged package is checked without being read.
-	pkgDir := selected.PackageDir(p.Name, p.Version)
-	defer s.verifying.lock(pkgDir)()
-	SeedDigests(pkgDir)
-	archivePath := filepath.Join(pkgDir, "files.tar.gz")
-	sum, err := fileDigest(archivePath)
-	if err != nil {
-		return nil, Reference{}, fmt.Errorf("platform operation: %w", err)
-	}
-	hash := hex.EncodeToString(sum[:])
-	if p.SHA256 != "" && !strings.EqualFold(hash, p.SHA256) {
-		return nil, Reference{}, ErrChecksumMismatch
-	}
-	if err := selected.Extract(p); err != nil {
-		return nil, Reference{}, err
-	}
-	files, err := selected.ExtractedFileList(p.Name, p.Version)
-	if err != nil {
-		return nil, Reference{}, err
-	}
-	if !archiveVerified(pkgDir, hash, files) {
-		if err := verifyExtractedArchive(archivePath, files); err != nil {
-			return nil, Reference{}, err
-		}
-	}
-	if p.ProgramPath != "" {
-		for i, f := range files {
-			if tarEntryName(f.GuestPath) == tarEntryName(p.ProgramPath) {
-				files[0], files[i] = files[i], files[0]
-				break
-			}
-		}
-	}
-	if err := ValidateFiles(files, platform); err != nil {
-		return nil, Reference{}, err
-	}
-	_ = SaveDigests(pkgDir, append(append([]File{}, files...), File{HostPath: archivePath}), hash)
-	found := false
-	for _, f := range files {
-		if !f.IsDir {
-			if _, err := ELFPlatform(f.HostPath); err == nil {
-				found = true
-			}
-		}
-	}
-	if p.Platform == "" && !found {
-		return nil, Reference{}, fmt.Errorf("legacy package %s has no ELF to verify its platform", p.Name)
-	}
-	content, err := ContentDigest(files)
-	if err != nil {
-		return nil, Reference{}, err
-	}
-	if p.ContentDigest != "" && content != p.ContentDigest {
-		return nil, Reference{}, fmt.Errorf("package %s:%s: %w (content %s, want %s)", p.Name, p.Version, ErrContentMismatch, content, p.ContentDigest)
-	}
-	return files, Reference{Source: "jerboa", Name: p.Name, Version: p.Version, Platform: platform, SHA256: hash, ContentDigest: content, Provenance: p.Provenance}, nil
-}
-
 // ValidateReferences bounds metadata to concrete, portable package identities.
 func ValidateReferences(refs []Reference, platform string) error {
 	for _, r := range refs {
@@ -555,11 +476,14 @@ func ValidateReferences(refs []Reference, platform string) error {
 				return err
 			}
 		} else {
-			id, err := ParseOpsIdentifier(r.Name + ":" + r.Version)
-			if err != nil {
+			ns, name, ok := strings.Cut(r.Name, "/")
+			if !ok || ns == "" || name == "" {
+				return fmt.Errorf("legacy ops package %q requires namespace/name", r.Name)
+			}
+			if err := naming.ValidateResourceName("package namespace", ns); err != nil {
 				return err
 			}
-			if err := validateOpsRef(id.Namespace, id.Name, id.Version); err != nil {
+			if err := validatePackageRef(name, r.Version); err != nil {
 				return err
 			}
 		}
@@ -584,68 +508,6 @@ func ValidateReferences(refs []Reference, platform string) error {
 				return fmt.Errorf("unknown provenance kind %q", p.Kind)
 			}
 		}
-	}
-	return nil
-}
-
-// Verify the cached extraction still matches the archive whose hash is recorded.
-func verifyExtractedArchive(archivePath string, files []File) error {
-	af, err := os.Open(archivePath) //nolint:gosec // package store path
-	if err != nil {
-		return fmt.Errorf("platform operation: %w", err)
-	}
-	defer func() { _ = af.Close() }()
-	gz, err := gzip.NewReader(af)
-	if err != nil {
-		return fmt.Errorf("platform operation: %w", err)
-	}
-	defer gz.Close()
-	end := &endChecked{r: gz}
-	tr := tar.NewReader(end)
-	expected := map[string][32]byte{}
-	for {
-		hdr, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return fmt.Errorf("platform operation: %w", err)
-		}
-		if hdr.Typeflag != tar.TypeReg {
-			continue
-		}
-		h := sha256.New()
-		if _, err := io.Copy(h, tr); err != nil {
-			return fmt.Errorf("platform operation: %w", err)
-		}
-		var sum [32]byte
-		copy(sum[:], h.Sum(nil))
-		name := tarEntryName(hdr.Name)
-		if old, ok := expected[name]; ok && old != sum {
-			return fmt.Errorf("archive collision at %s", name)
-		}
-		expected[name] = sum
-	}
-	if err := end.complete(); err != nil {
-		return fmt.Errorf("platform operation: %w", err)
-	}
-	for _, f := range files {
-		if f.IsDir {
-			continue
-		}
-		got, err := fileDigest(f.HostPath)
-		if err != nil {
-			return fmt.Errorf("platform operation: %w", err)
-		}
-		name := tarEntryName(f.GuestPath)
-		want, ok := expected[name]
-		if !ok || got != want {
-			return fmt.Errorf("cached package content differs from archive at %s", name)
-		}
-		delete(expected, name)
-	}
-	if len(expected) != 0 {
-		return fmt.Errorf("cached package extraction is incomplete")
 	}
 	return nil
 }

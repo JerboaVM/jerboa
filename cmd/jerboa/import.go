@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"path"
 	"sort"
 	"strings"
@@ -343,4 +344,42 @@ func parseEnvPairs(pairs []string) (map[string]string, error) {
 		out[k] = v
 	}
 	return out, nil
+}
+
+// deriveDockerProgram inspects dockerImage, rejects shell launchers (a
+// unikernel cannot run them), and resolves bare names on the container's PATH.
+func deriveDockerProgram(cmd *cobra.Command, dockerImage string) (string, error) {
+	cfg, err := pkg.InspectDockerImage(dockerImage)
+	if err != nil {
+		return "", err
+	}
+	candidate := cfg.ProgramCandidate()
+	if candidate == "" {
+		return "", fmt.Errorf("image %s declares no Entrypoint or Cmd; pass --file with the binary to extract", dockerImage)
+	}
+	if pkg.IsShellLauncher(candidate) {
+		return "", fmt.Errorf(
+			"image %s starts through a shell launcher (%s), which cannot run in a single-process unikernel;\n"+
+				"pass --file with the real binary the script launches (e.g. --file /usr/local/bin/redis-server)",
+			dockerImage, candidate)
+	}
+	resolved, err := pkg.ResolveDockerProgramPath(dockerImage, candidate)
+	if err != nil {
+		return "", err
+	}
+	printDerivedProgram(cmd.ErrOrStderr(), resolved, cfg.ProgramArgs())
+	return resolved, nil
+}
+
+// printDerivedProgram reports the program read from the image config.
+func printDerivedProgram(w io.Writer, resolved string, args []string) {
+	fmt.Fprintf(w, "Derived program from image config: %s", termField(resolved))
+	if len(args) > 0 {
+		clean := make([]string, len(args))
+		for i, a := range args {
+			clean[i] = termField(a)
+		}
+		fmt.Fprintf(w, " (image args: %v — override with --arg)", clean)
+	}
+	fmt.Fprintln(w)
 }

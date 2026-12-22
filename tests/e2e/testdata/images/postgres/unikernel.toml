@@ -7,10 +7,10 @@
 # (superuser postgres, password postgres). It forks a backend per
 # connection: the kernel's fork capability.
 
+from = "jerboa/postgres:19"
+
 [build]
 lang = "raw"
-pkg_source = "jerboa"
-pkgs = ["postgresql:18.7"]
 disk_size = "1G"
 
 [program]

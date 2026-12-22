@@ -171,7 +171,7 @@ func CheckImage(binaryPath string, files []pkg.File, entrypoint string) []Findin
 		findings = append(findings, Finding{
 			Severity: Error,
 			Message:  fmt.Sprintf("shared library %s (needed by %s) is not in the image", lib, requester),
-			Hint:     "add the package that ships it with --pkg / [build] pkgs, or use a statically linked program",
+			Hint:     `build on top of a base image that ships it (from = "..." in unikernel.toml), include it with [[copy]], or use a statically linked program`,
 		})
 	}
 

@@ -44,7 +44,7 @@ cd "$TMPDIR/php-${VERSION}"
   --with-pdo-sqlite \
   --with-zlib
 make -j"$(nproc)" || make
-make install DESTDIR="$TMPDIR/install"
+make install INSTALL_ROOT="$TMPDIR/install"
 
 BINARY="$TMPDIR/install/usr/local/bin/php"
 if [ ! -f "$BINARY" ]; then
@@ -59,6 +59,6 @@ mkdir -p "$OUTDIR"
 cp "$BINARY" "$OUTDIR/php"
 chmod +x "$OUTDIR/php"
 
-# Note: archive-package.py invokes `jerboa pkg create`, which resolves the full
-# ELF shared-library closure via pkg.LocalFiles for the binary and mapped ELF files.
+# Note: archive-package.py resolves the ELF shared-library closure via ldd
+# for the binary and any mapped ELF files under rootfs/.
 echo "Built ${NAME}:${VERSION}"

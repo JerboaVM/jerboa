@@ -41,7 +41,7 @@ func runStages(t *testing.T, cfg *builder.Config, project string) (map[string]st
 	t.Helper()
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
-	binary, _, files, cleanup, cleanupKept, err := buildStages(cmd, cfg, builder.Sandbox{Off: true}, project, nil, "", "", nil, io.Discard, io.Discard)
+	binary, _, _, _, files, cleanup, cleanupKept, err := buildStages(cmd, cfg, builder.Sandbox{Off: true}, project, nil, "", "", io.Discard, io.Discard)
 	require.NoError(t, err)
 	if cleanup {
 		t.Cleanup(func() { _ = os.Remove(binary) })
@@ -120,7 +120,7 @@ func TestBuildStagesRejectAStageOutputThatIsNotARegularFile(t *testing.T) {
 	}}
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
-	_, _, _, _, _, err := buildStages(cmd, cfg, builder.Sandbox{Off: true}, project, nil, "", "", nil, io.Discard, io.Discard)
+	_, _, _, _, _, _, _, err := buildStages(cmd, cfg, builder.Sandbox{Off: true}, project, nil, "", "", io.Discard, io.Discard)
 	require.ErrorContains(t, err, "is not a regular file")
 }
 

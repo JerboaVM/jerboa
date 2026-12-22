@@ -400,10 +400,10 @@ Supported build modes:
 - `rust`
 - `raw`
 
-Runtime packages (the Node/Python runtimes, database servers, shared
-libraries) come from the **ops ecosystem by default** (`--pkg-source ops`);
-`unikernel.toml` can override build/run defaults, declare packages
-(`pkgs = [...]`), and run pre-build steps.
+Interpreted projects build on top of an official base image (`jerboa/node:22`
+or `jerboa/python:3.12` by default, or any base image declared with `from` in
+`unikernel.toml` or `--from`). `unikernel.toml` can also override build/run
+defaults, copy extra files with `[[copy]]`, and run pre-build steps.
 
 Before assembling the image, the build runs **preflight checks** (is the
 program a bootable Linux ELF? are all its shared libraries in the image?) and
@@ -607,14 +607,13 @@ jerboa volume inspect data
 ```
 
 A fresh volume is empty — mounting it over a path that has baked data (e.g. a
-pre-initialized database) shadows that data. Create and seed in one step, with
-the package of the same version as the image (here the official
-`jerboa/postgres`, PostgreSQL 19.0):
+pre-initialized database) shadows that data. Create and seed in one step,
+directly from the pulled image (here the official `jerboa/postgres`):
 
 ```bash
 jerboa pull jerboa/postgres
 jerboa volume create pgdata --size 2G \
-  --seed-pkg postgresql:19.0 --pkg-source jerboa --src /var/lib/postgresql/data
+  --seed-image jerboa/postgres --src /var/lib/postgresql/data
 jerboa network create pgnet
 echo 'POSTGRES_PASSWORD=change-me' > postgres.env
 jerboa run -d --name pg jerboa/postgres --network pgnet -p 127.0.0.1:5432:5432 \

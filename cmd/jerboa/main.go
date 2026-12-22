@@ -128,7 +128,7 @@ func newRootCmd() *cobra.Command {
 		newComposeCmd(&endpoint, &outputFmt),
 		newVolumeCmd(&endpoint, &storePath, &outputFmt, &verbose),
 		newVersionCmd(&endpoint),
-		newPkgCmd(&endpoint),
+		newRemovedPkgCmd(),
 		newNetworkCmd(&endpoint, &outputFmt),
 		newSnapshotCmd(&endpoint, &outputFmt),
 		newDNSCmd(&endpoint, &outputFmt),
@@ -150,15 +150,6 @@ func newRootCmd() *cobra.Command {
 // daemon. Local-only command groups and the bare root are excluded so that
 // e.g. `jerboa config` never starts the Windows daemon.
 func needsDaemon(cmd *cobra.Command) bool {
-	// `pkg load` downloads a package and then builds AND runs an image through
-	// the daemon (api.Dial → Image.Build/VM.Run), so despite living in the
-	// otherwise-local `pkg` group it must trigger the same Windows daemon
-	// auto-start and token resolution — otherwise it dials the loopback
-	// default and fails with "connection refused" (E2E finding, same class as
-	// F-019 for sign/verify).
-	if cmd.Name() == "load" && cmd.Parent() != nil && cmd.Parent().Name() == "pkg" {
-		return true
-	}
 	// sign/verify are intentionally NOT excluded here: they resolve the image's
 	// disk digest through the daemon (api.Dial → Image.Get), so on Windows they
 	// must trigger the same daemon auto-start and token resolution as any

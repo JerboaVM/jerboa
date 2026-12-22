@@ -73,7 +73,7 @@ func fdCommands() []fdCommand {
 		{"volume ls", []string{"volume", "ls"}},
 		{"volume rm", []string{"volume", "rm", "data"}},
 		{"volume inspect", []string{"volume", "inspect", "data"}},
-		{"volume seed", []string{"volume", "seed", "data", "--pkg", "eyberg/none:1"}},
+		{"volume seed", []string{"volume", "seed", "data", "--image", "jerboa/postgres:19"}},
 	}
 }
 

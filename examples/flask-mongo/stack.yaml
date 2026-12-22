@@ -9,8 +9,8 @@ version: "1"
 
 services:
   db:
-    image: mongodb:latest
-    memory: 512M
+    image: jerboa/mongodb:9.0
+    memory: 1G
     networks: [app]
     ports:
       - "27017:27017"

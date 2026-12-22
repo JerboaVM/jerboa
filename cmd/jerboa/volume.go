@@ -8,13 +8,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
 	"github.com/AitorConS/jerboa/internal/api"
-	"github.com/AitorConS/jerboa/internal/builder"
 	pkg "github.com/AitorConS/jerboa/internal/package"
 	"github.com/AitorConS/jerboa/internal/volume"
 )
@@ -133,41 +131,33 @@ VM.
   jerboa run jerboa/postgres:17 -v pgdata:/var/lib/postgresql/data -p 5432:5432`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			sources := 0
-			if fromDir != "" {
-				sources++
+			if cmd.Flags().Changed("pkg") || cmd.Flags().Changed("pkg-source") {
+				return fmt.Errorf("volume seed: --pkg and --pkg-source were removed in 0.1.0; use --image <image> [--src <path>] instead")
 			}
-			if imageRef != "" {
-				sources++
+			if fromDir != "" && imageRef != "" {
+				return fmt.Errorf("volume seed: --image and --from-dir are mutually exclusive: give one")
 			}
-			if len(pkgs) > 0 {
-				sources++
-			}
-			if sources > 1 {
-				return fmt.Errorf("volume seed: --image, --from-dir and --pkg are mutually exclusive: give one")
-			}
-			if sources == 0 {
-				return fmt.Errorf("volume seed: specify --image, --from-dir or --pkg")
+			if fromDir == "" && imageRef == "" {
+				return fmt.Errorf("volume seed: specify --image or --from-dir")
 			}
 			if imageRef != "" {
 				return seedVolumeFromImage(cmd, endpoint, verbose, args[0], imageRef, src, platform, verify, identity, cmd.OutOrStdout())
 			}
-			if fromDir != "" {
-				files, err := dirSeedFiles("--from-dir", fromDir)
-				if err != nil {
-					return fmt.Errorf("volume seed: %w", err)
-				}
-				return seedVolumeFromDir(cmd, endpoint, verbose, args[0], fromDir, files, cmd.OutOrStdout())
+			files, err := dirSeedFiles("--from-dir", fromDir)
+			if err != nil {
+				return fmt.Errorf("volume seed: %w", err)
 			}
-			return seedVolumeFromPkgs(cmd, endpoint, verbose, args[0], pkgs, pkgSource, src)
+			return seedVolumeFromDir(cmd, endpoint, verbose, args[0], fromDir, files, cmd.OutOrStdout())
 		},
 	}
 	cmd.Flags().StringVar(&imageRef, "image", "", "image providing the seed files (local or registry reference)")
 	cmd.Flags().BoolVar(&verify, "verify", false, "require a valid signature when pulling --image")
 	cmd.Flags().StringVar(&identity, "identity", "", "require a signature from this publisher identity when pulling --image")
 	cmd.Flags().StringVar(&platform, "platform", "", "platform when pulling --image (e.g. linux/amd64, linux/arm64)")
-	cmd.Flags().StringArrayVar(&pkgs, "pkg", nil, "package providing the seed files (repeatable)")
-	cmd.Flags().StringVar(&pkgSource, "pkg-source", "ops", "package source: \"ops\" (default) or \"jerboa\"")
+	cmd.Flags().StringArrayVar(&pkgs, "pkg", nil, "")
+	cmd.Flags().StringVar(&pkgSource, "pkg-source", "", "")
+	_ = cmd.Flags().MarkHidden("pkg")
+	_ = cmd.Flags().MarkHidden("pkg-source")
 	cmd.Flags().StringVar(&src, "src", "/", "in-image subtree whose contents become the volume root (e.g. /var/lib/postgresql/data)")
 	cmd.Flags().StringVar(&fromDir, "from-dir", "", "seed from this directory on this machine instead of an image: its contents become the volume root")
 	return cmd
@@ -231,33 +221,6 @@ func seedVolumeFromImage(cmd *cobra.Command, endpoint *string, verbose *bool, na
 	}
 	fmt.Fprintf(report, "%s seeded from %s (%s)\n", name, imageRef, formatSize(res.SizeBytes))
 	return nil
-}
-
-// seedVolumeFromPkgs resolves pkgs, narrows them to the src subtree, and writes
-// the result into the named volume via the daemon's mkfs. Shared by
-// `volume seed` and `volume create --seed-pkg`.
-func seedVolumeFromPkgs(cmd *cobra.Command, endpoint *string, verbose *bool, name string, pkgs []string, pkgSource, src string) error {
-	if err := builder.ValidatePkgSource(pkgSource); err != nil {
-		return fmt.Errorf("volume seed: %w", err)
-	}
-	warnMangledImagePath(cmd.ErrOrStderr(), "--src", src)
-	what := strings.Join(pkgs, ", ")
-	return seedVolume(cmd, endpoint, verbose, name, what, cmd.OutOrStdout(), func(sp *Spinner) ([]pkg.File, error) {
-		sp.Start("Resolving packages")
-		var files []pkg.File
-		var err error
-		if pkgSource == "ops" {
-			files, err = resolveOpsPackages(cmd.Context(), pkgs)
-		} else {
-			files, err = resolvePackages(cmd.Context(), pkgs)
-		}
-		if err != nil {
-			sp.Fail("Package resolution failed")
-			return nil, err
-		}
-		sp.Done(fmt.Sprintf("Resolved %s", what))
-		return remapSeedFiles(files, src)
-	})
 }
 
 // seedVolumeFromDir writes files, the tree under dir as dirSeedFiles listed
@@ -381,38 +344,6 @@ func dirSeedFiles(what, dir string) ([]pkg.File, error) {
 	return files, nil
 }
 
-// remapSeedFiles narrows resolved package files to those under src and rebases
-// their guest paths so src's contents sit at the volume root. src "/" keeps the
-// whole tree. The volume is mounted onto a guest directory at run time, so the
-// seeded files must be rooted there (e.g. /db's children become the volume root,
-// and mounting at /db restores them).
-func remapSeedFiles(files []pkg.File, src string) ([]pkg.File, error) {
-	want := strings.Trim(filepath.ToSlash(src), "/")
-	out := make([]pkg.File, 0, len(files))
-	for _, f := range files {
-		gp := strings.TrimPrefix(filepath.ToSlash(f.GuestPath), "/")
-		var rel string
-		switch {
-		case want == "":
-			rel = gp
-		case gp == want:
-			continue // the subtree root dir itself; its children carry the data
-		case strings.HasPrefix(gp, want+"/"):
-			rel = strings.TrimPrefix(gp, want+"/")
-		default:
-			continue
-		}
-		if rel == "" {
-			continue
-		}
-		out = append(out, pkg.File{HostPath: f.HostPath, GuestPath: rel, IsDir: f.IsDir})
-	}
-	if len(out) == 0 {
-		return nil, fmt.Errorf("no files found under --src %q in the resolved packages", src)
-	}
-	return out, nil
-}
-
 func newVolumeCreateCmd(endpoint *string, verbose *bool) *cobra.Command {
 	var (
 		size      string
@@ -443,19 +374,12 @@ files a program reads (configuration, routes, a site):
   jerboa run jerboa/nginx -v site:/etc/nginx/html:ro -p 8080:80`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if cmd.Flags().Changed("seed-pkg") || cmd.Flags().Changed("pkg-source") {
+				return fmt.Errorf("volume create: --seed-pkg and --pkg-source were removed in 0.1.0; use --seed-image <image> [--src <path>] instead")
+			}
 			name := args[0]
-			sources := 0
-			if fromDir != "" {
-				sources++
-			}
-			if seedImage != "" {
-				sources++
-			}
-			if len(seedPkgs) > 0 {
-				sources++
-			}
-			if sources > 1 {
-				return fmt.Errorf("volume create: --seed-image, --from-dir and --seed-pkg are mutually exclusive: give one")
+			if fromDir != "" && seedImage != "" {
+				return fmt.Errorf("volume create: --seed-image and --from-dir are mutually exclusive: give one")
 			}
 			sizeBytes, err := volume.ParseSize(size)
 			if err != nil {
@@ -494,11 +418,6 @@ files a program reads (configuration, routes, a site):
 					return rollback(err)
 				}
 			}
-			if len(seedPkgs) > 0 {
-				if err := seedVolumeFromPkgs(cmd, endpoint, verbose, name, seedPkgs, pkgSource, src); err != nil {
-					return rollback(err)
-				}
-			}
 			if fromDir != "" {
 				if err := seedVolumeFromDir(cmd, endpoint, verbose, name, fromDir, dirFiles, cmd.OutOrStdout()); err != nil {
 					return rollback(err)
@@ -513,8 +432,10 @@ files a program reads (configuration, routes, a site):
 	cmd.Flags().BoolVar(&verify, "verify", false, "require a valid signature when pulling --seed-image")
 	cmd.Flags().StringVar(&identity, "identity", "", "require a signature from this publisher identity when pulling --seed-image")
 	cmd.Flags().StringVar(&platform, "platform", "", "platform when pulling --seed-image (e.g. linux/amd64, linux/arm64)")
-	cmd.Flags().StringArrayVar(&seedPkgs, "seed-pkg", nil, "seed the new volume with data from this package (repeatable)")
-	cmd.Flags().StringVar(&pkgSource, "pkg-source", "ops", "package source for --seed-pkg: \"ops\" (default) or \"jerboa\"")
+	cmd.Flags().StringArrayVar(&seedPkgs, "seed-pkg", nil, "")
+	cmd.Flags().StringVar(&pkgSource, "pkg-source", "", "")
+	_ = cmd.Flags().MarkHidden("seed-pkg")
+	_ = cmd.Flags().MarkHidden("pkg-source")
 	cmd.Flags().StringVar(&src, "src", "/", "in-image subtree whose contents become the volume root (e.g. /var/lib/postgresql/data)")
 	cmd.Flags().StringVar(&fromDir, "from-dir", "", "seed the new volume from this directory on this machine: its contents become the volume root")
 	return cmd

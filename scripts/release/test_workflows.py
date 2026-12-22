@@ -199,6 +199,7 @@ class WorkflowContracts(unittest.TestCase):
   self.assertIn("needs.select.outputs.any_tests == 'true'",test)
   self.assertIn('scripts/package-e2e.sh',test)
  def test_archive_package_keeps_empty_directories(self):
+  import tarfile
   with tempfile.TemporaryDirectory() as d:
    root=Path(d)/'dist/pkg/postgresql/18.7'
    (root/'rootfs/var/lib/postgresql/data/pgdata/pg_notify').mkdir(parents=True)
@@ -206,19 +207,72 @@ class WorkflowContracts(unittest.TestCase):
    (root/'rootfs/var/lib/postgresql/data/pgdata/global').mkdir()
    (root/'rootfs/var/lib/postgresql/data/pgdata/global/pg_control').write_text('x')
    (root/'postgres').write_text('ELF')
-   log=Path(d)/'args'
-   fake=Path(d)/'dist/jerboa'
-   fake.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > '+str(log)+'\n')
-   fake.chmod(0o755)
-   subprocess.run([sys.executable,str(ROOT/'scripts/release/archive-package.py')],cwd=d,check=True,env={**os.environ,'PACKAGE_NAME':'postgresql','PACKAGE_VERSION':'18.7'})
-   args=log.read_text().splitlines()
-  maps=[args[i+1].split('=',1)[1] for i,a in enumerate(args) if a=='--map']
-  # The empty directory is mapped; a directory with entries comes with them.
-  self.assertIn('/var/lib/postgresql/data/pgdata/pg_notify',maps)
-  self.assertIn('/var/lib/postgresql/data/pgdata/PG_VERSION',maps)
-  self.assertIn('/var/lib/postgresql/data/pgdata/global/pg_control',maps)
-  self.assertNotIn('/var/lib/postgresql/data/pgdata/global',maps)
-  self.assertEqual(args[args.index('--program-path')+1],'/usr/local/bin/postgres')
+   (root/'postgres').chmod(0o755)
+   home=Path(d)/'home'
+   subprocess.run([sys.executable,str(ROOT/'scripts/release/archive-package.py')],cwd=d,check=True,env={**os.environ,'HOME':str(home),'PACKAGE_NAME':'postgresql','PACKAGE_VERSION':'18.7'})
+   metas=list((home/'.jerboa/packages/postgresql/18.7').rglob('meta.json'))
+   self.assertEqual(len(metas),1)
+   meta=json.loads(metas[0].read_text())
+   self.assertEqual(meta['program_path'],'/usr/local/bin/postgres')
+   archive=metas[0].parent/'files.tar.gz'
+   self.assertEqual(meta['sha256'],hashlib.sha256(archive.read_bytes()).hexdigest())
+   # Pin content_digest against internal/package/content.go digestEntries format:
+   # "<644|755> <sha256> <path>\n" over regular files only, sorted by path.
+   elf_sha=hashlib.sha256(b'ELF').hexdigest()
+   ver_sha=hashlib.sha256(b'18\n').hexdigest()
+   ctl_sha=hashlib.sha256(b'x').hexdigest()
+   want_lines=''.join([
+    f'755 {elf_sha} usr/local/bin/postgres\n',
+    f'644 {ver_sha} var/lib/postgresql/data/pgdata/PG_VERSION\n',
+    f'644 {ctl_sha} var/lib/postgresql/data/pgdata/global/pg_control\n',
+   ])
+   self.assertEqual(meta['content_digest'],'sha256:'+hashlib.sha256(want_lines.encode()).hexdigest())
+   with tarfile.open(archive,'r:gz') as tf:
+    names={m.name.rstrip('/'):m for m in tf.getmembers()}
+   # The empty directory is archived; a directory with entries comes with them.
+   self.assertIn('var/lib/postgresql/data/pgdata/pg_notify',names)
+   self.assertTrue(names['var/lib/postgresql/data/pgdata/pg_notify'].isdir())
+   self.assertIn('var/lib/postgresql/data/pgdata/PG_VERSION',names)
+   self.assertIn('var/lib/postgresql/data/pgdata/global/pg_control',names)
+   self.assertNotIn('var/lib/postgresql/data/pgdata/global',names)
+   self.assertIn('usr/local/bin/postgres',names)
+ def test_archive_package_symlinks_and_ldd_closure(self):
+  import tarfile
+  with tempfile.TemporaryDirectory() as d:
+   dp=Path(d)
+   root=dp/'dist/pkg/ruby/3.4.13'
+   (root/'rootfs/usr/local/lib').mkdir(parents=True)
+   (root/'rootfs/usr/local/lib/libruby.so.3.4').write_bytes(b'LIBDATA')
+   os.symlink('libruby.so.3.4',root/'rootfs/usr/local/lib/libruby.so')
+   # Fake ELF binary (starts with \x7fELF, little-endian x86_64 machine=62).
+   elf_hdr=b'\x7fELF\x02\x01\x01' + b'\x00'*11 + b'\x3e\x00' + b'\x00'*44
+   (root/'ruby').write_bytes(elf_hdr)
+   (root/'ruby').chmod(0o755)
+   # Fake shared library + fake ldd on PATH to exercise ldd_deps closure.
+   fake_lib=dp/'libfake.so.1'
+   fake_lib.write_bytes(b'SHAREDLIB')
+   fake_bin=dp/'bin';fake_bin.mkdir()
+   fake_ldd=fake_bin/'ldd'
+   fake_ldd.write_text(f'#!/bin/sh\necho "libfake.so.1 => {fake_lib} (0x00007f000000)"\n')
+   fake_ldd.chmod(0o755)
+   home=dp/'home'
+   env={**os.environ,'HOME':str(home),'PATH':str(fake_bin)+os.pathsep+os.environ.get('PATH',''),'PACKAGE_NAME':'ruby','PACKAGE_VERSION':'3.4.13'}
+   subprocess.run([sys.executable,str(ROOT/'scripts/release/archive-package.py')],cwd=d,check=True,env=env)
+   archive=next((home/'.jerboa/packages/ruby/3.4.13').rglob('files.tar.gz'))
+   with tarfile.open(archive,'r:gz') as tf:
+    members={m.name:m for m in tf.getmembers()}
+   self.assertIn('usr/local/lib/libruby.so',members)
+   self.assertTrue(members['usr/local/lib/libruby.so'].issym())
+   self.assertEqual(members['usr/local/lib/libruby.so'].linkname,'libruby.so.3.4')
+   lib_guest=str(fake_lib).lstrip('/')
+   self.assertIn(lib_guest,members)
+   self.assertTrue(members[lib_guest].isfile())
+   # A relative symlink escaping rootfs/ must be rejected rather than dereferenced.
+   (dp/'host-secret.txt').write_text('secret')
+   os.symlink('../../../../../../host-secret.txt',root/'rootfs/usr/local/lib/escape')
+   res=subprocess.run([sys.executable,str(ROOT/'scripts/release/archive-package.py')],cwd=d,env=env,capture_output=True,text=True)
+   self.assertNotEqual(res.returncode,0)
+   self.assertIn('escapes rootfs',res.stderr)
  def test_package_index_is_immutable(self):
   script=ROOT/'scripts/package-index.py'
   def stage(root,data,content):

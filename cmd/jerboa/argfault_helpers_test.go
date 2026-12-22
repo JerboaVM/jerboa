@@ -59,11 +59,6 @@ func afIsolate(t *testing.T) *afEnv {
 		client.ForgetDiscoveries()
 	})
 
-	// The package stores are package-level overrides, not home-relative.
-	origPkg, origOps := pkgStoreDir, opsPkgStoreDir
-	pkgStoreDir, opsPkgStoreDir = filepath.Join(home, "packages"), filepath.Join(home, "packages-ops")
-	t.Cleanup(func() { pkgStoreDir, opsPkgStoreDir = origPkg, origOps })
-
 	e := &afEnv{t: t, home: home, dials: &atomic.Int64{}}
 	e.host = "unix://" + afIdleSocket(t, e.dials)
 	return e

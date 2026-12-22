@@ -107,14 +107,6 @@ func TestEveryCommandChecksItsArgumentCount(t *testing.T) {
 		{[]string{"registry", "repo", "rm"}, "accepts 1 arg(s), received 0"},
 		{[]string{"registry", "verify"}, "accepts 1 arg(s), received 0"},
 		{[]string{"registry", "signers", "forget"}, "accepts 1 arg(s), received 0"},
-
-		{[]string{"pkg", "search"}, "accepts 1 arg(s), received 0"},
-		{[]string{"pkg", "get"}, "accepts 1 arg(s), received 0"},
-		{[]string{"pkg", "remove"}, "accepts 1 arg(s), received 0"},
-		{[]string{"pkg", "create", "name"}, "accepts 2 arg(s), received 1"},
-		{[]string{"pkg", "from-docker", "name"}, "accepts 2 arg(s), received 1"},
-		{[]string{"pkg", "push", "name:1"}, "accepts 2 arg(s), received 1"},
-		{[]string{"pkg", "load"}, "accepts 1 arg(s), received 0"},
 	}
 	for _, tc := range cases {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
@@ -194,7 +186,7 @@ func TestUnknownCommandsAndFlags(t *testing.T) {
 // subcommand believes it succeeded.
 func TestMistypedSubcommandOfAGroupFails(t *testing.T) {
 	e := afIsolate(t)
-	for _, group := range []string{"volume", "network", "compose", "snapshot", "config", "system", "pkg", "registry", "dns", "images"} {
+	for _, group := range []string{"volume", "network", "compose", "snapshot", "config", "system", "registry", "dns", "images"} {
 		res := e.run(group, "no-such-subcommand", "x")
 		if res.err == nil {
 			t.Errorf("`jerboa %s no-such-subcommand` exits 0; a typo in a subcommand must be an error", group)
@@ -229,7 +221,7 @@ func TestImagesRefusesAnUnknownSubcommand(t *testing.T) {
 // A group named alone is a request for its help, never an action.
 func TestBareGroupsOnlyPrintHelp(t *testing.T) {
 	e := afIsolate(t)
-	for _, group := range []string{"volume", "network", "compose", "snapshot", "config", "system", "pkg", "registry", "dns"} {
+	for _, group := range []string{"volume", "network", "compose", "snapshot", "config", "system", "registry", "dns"} {
 		res := e.run(group)
 		require.NoError(t, res.err, group)
 		require.Contains(t, res.stdout, "Usage:", group)
@@ -257,8 +249,8 @@ func TestVolumeCommandsRejectBadInputBeforeReachingTheDaemon(t *testing.T) {
 		{"size zero", []string{"volume", "create", "data", "--size", "0"}, "--size must be greater than 0"},
 		{"size zero with unit", []string{"volume", "create", "data", "--size", "0M"}, "--size must be greater than 0"},
 		{"size negative", []string{"volume", "create", "data", "--size", "-1G"}, "--size must be greater than 0"},
-		{"seed without package", []string{"volume", "seed", "data"}, "specify --image, --from-dir or --pkg"},
-		{"seed unknown source", []string{"volume", "seed", "data", "--pkg", "a/b:1", "--pkg-source", "npm"}, "volume seed: "},
+		{"seed without source", []string{"volume", "seed", "data"}, "specify --image or --from-dir"},
+		{"seed removed --pkg", []string{"volume", "seed", "data", "--pkg", "a/b:1"}, "volume seed: --pkg and --pkg-source were removed"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

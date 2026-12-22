@@ -7,16 +7,18 @@ nav_order: 12
 
 # Package recipes
 
-The first-party package index (`pkg_source = "jerboa"`) is built by the
-**Package Build** workflow (`.github/workflows/packages.yml`) from recipes in
-this repository. A recipe is two things:
+Internal runtime and server archives used to assemble official `jerboa/*` base
+images (in [`jerboa-images`](https://github.com/AitorConS/jerboa-images)) are
+built by the **Package Build** workflow (`.github/workflows/packages.yml`) from
+recipes in this repository. A recipe is two things:
 
 - an entry in `scripts/release/packages.json`, which pins the source;
 - a build script, `scripts/build-<package>.sh`, which turns that source into
   a program (and, optionally, the files it needs at runtime).
 
-`scripts/release/archive-package.py` then runs `jerboa pkg create` on the
-result, and `scripts/package-index.py` publishes it.
+`scripts/release/archive-package.py` then packages the executable, its ELF
+shared-library closure, and any `rootfs/` tree into a deterministic archive,
+and `scripts/package-index.py` publishes it to the internal release index.
 
 ## The recipe entry
 
@@ -297,30 +299,26 @@ warning, and the next publish refuses to run until it was done.
 
 4. Build it locally in the same container before pushing (here for the
    machine's own architecture; `jerboa` must be a Linux build of the CLI for
-   that architecture, for example
-   `GOOS=linux CGO_ENABLED=0 go build -o dist/jerboa-linux ./cmd/jerboa`):
+4. Test the build script and `archive-package.py` in the pinned Ubuntu 24.04
+   container:
 
    ```sh
-   docker run --rm -v "$PWD:/src:ro" -v "$PWD/dist/jerboa-linux:/jerboa:ro" \
+   docker run --rm -v "$PWD:/src:ro" \
      -e SOURCE_DATE_EPOCH=1704067200 \
      ubuntu@sha256:68ee22004a9109b44973313b02ff7b1de250f1de0f5ecb628d73f579aaff33ac bash -c '
        apt-get update -q && apt-get install -y -q --no-install-recommends \
          ca-certificates curl python3 build-essential libevent-dev
-       cp -a /src /work && cd /work && mkdir -p dist && cp /jerboa dist/jerboa
+       cp -a /src /work && cd /work
        PACKAGE_NAME=memcached PACKAGE_VERSION=1.6.29 bash scripts/build-memcached.sh
        PACKAGE_NAME=memcached PACKAGE_VERSION=1.6.29 python3 scripts/release/archive-package.py
        cat ~/.jerboa/packages/memcached/1.6.29/*/meta.json'
    ```
 
-5. Use it from a project once it is published:
+5. Consume the published archive from an image definition in `jerboa-images`
+   (`unikernel.toml` using `lang = "raw"`, `[[copy]]`, and `[program] name` /
+   `version` for the SBOM), then pull or layer on top of the resulting official
+   image:
 
-   ```toml
-   [build]
-   lang = "raw"
-   pkg_source = "jerboa"
-   pkgs = ["memcached:1.6.29"]
-
-   [program]
-   path = "/usr/local/bin/memcached"
-   args = ["-u", "root", "-l", "0.0.0.0"]
+   ```sh
+   jerboa pull jerboa/memcached
    ```

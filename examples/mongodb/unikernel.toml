@@ -1,31 +1,10 @@
-[build]
-# raw build: mongod is a prebuilt binary from a package (below), not compiled.
-lang = "raw"
+# MongoDB Community Server (SSPL-1.0) on top of the official jerboa/mongodb image.
+#
+#   jerboa build . --name mongodb
+#   jerboa run mongodb -p 127.0.0.1:27017:27017
 
-# Provides the `mongod` binary named in [program]. Declared here so
-# `jerboa build examples/mongodb` needs no --pkg flag; pinned to a specific ops
-# build for reproducibility.
-pkgs = ["eyberg/mongodb:4.4.6"]
-
-# Resolve packages from the ops ecosystem (repo.ops.city), the default source.
-pkg_source = "ops"
-
-disk_size = "800M"
-
-# Create the empty data directory in the image. mongod requires --dbpath to
-# exist; this both provides an ephemeral location (root image, lost on stop) and
-# serves as the mount point when a persistent volume is attached at /data/db (a
-# volume can only mount onto a directory that already exists in the image).
-dirs = ["/data/db"]
-
-[program]
-path = "mongod"
-args = [
-  "--bind_ip_all",
-  "--nounixsocket",
-  "--dbpath=/data/db",
-]
+from = "jerboa/mongodb:9.0"
 
 [run]
-memory = "512M"
+memory = "1G"
 ports = ["27017:27017"]

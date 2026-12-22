@@ -2,7 +2,7 @@
 
 A two-service Jerboa compose stack:
 
-- **db** — MySQL 8.4 LTS running as a unikernel (from the first-party `mysql` package, see `../mysql`)
+- **db** — MySQL 8.4 LTS running as a unikernel (`jerboa/mysql:8.4`, see `../mysql`)
 - **web** — a Flask app that reads rows from MySQL and renders them as a simple
   HTML table
 
@@ -14,17 +14,17 @@ name over the daemon's guest DNS: the web app connects to MySQL at host `db`
 
 The compose file references two images by name, so build both first.
 
-MySQL (uses the `unikernel.toml` from the `mysql` example, `raw` build):
+Pull the official MySQL image:
 
 ```bash
-jerboa build ../mysql --name mysql
+jerboa pull jerboa/mysql:8.4
 ```
 
-Flask front-end (python build; `requirements.txt` is pip-installed into the
-image, `main.py` is the entrypoint):
+Build the Flask front-end (on top of `jerboa/python:3.12`; `requirements.txt`
+is pip-installed into the image, `main.py` is the entrypoint):
 
 ```bash
-jerboa build . --name flask-mysql --pkg-source ops --port 8080
+jerboa build . --name flask-mysql
 ```
 
 ## Run the stack
@@ -73,7 +73,7 @@ directory once, then mount it on the `db` service:
 
 ```bash
 jerboa volume create mysqldata --size 2G \
-  --seed-pkg mysql:8.4.11 --pkg-source jerboa --src /var/lib/mysql
+  --seed-image jerboa/mysql:8.4 --src /var/lib/mysql
 ```
 
 Then add to the `db` service in `stack.yaml`:

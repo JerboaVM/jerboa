@@ -1,8 +1,10 @@
 # Build + run spec for the Flask web front-end (MongoDB edition).
 #
-#   jerboa build . --name flask-mongo --pkg-source ops --port 8080
+#   jerboa build . --name flask-mongo
 #
 # Talks to the MongoDB VM over the compose network; see stack.yaml.
+
+from = "jerboa/python:3.12"
 
 [build]
 lang = "python"

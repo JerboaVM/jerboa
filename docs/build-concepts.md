@@ -121,7 +121,8 @@ prints it, and `jerboa build --sbom <file>` also writes it to a file. It lists:
 
 | Source | Components | Package URL |
 |---|---|---|
-| Packages from `--pkg`, `[build] pkgs` or a language driver | name, version, platform, archive SHA-256 | `pkg:generic/eyberg/python@3.12.0?platform=linux%2Famd64` |
+| Base image (`from`) | image reference and disk digest | `pkg:generic/jerboa/python@3.12` (container component) |
+| Declared `[program] name` and `version` | program name, version, binary SHA-256 | `pkg:generic/python@3.12.16?platform=linux%2Famd64` |
 | Go binaries: the program and any ELF from your project or a stage | the Go toolchain and every module compiled in, from the binary's build info | `pkg:golang/github.com/spf13/cobra@v1.10.2`, `pkg:golang/stdlib@1.24.0` |
 | npm modules: each `node_modules/<module>/package.json` | name, version, declared license | `pkg:npm/express@4.19.2` |
 | Python distributions: each `*.dist-info/METADATA` or `*.egg-info/PKG-INFO` | name, version, declared license | `pkg:pypi/flask@3.0.3` |
@@ -146,7 +147,8 @@ The program must be a **Linux ELF binary for x86_64** (or arm64). It can be:
   nothing else is needed.
 - **Dynamically linked**: then its *dynamic loader* (e.g.
   `/lib64/ld-linux-x86-64.so.2`) and *every shared library* it needs must
-  also be inside the image. Packages ship these in their `sysroot/`.
+  also be inside the image (typically inherited from a base image via `from`
+  or extracted via `jerboa import`).
 
 A Windows `.exe` or a macOS binary can never boot. Jerboa's language drivers
 always cross-compile for Linux, so you do not have to think about this unless
@@ -161,113 +163,46 @@ force it with `--lang` / `[build] lang`:
 |---|---|---|
 | `go` | `go.mod` | `go build` with `CGO_ENABLED=0`, `GOOS=linux`, `-trimpath`, stripped symbols → static ELF |
 | `rust` | `Cargo.toml` | `cargo build --release --target <arch>-unknown-linux-musl` (`x86_64` or `aarch64`, the host's architecture) → static ELF (install the target once, e.g. `rustup target add x86_64-unknown-linux-musl`) |
-| `node` | `package.json` | Install production dependencies when manifests, lockfiles, runtime or platform change, or `node_modules/` is absent; ships your sources, `node_modules` (without its `.bin` launchers) and the Node runtime package (version from `engines.node`, default 20). Symlinks to files inside the project are packaged with their target's content |
-| `python` | `pyproject.toml` or `requirements.txt` | `pip install` into `packages/` as **Linux wheels** (`manylinux` for x86_64 or aarch64, whatever your host OS is); ships sources plus the Python runtime package (version from `requires-python`, default 3.12); sets `PYTHONPATH=/packages` |
-| `raw` | never auto-detected | no compilation; the program comes from a package (see below) |
+| `node` | `package.json` | Install production dependencies when manifests, lockfiles, runtime or platform change, or `node_modules/` is absent; builds on top of `jerboa/node:<ver>` (from `engines.node`, default `22`, or your `from` base image) and ships your sources and `node_modules` (without its `.bin` launchers). Symlinks to files inside the project are packaged with their target's content |
+| `python` | `pyproject.toml` or `requirements.txt` | `pip install` into `packages/` as **Linux wheels** (`manylinux` for x86_64 or aarch64, whatever your host OS is); builds on top of `jerboa/python:<ver>` (from `requires-python`, default `3.12`, or your `from` base image) and sets `PYTHONPATH=/packages` |
+| `raw` | never auto-detected | no compilation; packages files copied with `[[copy]]` (or `[build] include`), optionally layered on top of a `from` base image |
 
-For interpreted languages the *program* is the runtime binary (node, python)
-and your script is passed as the **entrypoint** — argv[1] of the runtime.
+For interpreted languages the *program* is the runtime binary from the base
+image (`node`, `python3`) and your script is passed as the **entrypoint** —
+argv[1] of the runtime.
 
-### Raw mode
+### Base images (`from`) and `[[copy]]`
 
-`lang = "raw"` is for anything prebuilt: databases, JVM apps, compiled
-binaries from the ops ecosystem. Nothing is compiled; the program is resolved
-from the files of the packages you declare. Which binary runs is decided by,
-in priority order:
-
-1. `[program] path` in `unikernel.toml`, plus `[program] args`
-2. the `Program`/`Args` that the ops package itself declares in its
-   `package.manifest` — so for well-formed ops packages you can omit
-   `[program]` entirely
-
-An ops `package.manifest` is read the way ops reads it. `Program` is the file
-that runs: an absolute path inside the package's `sysroot/`
-(`/usr/lib/jvm/jdk-20.0.1/bin/java`), or `<name>_<version>/<binary>` for the
-binary at the top of the package, which lands at `/<binary>`. `Args` is the
-whole argv, so its first element is argv[0] and the program gets `Args[1:]`
-as its arguments. In many packages argv[0] is not a path into the package
-(`java`, or even a first option such as `-b` that ops drops the same way), so
-it never chooses the program. The one exception: when `Args[0]` is an
-absolute path to a copy of the `Program` binary
-(`eyberg/postgresql`: `/usr/local/pgsql/bin/postgres`), the program runs from
-there, because the kernel sets argv[0] to the path it runs the program from
-and such programs find their installation through argv[0].
-
-## Packages
-
-A **package** is a versioned bundle of prebuilt files — a language runtime, a
-database server, shared libraries — that gets merged into your image. Two
-sources exist:
-
-- **`ops`** (default): the [nanovms/ops](https://ops.city) ecosystem at
-  `repo.ops.city`. Thousands of prebuilt packages, addressed as
-  `<namespace>/<name>:<version>` (e.g. `eyberg/postgresql:11.3.0`). Ops
-  packages ship a `sysroot/` tree (libraries, data files) that is preserved
-  in the image, and a `package.manifest` describing how to start the program.
-  As under ops, the image gets that `sysroot/` tree and the program the
-  manifest names (`<name>_<version>/<binary>` lands at `/<binary>`), and
-  nothing else from the package: a `README.md`, `config.json` or `data/`
-  directory next to `sysroot/` stays out.
-- **`jerboa`**: the first-party index, the recommended source: packages
-  built in Jerboa's CI from upstream releases (source or the project's own
-  binaries), for linux/amd64 and linux/arm64, with the defaults of the
-  official Docker images — `postgresql`, `mysql`, `redis`,
-  `valkey`, `nginx`, `haproxy` and more. It will become the default in the
-  future; today `ops` is the default source, so name it.
-
-Declare packages in `unikernel.toml` so builds need no flags:
+Any project can layer on top of an existing image with `from = "<image>"` in
+`unikernel.toml` (or `--from` on `jerboa build`):
 
 ```toml
-[build]
-lang = "raw"
-pkgs = ["postgresql:18.7"]
-pkg_source = "jerboa"
+from = "jerboa/nginx:latest"
+
+[[copy]]
+src = "nginx.conf"
+dst = "/etc/nginx/nginx.conf"
+
+[[copy]]
+src = "public"
+dst = "/etc/nginx/html"
 ```
 
-or pass them per-build with `--pkg <ref>` (repeatable). Flags append to the
-`pkgs` list; an explicit `--pkg-source` flag overrides `pkg_source`.
+The derived image inherits the base image's filesystem, program, arguments,
+environment, user, working directory, fork limit, memory, CPUs, ports and
+minimum disk size. Project settings win over inherited values (explicit
+`args = []`, `ports = []` or `fork = 0` clears inherited values). If a file
+from your project and a file from the base image land at the same path, **your
+project's file wins**, just like a `COPY` in a Dockerfile.
 
-Useful commands:
-
-```sh
-jerboa pkg search postgres        # search the remote index
-jerboa pkg get mysql:8.4.11 --source jerboa
-jerboa pkg list                   # locally cached packages
-```
-
-Node and Python builds resolve their runtime package **automatically**
-(`node:20`, `python:3.12`) — you only declare extra packages. With the ops
-source the runtime comes from the `eyberg` namespace only; when it has no
-package for that version or architecture the build fails rather than take
-another publisher's, and `--pkg <namespace>/node:20` picks one explicitly.
-
-If a file from your project and a file from a package land at the same path in
-the image (for example, both ship a `README.md` at the root), **your project's
-file wins**, just like a `COPY` in a Dockerfile replaces what the base image had
-there. Two packages that place different files at the same path still fail the
-build.
-
-Runtimes ship ELF files that the program never loads: the `.o` files of
-native extensions (Ruby gems, Erlang), and the native libraries of every
-platform inside JVM and Node applications (FreeBSD, arm64, x86). They are
-copied into the image like any data file. The build checks what the program
-does load: the program, its interpreter and the shared libraries it needs,
-all for the image's platform. A package whose ELF files are all for another
-platform is refused with `platform mismatch`: it is the wrong package for
-that platform (some ops packages are published under the wrong architecture).
-
-The libraries glibc loads by itself at run time (`libgcc_s.so.1` and the NSS
-modules `libnss_dns.so.2` and `libnss_files.so.2`) are checked too, but one
-whose own dependencies are missing is left out with a warning instead of
-failing the build: the program starts without it, as it does under ops (a
-`libnss_dns.so.2` without its `libresolv.so.2` only means glibc's own name
-lookups through NSS do not work).
+For `lang = "raw"` builds without `from`, set `[program] path` to the absolute
+path of the ELF executable copied into the image (via `[[copy]]`), and set
+`[program] name` and `[program] version` so the generated CycloneDX SBOM
+records a scannable component version.
 
 Jerboa never copies libraries from the build host into an image: an image
-holds only what its packages and your project ship, so the same build gives
-the same image on any machine. Ops does not copy them either when it builds
-from a package; the packages that seemed to need it ship their dynamic linker
-and libc themselves.
+holds only what its base image and your project ship, so the same build gives
+the same image on any machine.
 
 On an Apple Silicon Mac, packages are downloaded in their ARM64 variant. See
 [Using Jerboa on macOS]({% link macos-guide.md %}#building-images-for-the-mac).
@@ -462,8 +397,8 @@ database = "postgres"
 
 ```sh
 jerboa volume create pgdata --size 2G \
-  --seed-pkg postgresql:18.7 --pkg-source jerboa --src /var/lib/postgresql/data
-jerboa run my-postgres -v pgdata:/var/lib/postgresql/data -p 127.0.0.1:5432:5432 \
+  --seed-image jerboa/postgres --src /var/lib/postgresql/data
+jerboa run jerboa/postgres -v pgdata:/var/lib/postgresql/data -p 127.0.0.1:5432:5432 \
   -e POSTGRES_PASSWORD=... -e POSTGRES_USER=app -e POSTGRES_DB=shop
 ```
 
@@ -588,19 +523,19 @@ jerboa run app:latest -v data:/data
 ```
 
 A fresh volume is empty. Mounting an empty volume over a path that has baked
-data (e.g. the data directory of the `postgresql` package) *shadows* that
+data (e.g. the data directory of `jerboa/postgres`) *shadows* that
 data — so the volume must be **seeded** once first. Create and seed in one
 step:
 
 ```sh
 jerboa volume create pgdata --size 1G \
-  --seed-pkg postgresql:18.7 --pkg-source jerboa --src /var/lib/postgresql/data
-jerboa run postgresql -v pgdata:/var/lib/postgresql/data --network pgnet -p 127.0.0.1:5432:5432
+  --seed-image jerboa/postgres --src /var/lib/postgresql/data
+jerboa run jerboa/postgres -v pgdata:/var/lib/postgresql/data --network pgnet -p 127.0.0.1:5432:5432
 ```
 
-`--src /var/lib/postgresql/data` selects the in-package subtree whose
-*contents* become the volume root; mounting the volume there restores them at
-the same place.
+`--src /var/lib/postgresql/data` selects the in-image subtree whose
+*contents* become the volume root (preserving per-file UID/GID ownership and
+POSIX modes); mounting the volume there restores them at the same place.
 
 A volume can also be seeded from a directory of the build machine, for files
 a program reads where the volume is mounted — configuration, routes, a site —
@@ -677,29 +612,17 @@ jerboa run jerboa/nginx -v ./public:/etc/nginx/html:copy,ro -p 8080:80
 
 ## Importing From Docker Images
 
-`jerboa pkg from-docker` turns a binary inside a Docker image into a local
-package (requires Docker on the build machine). Each file is stored at its real
-absolute path inside the container, so the binary's interpreter (`/lib64/…`) and
-shared libraries (`/lib/…`) land where the ELF references them.
+`jerboa import` turns a binary inside a Docker image directly into a runnable
+Jerboa image in the daemon's store (requires Docker on the build machine). Each
+file is stored at its real absolute path inside the container, so the binary's
+interpreter (`/lib64/…`) and shared libraries (`/lib/…`) land where the ELF
+references them.
 
 ```sh
 # redis starts through a shell script (docker-entrypoint.sh), so point --file at
 # the real binary — a unikernel runs exactly one program, with no shell.
-jerboa pkg from-docker redis:7.2 redis:7.2 --file /usr/local/bin/redis-server
-jerboa build . --name redis
-```
-
-The build reads a `unikernel.toml` that names the package and the program to run
-(`[program]` explicitly selects what the raw build will execute):
-
-```toml
-[build]
-lang = "raw"
-pkgs = ["redis:7.2"]
-pkg_source = "jerboa"
-
-[program]
-path = "/usr/local/bin/redis-server"
+jerboa import redis:7.2 --name redis:7.2 --file /usr/local/bin/redis-server
+jerboa run redis:7.2 -p 6379:6379
 ```
 
 Without `--file`, the binary is derived from the image's own `Entrypoint`/`Cmd`
@@ -711,14 +634,11 @@ coreutils. Images that start through a shell script (the common
 shell in a unikernel — so pass `--file` with the real binary the script
 eventually launches.
 
-For platform variants, local sysroots and tested ARM64 examples, see
-[Linux ARM64 packages on macOS]({% link packages-arm64.md %}).
-
 ## Scaffolding: `jerboa init`
 
 ```sh
 jerboa init            # detects the language, writes a commented unikernel.toml
-jerboa init --lang raw # template for package-driven builds
+jerboa init --lang raw # template for raw / base-image builds
 ```
 
 The generated file documents every field inline, including the pitfalls
@@ -727,14 +647,19 @@ described on this page.
 ## unikernel.toml Reference
 
 ```toml
+from = "jerboa/python:3.12"  # optional base image; Node and Python pick a default
+                             # official base image when omitted
+
+[[copy]]
+src = "config.json"          # file or directory relative to the project root
+dst = "/etc/app/config.json" # absolute guest path
+
 [build]
 lang = "go"              # go | node | python | rust | raw
 entrypoint = "./cmd/api" # driver-specific entry (Go package path, node/python script)
 args = []                # extra arguments for the build tool
 run = ["npm run build"]  # shell commands before packaging (Dockerfile RUN analogue;
                          # these run on the BUILD machine, which has a shell — the guest does not)
-pkgs = []                # packages to include (e.g. ["postgresql:18.7"])
-pkg_source = "jerboa"    # "jerboa" (first-party, recommended) or "ops" (the default)
 disk_size = "1G"         # minimum file system and boot disk size (free space for
                          # runtime writes); empty chunks are not pushed
 include = ["server.js", "lib", "node_modules"]  # optional allowlist of project paths
@@ -747,10 +672,10 @@ network = false          # let `run` commands reach the network (off by default;
                          # true needs `jerboa build --allow-build-network`)
 
 [program]
+name = "myapp"           # optional SBOM component name (defaults to binary basename)
+version = "1.0.0"        # optional SBOM component version (for raw [[copy]] images)
 path = "/usr/local/bin/postgres"  # raw builds only: full in-image path of the program
-args = ["-D", "/var/lib/postgresql/data/pgdata"]  # raw builds only: argv[1..]
-                         # omit path and args to inherit Program/Args from
-                         # the ops package's package.manifest
+args = ["-D", "/var/lib/postgresql/data/pgdata"]  # argv[1..]; explicit [] clears inherited args
 fork = 128               # any build: the kernel's fork capability, the most
                          # processes at once (0 or omitted: the program cannot fork)
 user = "999:999"         # any build: UID:GID the program starts as (default 0:0)

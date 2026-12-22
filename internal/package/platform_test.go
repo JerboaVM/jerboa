@@ -3,11 +3,8 @@ package pkg
 import (
 	"debug/elf"
 	"encoding/binary"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -100,67 +97,6 @@ func putFixture(t *testing.T, root, name string, data []byte) string {
 	return p
 }
 
-func TestLocalStaticPlatformAndVariants(t *testing.T) {
-	root := t.TempDir()
-	store, err := NewStore(filepath.Join(root, "store"))
-	require.NoError(t, err)
-	for _, tc := range []struct {
-		arch    string
-		machine elf.Machine
-	}{{"arm64", elf.EM_AARCH64}, {"amd64", elf.EM_X86_64}} {
-		bin := putFixture(t, root, tc.arch, syntheticELF(tc.machine, "", nil, ""))
-		files, p, err := LocalFiles(bin, "", "bin/service", nil)
-		require.NoError(t, err)
-		require.Equal(t, "linux/"+tc.arch, p)
-		selected, err := store.ForPlatform(p)
-		require.NoError(t, err)
-		require.NoError(t, selected.CreateFromFiles("service", "1.2.3", files, "", ""))
-	}
-	list, err := store.List()
-	require.NoError(t, err)
-	require.Len(t, list, 2)
-	var calls atomic.Int64
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
-		http.Error(w, "offline", http.StatusServiceUnavailable)
-	}))
-	defer server.Close()
-	prev := IndexURL
-	IndexURL = server.URL
-	t.Cleanup(func() { IndexURL = prev })
-	for _, platform := range []string{"linux/arm64", "linux/amd64"} {
-		files, ref, err := store.Resolve("service", "", platform)
-		require.NoError(t, err)
-		require.Len(t, files, 1)
-		require.Equal(t, "1.2.3", ref.Version)
-		require.Len(t, ref.SHA256, 64)
-		require.Equal(t, "local", ref.Provenance.Kind)
-	}
-	require.Zero(t, calls.Load())
-}
-
-func TestLocalClosureAliasesOriginTransitiveAndFinalTree(t *testing.T) {
-	root := t.TempDir()
-	bin := putFixture(t, root, "bin/service", syntheticELF(elf.EM_AARCH64, "/lib/ld.so", []string{"libone.so"}, "$ORIGIN/../private"))
-	putFixture(t, root, "usr/lib/ld-real.so", syntheticELF(elf.EM_AARCH64, "", nil, ""))
-	require.NoError(t, os.Symlink("usr/lib", filepath.Join(root, "lib")))
-	require.NoError(t, os.Symlink("ld-real.so", filepath.Join(root, "usr/lib/ld.so")))
-	putFixture(t, root, "private/libone.so", syntheticELF(elf.EM_AARCH64, "", []string{"libtwo.so"}, "${ORIGIN}"))
-	two := putFixture(t, root, "private/libtwo.so", syntheticELF(elf.EM_AARCH64, "", nil, ""))
-	files, platform, err := LocalFiles(bin, root, "bin/service", nil)
-	require.NoError(t, err)
-	require.Len(t, files, 4)
-	require.Equal(t, "lib/ld.so", files[1].GuestPath)
-	_, err = ValidateImage(bin, "bin/service", files, platform)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(two, syntheticELF(elf.EM_X86_64, "", nil, ""), 0755))
-	_, _, err = LocalFiles(bin, root, "bin/service", nil)
-	require.ErrorContains(t, err, "mixed architectures")
-	require.NoError(t, os.Remove(two))
-	_, _, err = LocalFiles(bin, root, "bin/service", nil)
-	require.ErrorContains(t, err, "libtwo.so")
-}
-
 func TestRejectFormatCollisionAndEscapingSymlink(t *testing.T) {
 	root := t.TempDir()
 	bin := putFixture(t, root, "bin", syntheticELF(elf.EM_AARCH64, "", nil, ""))
@@ -182,111 +118,8 @@ func TestRejectFormatCollisionAndEscapingSymlink(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestLegacyVerificationDoesNotRewrite(t *testing.T) {
-	root := t.TempDir()
-	bin := putFixture(t, root, "bin", syntheticELF(elf.EM_X86_64, "", nil, ""))
-	store, err := NewStore(filepath.Join(root, "store"))
-	require.NoError(t, err)
-	require.NoError(t, store.Create("old", "1", bin, nil, "", ""))
-	before, err := os.ReadFile(filepath.Join(store.PackageDir("old", "1"), "meta.json"))
-	require.NoError(t, err)
-	list, err := store.List()
-	require.NoError(t, err)
-	_, _, err = store.Verify(list[0], "linux/arm64")
-	require.Error(t, err)
-	_, ref, err := store.Verify(list[0], "linux/amd64")
-	require.NoError(t, err)
-	require.Equal(t, "linux/amd64", ref.Platform)
-	after, err := os.ReadFile(filepath.Join(store.PackageDir("old", "1"), "meta.json"))
-	require.NoError(t, err)
-	require.Equal(t, before, after)
-}
-
-func TestRpathInheritance(t *testing.T) {
-	root := t.TempDir()
-	data := syntheticELF(elf.EM_AARCH64, "", []string{"libone.so"}, "$ORIGIN/../private")
-	// Convert the program's RUNPATH tag into the inherited RPATH tag.
-	binary.LittleEndian.PutUint64(data[1040:], uint64(elf.DT_RPATH))
-	bin := putFixture(t, root, "bin/service", data)
-	putFixture(t, root, "private/libone.so", syntheticELF(elf.EM_AARCH64, "", []string{"libtwo.so"}, ""))
-	putFixture(t, root, "private/libtwo.so", syntheticELF(elf.EM_AARCH64, "", nil, ""))
-	files, _, err := LocalFiles(bin, root, "bin/service", nil)
-	require.NoError(t, err)
-	require.Len(t, files, 3)
-	binary.LittleEndian.PutUint64(data[1040:], uint64(elf.DT_RUNPATH))
-	require.NoError(t, os.WriteFile(bin, data, 0755))
-	_, _, err = LocalFiles(bin, root, "bin/service", nil)
-	require.ErrorContains(t, err, "libtwo.so")
-}
-
-// A mapped shared object (an interpreter's extension module) brings in the
-// libraries it links, even when the program itself does not link them.
-func TestLocalFilesResolvesMappedSharedObjects(t *testing.T) {
-	root := t.TempDir()
-	bin := putFixture(t, root, "bin/python3", syntheticELF(elf.EM_AARCH64, "", nil, ""))
-	ext := putFixture(t, root, "stage/_ssl.so", syntheticELF(elf.EM_AARCH64, "", []string{"libssl.so.3"}, ""))
-	putFixture(t, root, "usr/lib/libssl.so.3", syntheticELF(elf.EM_AARCH64, "", []string{"libcrypto.so.3"}, ""))
-	putFixture(t, root, "usr/lib/libcrypto.so.3", syntheticELF(elf.EM_AARCH64, "", nil, ""))
-	data := putFixture(t, root, "stage/os.py", []byte("import sys"))
-	extras := []File{
-		{HostPath: ext, GuestPath: "usr/local/lib/python3.12/lib-dynload/_ssl.so"},
-		{HostPath: data, GuestPath: "usr/local/lib/python3.12/os.py"},
-	}
-	files, _, err := LocalFiles(bin, root, "usr/local/bin/python3", extras)
-	require.NoError(t, err)
-	var guests []string
-	for _, f := range files {
-		guests = append(guests, f.GuestPath)
-	}
-	require.ElementsMatch(t, []string{
-		"usr/local/bin/python3",
-		"usr/lib/libssl.so.3",
-		"usr/lib/libcrypto.so.3",
-		"usr/local/lib/python3.12/lib-dynload/_ssl.so",
-		"usr/local/lib/python3.12/os.py",
-	}, guests)
-
-	require.NoError(t, os.Remove(filepath.Join(root, "usr/lib/libcrypto.so.3")))
-	_, _, err = LocalFiles(bin, root, "usr/local/bin/python3", extras)
-	require.ErrorContains(t, err, "libcrypto.so.3")
-}
-
-func TestCachedPackageTamperingRejected(t *testing.T) {
-	root := t.TempDir()
-	bin := putFixture(t, root, "app", syntheticELF(elf.EM_AARCH64, "", nil, ""))
-	s, err := NewStore(filepath.Join(root, "store"))
-	require.NoError(t, err)
-	selected, err := s.ForPlatform("linux/arm64")
-	require.NoError(t, err)
-	require.NoError(t, selected.CreateFromFiles("app", "1", []File{{HostPath: bin, GuestPath: "app"}}, "", ""))
-	files, _, err := s.Resolve("app", "1", "linux/arm64")
-	require.NoError(t, err)
-	data := syntheticELF(elf.EM_AARCH64, "", nil, "")
-	data[1500] = 1
-	require.NoError(t, os.WriteFile(files[0].HostPath, data, 0755))
-	_, _, err = s.Resolve("app", "1", "linux/arm64")
-	require.ErrorContains(t, err, "differs from archive")
-}
-
-func TestLocalProgramSymlinkStaysInsideSysroot(t *testing.T) {
-	root := t.TempDir()
-	real := putFixture(t, root, "usr/service", syntheticELF(elf.EM_AARCH64, "", nil, ""))
-	input := filepath.Join(root, "service")
-	require.NoError(t, os.Symlink("/usr/service", input))
-	files, platform, err := LocalFiles(input, root, "opt/service", nil)
-	require.NoError(t, err)
-	require.Equal(t, "linux/arm64", platform)
-	require.Equal(t, real, files[0].HostPath)
-	outside := putFixture(t, t.TempDir(), "outside", syntheticELF(elf.EM_AARCH64, "", nil, ""))
-	require.NoError(t, os.Remove(input))
-	require.NoError(t, os.Symlink(outside, input))
-	_, _, err = LocalFiles(input, root, "opt/service", nil)
-	require.Error(t, err)
-}
-
-// A project that ships its own README.md on top of an ops package carrying one
-// (eyberg/postgresql, eyberg/python3 and eyberg/mongodb all do) must still
-// build: the project's copy wins and the package entry is dropped.
+// A project that ships its own README.md on top of a base layer carrying one
+// must still build: the project's copy wins and the lower entry is dropped.
 func TestContextFileShadowsPackageFileAtSamePath(t *testing.T) {
 	root := t.TempDir()
 	pkgReadme := putFixture(t, root, "pkg/README.md", []byte("package docs"))
@@ -347,73 +180,4 @@ func TestContextPrecedenceUsesEffectiveGuestPath(t *testing.T) {
 	})
 	require.Len(t, resolved, 1)
 	require.Equal(t, srcReadme, resolved[0].HostPath)
-}
-
-func TestResolvePicksHighestVersionAndPrefix(t *testing.T) {
-	root := t.TempDir()
-	bin := putFixture(t, root, "app", syntheticELF(elf.EM_AARCH64, "", nil, ""))
-	s, err := NewStore(filepath.Join(root, "store"))
-	require.NoError(t, err)
-	selected, err := s.ForPlatform("linux/arm64")
-	require.NoError(t, err)
-	// 1.9.0 is created last: "latest" must still pick 1.10.0, and never the
-	// pre-release while a release exists.
-	for _, v := range []string{"1.10.0", "2.0.0-rc1", "1.9.0"} {
-		require.NoError(t, selected.CreateFromFiles("app", v, []File{{HostPath: bin, GuestPath: "app"}}, "", ""))
-	}
-	offline := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "offline", http.StatusServiceUnavailable)
-	}))
-	defer offline.Close()
-	prev := IndexURL
-	IndexURL = offline.URL
-	t.Cleanup(func() { IndexURL = prev })
-
-	for want, got := range map[string]string{
-		"":       "1.10.0",
-		"latest": "1.10.0",
-		"2":      "2.0.0-rc1",
-		"1":      "1.10.0",
-		"1.9":    "1.9.0",
-		"1.9.0":  "1.9.0",
-	} {
-		_, ref, err := s.Resolve("app", want, "linux/arm64")
-		require.NoError(t, err, want)
-		require.Equal(t, got, ref.Version, "request %q", want)
-	}
-	_, _, err = s.Resolve("app", "3", "linux/arm64")
-	require.Error(t, err)
-}
-
-// A mapped directory is recorded as an empty directory only when it is
-// empty: one with contents is refused instead of being packaged empty with
-// its files silently left out. Inside --sysroot the source is resolved
-// there, so a link to a directory with contents is refused too.
-func TestLocalFilesMappedDirectoryMustBeEmpty(t *testing.T) {
-	root := t.TempDir()
-	bin := putFixture(t, root, "bin/server", syntheticELF(elf.EM_AARCH64, "", nil, ""))
-	empty := filepath.Join(root, "stage/empty")
-	require.NoError(t, os.MkdirAll(empty, 0o755))
-	files, _, err := LocalFiles(bin, root, "usr/bin/server", []File{{HostPath: empty, GuestPath: "var/lib/app/pg_notify"}})
-	require.NoError(t, err)
-	var dir *File
-	for i := range files {
-		if files[i].GuestPath == "var/lib/app/pg_notify" {
-			dir = &files[i]
-		}
-	}
-	require.NotNil(t, dir)
-	require.True(t, dir.IsDir)
-	require.Empty(t, dir.HostPath)
-
-	putFixture(t, root, "stage/data/PG_VERSION", []byte("18"))
-	_, _, err = LocalFiles(bin, root, "usr/bin/server", []File{{HostPath: filepath.Join(root, "stage/data"), GuestPath: "var/lib/app/data"}})
-	require.ErrorContains(t, err, "is not empty")
-
-	// A link in the sysroot, absolute as in a container's tree: resolved
-	// against the sysroot, not the host.
-	link := filepath.Join(root, "datalink")
-	require.NoError(t, os.Symlink("/stage/data", link))
-	_, _, err = LocalFiles(bin, root, "usr/bin/server", []File{{HostPath: link, GuestPath: "var/lib/app/data"}})
-	require.ErrorContains(t, err, "is not empty")
 }

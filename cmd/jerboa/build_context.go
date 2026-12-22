@@ -53,7 +53,7 @@ func findProgramBinary(pkgFiles []pkg.File, programPath string) (hostPath, guest
 			return f.HostPath, filepath.ToSlash(f.GuestPath), nil
 		}
 	}
-	return "", "", fmt.Errorf("program %q not found in resolved packages (--pkg)", programPath)
+	return "", "", fmt.Errorf("program %q not found in build files (add [[copy]] or set from = \"<base-image>\")", programPath)
 }
 
 // buildContextReader returns a streaming tar archive of the build context: the

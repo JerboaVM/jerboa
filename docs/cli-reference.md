@@ -385,11 +385,9 @@ Key flags:
 | `--tag` | Image tag, default `latest`: letters, digits and `_.-`, at most 128 characters, not starting with `.` or `-` |
 | `--memory` | Default memory baked into the image, default `256M` |
 | `--cpus` | Default CPU count baked into the image, default `1` |
-| `--from` | Base image to build on top of (overrides `from` in `unikernel.toml`). Cannot be combined with `--pkg` or `[build] pkg_source` |
+| `--from` | Base image to build on top of (overrides `from` in `unikernel.toml`). Node and Python builds default to `jerboa/node:<ver>` / `jerboa/python:<ver>` when omitted |
 | `--verify` | Verify the base image's Cosign signature when pulling (requires a remote image reference) |
 | `--identity` | Expected Cosign signer identity for `--verify` |
-| `--pkg` | Include runtime package(s); appends to `[build] pkgs` from `unikernel.toml` |
-| `--pkg-source` | `ops` (default) or `jerboa`; an explicit flag overrides `[build] pkg_source` |
 | `--lang` | `go`, `node`, `python`, `rust`, `raw` |
 | `--platform` | Cross-build target |
 | `--port` | Declared service port; emits the guest network section in the build manifest |
@@ -406,7 +404,7 @@ Key flags:
 
 | Key | Description |
 |---|---|
-| `from` | Base image to build on top of (e.g. `"jerboa/python:3.12"`). Inherits files, program, args, env, user, cwd, fork, memory, cpus and ports; project settings win (explicit `args = []`, `ports = []` or `fork = 0` clears inherited values). Cannot be combined with `--pkg` or `[build] pkg_source` |
+| `from` | Base image to build on top of (e.g. `"jerboa/python:3.12"`). Inherits files, program, args, env, user, cwd, fork, memory, cpus and ports; project settings win (explicit `args = []`, `ports = []` or `fork = 0` clears inherited values). Node and Python default to `jerboa/node:<ver>` / `jerboa/python:<ver>` when omitted |
 | `[[copy]]` | Repeatable table (`src`, `dst`) copying a project file or directory (`src`, relative to the project root, never escaping it or following symlinks outside it) to an absolute guest path `dst`. In a `lang = "raw"` build with `[[copy]]` and no `[build] include`, only the copied files are packaged |
 
 Relevant `[build]` keys:
@@ -416,8 +414,6 @@ Relevant `[build]` keys:
 | `lang` | Build driver: `go`, `node`, `python`, `rust`, `raw` |
 | `entrypoint` | Override the default entrypoint |
 | `run` | Shell commands to run before packaging (like a Dockerfile `RUN`) |
-| `pkgs` | Packages to include (e.g. `["postgresql:18.7"]` with `pkg_source = "jerboa"`); `--pkg` flags append to this list |
-| `pkg_source` | Package source: `ops` (default) or `jerboa`; an explicit `--pkg-source` flag wins |
 | `disk_size` | Boot disk size each VM gets (e.g. `512M`, `1G`) for runtime scratch space. It is stored in the image manifest and applied when the VM starts; the image itself holds only its contents |
 | `layout` | Ignored: it chose the layout of the C kernel's images, which Jerboa no longer builds |
 | `include` | Allowlist of project paths to package for `node`, `python` and `raw` builds (e.g. `["server.js", "lib", "node_modules", "**/*.json"]`). Paths are relative to the project root; `*` matches within a path segment, `**` across segments, and a directory matches everything below it. It only narrows what `.unignore` lets through. Node builds package `node_modules` (the production dependencies the driver installs); other languages ignore it by default, and `.unignore` can exclude it explicitly. Python builds must list `packages` (pip dependencies). The build fails if the entrypoint is not included |
@@ -426,13 +422,12 @@ Relevant `[build]` keys:
 | `sandbox` | `false` asks to run build steps directly on the build machine instead of confined (see below). Default `true`. Takes effect only with `--allow-unsandboxed` |
 | `network` | `true` asks to let `[build] run` commands reach the network. Off by default; `npm`, `pip`, `cargo` and `go build` always may, to fetch dependencies. Takes effect only with `--allow-build-network` |
 
-For `lang = "raw"`, `[program] path` names the runtime binary resolved from
-package files; the program is executed from its real in-image path, so binaries
-that locate their installation prefix relative to their own executable (e.g.
-`postgres`, `mysqld`) and binaries with `$ORIGIN`-relative library paths resolve
-correctly. When `[program]` is omitted entirely, the program and its arguments
-are inherited from the ops package's own `package.manifest` (`Program`/`Args`),
-so well-formed ops packages build with just `pkgs = [...]`.
+For `lang = "raw"`, `[program] path` names the runtime binary inside the image
+(from `[[copy]]` or `from`); the program is executed from its real in-image
+path, so binaries that locate their installation prefix relative to their own
+executable (e.g. `postgres`, `mysqld`) and binaries with `$ORIGIN`-relative
+library paths resolve correctly. When `from` is set and `[program]` is omitted,
+the program and arguments are inherited from the base image.
 
 Five more `[program]` keys apply to every build, raw or not:
 
@@ -686,88 +681,6 @@ jerboa run aitorcons/web:v1
 Credentials live in `~/.jerboa/credentials.json` (mode 0600) and stay with the
 CLI: the daemon only receives a 15-minute push token per push.
 
-## Package Commands
-
-`jerboa pkg` manages runtime packages used during builds.
-
-Subcommands:
-
-| Command | Purpose |
-|---|---|
-| `pkg list` | List locally cached packages; with no `--source` it lists **both** the ops and jerboa sources (so `pkg create` packages are visible), `--source ops\|jerboa` filters to one |
-| `pkg search <query>` | Search remote index |
-| `pkg get <ref>` | Download package |
-| `pkg remove <ref>` | Remove cached package (every version without `:version`), and say which platform it was for. With no `--source`, a name that `pkg list` shows under JERBOA PACKAGES (or any name without a `<namespace>/`) is removed from the jerboa source, and an ops ref from ops. A package downloaded for more than one platform needs `--platform` to say which variant goes |
-| `pkg create <name>[:version] <binary>` | Create a local package |
-| `pkg from-docker <name>[:version] <image>` | Extract a binary and libraries from a Docker image |
-| `pkg push <name>:<version> <index-url>` | Push a local package to a remote index |
-| `pkg load <package>` | Download a package, build an image from it, and run it in one step (`-d/--detach` runs in the background; `--raw` keeps terminal control sequences in the console output). The image is stored as `<name>:<version>` of the package |
-
-Supported package sources (`--source`, default `ops`; any other value is refused):
-
-- `ops` — the [nanovms/ops](https://ops.city) ecosystem at `repo.ops.city`;
-  refs are `<namespace>/<name>:<version>` (e.g. `eyberg/postgresql:11.3.0`)
-- `jerboa` — the first-party index; also where `pkg create` and
-  `pkg from-docker` store their local packages
-
-`pkg list` and `pkg search` print JSON with `--output-json`. Every `pkg`
-subcommand takes `--platform linux/arm64|linux/amd64` to select a variant;
-`pkg search` lists every architecture without it and only the one asked for
-with it, and every version of each package it finds, newest first.
-
-`pkg from-docker` flags:
-
-- `--file <path>` — the binary inside the image to package. **Optional**: when
-  omitted, the program is derived from the image's `Entrypoint`/`Cmd` and
-  resolved on the container's `PATH`. The shared-library closure is read from the
-  image's exported filesystem (no `ldd`/`cat` inside the image), so it works on
-  `scratch` and distroless images too, and every file is stored at its real
-  absolute in-image path. Images whose entrypoint is a shell script
-  (`docker-entrypoint.sh` and friends) cannot be derived — there is no shell in a
-  unikernel — so pass `--file` with the real binary the script eventually launches.
-- `--libs <path>` — additional library paths inside the container (repeatable).
-- `--platform` — the Docker platform to export (default: this host's, `linux/arm64` or `linux/amd64`).
-- `--description`, `--runtime` — metadata.
-
-`pkg from-docker` runs the `docker` CLI with your environment. The CLI finds
-its context (Docker Desktop, Colima, OrbStack, a remote host) in
-`$HOME/.docker`, so with `HOME` pointed elsewhere it cannot reach the daemon:
-set `DOCKER_CONFIG` to your Docker configuration directory, or `DOCKER_HOST`
-to the daemon's socket.
-
-```sh
-# redis is a shell-launcher image, so name the real binary with --file.
-jerboa pkg from-docker redis:7.2 redis:7.2 --file /usr/local/bin/redis-server
-# unikernel.toml: lang="raw", pkgs=["redis:7.2"], pkg_source="jerboa",
-#                 [program] path="/usr/local/bin/redis-server"
-jerboa build . --name redis
-```
-
-`pkg create` flags:
-
-- `--platform linux/arm64|linux/amd64` — inferred from ELF when omitted; an explicit mismatch fails.
-- `--program-path <guest-path>` — destination of the program inside the guest.
-- `--map source=destination` — additional file at an explicit guest path (repeatable).
-- `--libs` — additional files at their basenames (repeatable).
-- `--description`, `--runtime` — metadata.
-- `--missing-files` — report static dependency analysis; missing dependencies fail creation.
-- `--sysroot <dir>` — resolve the loader and libraries within this rootfs, preserving guest paths.
-
-`pkg create` resolves the libraries of the program and of every ELF passed
-with `--map` or `--libs`. The archive is reproducible (sorted entries, root
-ownership, modes 0755/0644, timestamps from `SOURCE_DATE_EPOCH`), and the
-package records a `content_digest` of its files that images keep in their
-package references. Build-time Python files (`test`, `idlelib`, `tkinter`,
-`ensurepip`, `config-*` and similar, and optimized `.pyc`) are left out. See
-[Package recipes]({% link package-recipes.md %}).
-
-`pkg from-docker` and selection operations also accept `--platform`. Docker
-imports record the requested reference, immutable image ID and available repository
-digest. Local variants coexist and take precedence over the remote index.
-`jerboa images inspect <ref>` displays image platform and integrated package
-versions, hashes and provenance. See [ARM64 package workflow]({% link packages-arm64.md %})
-for local sysroots, compatibility rules and reproducible Spark acceptance.
-
 Every build is also recorded as a **recipe**: the image's disk cut into chunks
 of 1 MiB, each named by its SHA-256, and the expected disk digest. The chunks
 are kept once each in the daemon's blob store (`~/.jerboa/blobs`). A recipe
@@ -924,9 +837,7 @@ Flags:
 | `--verify` | Verify the seed image's Cosign signature when pulling |
 | `--identity` | Expected Cosign signer identity for `--verify` |
 | `--platform` | Target platform when pulling `--seed-image` (`linux/amd64` or `linux/arm64`) |
-| `--seed-pkg` | Package to seed the volume from right after creation (repeatable) |
-| `--pkg-source` | Source for `--seed-pkg`: `ops` (default) or `jerboa` |
-| `--src` | In-image or in-package subtree whose contents become the volume root (default `/`), preserving POSIX modes and UID/GID owners |
+| `--src` | In-image subtree whose contents become the volume root (default `/`), preserving POSIX modes and UID/GID owners |
 | `--from-dir` | Seed the new volume from a directory of this machine instead: its contents become the volume root. Links are refused, not followed |
 
 Create and seed in one step:
@@ -938,23 +849,23 @@ jerboa volume create pgdata --size 1G \
 
 ### `jerboa volume seed <name>`
 
-Populate an existing volume with an initialized filesystem taken from one or
-more packages, so the data is present the first time the volume is mounted.
-Created volumes are empty; mounting an empty volume over a data directory
-shadows whatever the image baked there. Seeding writes the package files into
+Populate an existing volume with an initialized filesystem taken from an image
+or a host directory, so the data is present the first time the volume is
+mounted. Created volumes are empty; mounting an empty volume over a data
+directory shadows whatever the image baked there. Seeding writes the files into
 the volume's filesystem (with `burrow mkfs` on the daemon) so the data persists
 across VM lifecycles.
 
-The canonical use is making a database persistent: a package such as
-the first-party `postgresql` package ships a data directory made by `initdb`
-when the package was built (`initdb` cannot run inside a unikernel — it runs
-`postgres` as another program, and the kernel has no `exec`), which is seeded
-onto a volume and then mounted.
+The canonical use is making a database persistent: an official database image
+such as `jerboa/postgres` ships a data directory made by `initdb` when the
+image was built (`initdb` cannot run inside a unikernel — it runs `postgres` as
+another program, and the kernel has no `exec`), which is seeded onto a volume
+and then mounted.
 
 ```sh
 jerboa volume create pgdata --size 1G
-jerboa volume seed pgdata --pkg postgresql:18.7 --pkg-source jerboa --src /var/lib/postgresql/data
-jerboa run postgresql -v pgdata:/var/lib/postgresql/data --network pgnet -p 127.0.0.1:5432:5432
+jerboa volume seed pgdata --image jerboa/postgres:19 --src /var/lib/postgresql/data
+jerboa run jerboa/postgres:19 -v pgdata:/var/lib/postgresql/data --network pgnet -p 127.0.0.1:5432:5432
 ```
 
 Flags:
@@ -965,9 +876,7 @@ Flags:
 | `--verify` | Verify the seed image's Cosign signature when pulling |
 | `--identity` | Expected Cosign signer identity for `--verify` |
 | `--platform` | Target platform when pulling `--image` (`linux/amd64` or `linux/arm64`) |
-| `--pkg` | Package providing the seed files (repeatable) |
-| `--pkg-source` | `ops` (default) or `jerboa` |
-| `--src` | In-image or in-package subtree whose contents become the volume root (default `/`); e.g. `/var/lib/postgresql/data` |
+| `--src` | In-image subtree whose contents become the volume root (default `/`); e.g. `/var/lib/postgresql/data` |
 | `--from-dir` | Seed from a directory of this machine instead: its contents become the volume root. Links are refused, not followed |
 
 Configuration, routes or a site that an image reads from a directory can be

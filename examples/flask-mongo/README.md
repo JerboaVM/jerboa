@@ -2,7 +2,7 @@
 
 A two-service Jerboa compose stack:
 
-- **db** — MongoDB 4.4 running as a unikernel (from the `eyberg/mongodb` ops package)
+- **db** — MongoDB Community Server running as a unikernel (`jerboa/mongodb:9.0`)
 - **web** — a Flask app that reads documents from MongoDB and renders them as an
   HTML table
 
@@ -13,11 +13,11 @@ over the daemon's guest DNS: the web app connects to MongoDB at host `db`
 ## Build the images
 
 ```bash
-# MongoDB (raw build; mongod initializes an empty /data/db on first start)
-jerboa build ../mongodb --name mongodb
+# Pull the official MongoDB image
+jerboa pull jerboa/mongodb:9.0
 
-# Flask front-end (python build; requirements.txt is pip-installed into the image)
-jerboa build . --name flask-mongo --pkg-source ops --port 8080
+# Flask front-end (built on top of jerboa/python:3.12; requirements.txt is pip-installed into the image)
+jerboa build . --name flask-mongo
 ```
 
 ## Run the stack
@@ -39,8 +39,8 @@ jerboa compose down stack.yaml
 
 ## Connection details
 
-- **No authentication**: the `eyberg/mongodb` package runs `mongod` wide open, so
-  the app connects with no credentials.
+- **No authentication**: this demo runs `mongod` without authentication on the
+  private compose network, so the app connects with no credentials.
 - **Ephemeral data**: `mongod` initializes the empty `/data/db` baked into the
   image on first start. For data that survives VM recreation, mount a volume at
   `/data/db` — see `../mongodb/README.md`.

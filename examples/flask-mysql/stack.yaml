@@ -12,7 +12,7 @@ version: "1"
 
 services:
   db:
-    image: mysql:latest
+    image: jerboa/mysql:8.4
     memory: 1G
     networks: [app]
     # No ports: the web service reaches the database over the app network.

@@ -9,7 +9,7 @@ version: "1"
 
 services:
   db:
-    image: postgresql:latest
+    image: jerboa/postgres:18
     health_check: "tcp:5432"
     memory: 1G
     networks: [app]

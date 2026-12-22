@@ -48,16 +48,14 @@ ones the latest release ships.
 | macOS 26+ on Apple Silicon | Hypervisor.framework | Jerboa Desktop (DMG) | preview |
 | Windows 10 1809+/11/Server 2022+, x86_64 | Windows Hypervisor Platform | Jerboa Desktop (installer) | preview |
 
-See [Windows](docs/windows.md), [macOS Apple Silicon](docs/macos.md) for the
-native build and compatibility matrix, and
-[Linux ARM64 packages](docs/packages-arm64.md) for local sysroot packaging,
-Docker imports, package provenance and Spark acceptance.
+See [Windows](docs/windows.md) and [macOS Apple Silicon](docs/macos.md) for the
+native build and compatibility matrix.
 
 ## Current Capabilities
 
 - **Build** Rust-kernel images (written with `burrow mkfs`) from:
   - static ELF binaries
-  - Go, Node.js, Python, Rust, and `raw` (package-driven) projects
+  - Go, Node.js, Python, Rust, and `raw` projects (with `from` base images and `[[copy]]`, or `jerboa import` from Docker images)
 - **Run** VMs on:
   - [Spark](https://github.com/JerboaVM/Spark), Jerboa's own microVM monitor
     (it speaks the Firecracker API) and the only hypervisor on every platform:

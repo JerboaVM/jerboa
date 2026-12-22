@@ -427,7 +427,7 @@ func TestLocalFault_BuildRejectsBadInputBeforeTheDaemon(t *testing.T) {
 		{"not an ELF", []string{script}, "elf"},
 		{"empty file", []string{empty}, "build"},
 		{"config flag with a binary", []string{"-f", filepath.Join(badConfig, builder.ConfigFileName), binary}, "only applies when building from a source directory"},
-		{"unknown package source", []string{"--pkg-source", "nowhere", binary}, "nowhere"},
+		{"removed --pkg-source", []string{"--pkg-source", "nowhere", binary}, "were removed"},
 		{"unknown platform", []string{"--platform", "plan9/mips", binary}, "plan9/mips"},
 		{"platform of another architecture", []string{"--platform", lfOtherPlatform(), binary}, "conflicts"},
 		{"removed --layout", []string{"--layout", "floppy", binary}, "unknown flag: --layout"},

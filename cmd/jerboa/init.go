@@ -135,30 +135,33 @@ lang = "go"
 # dirs = ["/data"]
 ` + runSection
 	case builder.LangNode:
-		return header + `[build]
+		return header + `# Base image. When omitted, jerboa uses jerboa/node:<version> matching
+# "engines.node" in package.json (default 22).
+# from = "jerboa/node:22"
+
+[build]
 lang = "node"
 
 # Entrypoint script. Default: the "main" field of package.json, then index.js.
 # entrypoint = "server.js"
 
-# The Node runtime is added automatically as a package (version taken from
-# "engines.node" in package.json, default 20). npm dependencies are installed
-# with 'npm ci --omit=dev' when node_modules/ is absent.
+# npm dependencies are installed with 'npm ci --omit=dev' when node_modules/ is absent.
 
 # Shell commands to run before packaging (e.g. transpile/bundle steps).
 # run = ["npm run build"]
 ` + runSection
 	case builder.LangPython:
-		return header + `[build]
+		return header + `# Base image. When omitted, jerboa uses jerboa/python:<version> matching
+# "requires-python" in pyproject.toml (default 3.12).
+# from = "jerboa/python:3.12"
+
+[build]
 lang = "python"
 
 # Entrypoint script. Default: [project.scripts] from pyproject.toml, then main.py.
 # entrypoint = "app.py"
 
-# The Python runtime is added automatically as a package (version taken from
-# "requires-python" in pyproject.toml, default 3.12). requirements.txt is
-# installed with pip into packages/ as Linux x86_64 wheels — packages that only
-# ship source distributions (no manylinux wheel) cannot be used.
+# requirements.txt is installed with pip into packages/ as Linux manylinux wheels.
 
 # Shell commands to run before packaging.
 # run = ["python manage.py collectstatic"]
@@ -175,18 +178,13 @@ lang = "rust"
 # args = ["--features", "prod"]
 ` + runSection
 	default: // raw and unknown
-		return header + `[build]
-# "raw" performs no compilation: the program comes prebuilt from a package.
-# Use it for databases, JVM apps, and any runtime without a dedicated driver.
-lang = "raw"
+		return header + `# Build on top of a base image (recommended), or omit 'from' and supply files
+# with [[copy]] to build a raw image from scratch.
+# from = "jerboa/ruby:3.4"
 
-# Packages to include. With pkg_source = "jerboa" they come from Jerboa's
-# first-party index, built from upstream releases (postgresql, mysql, nginx,
-# redis...); with "ops", from the nanovms/ops ecosystem (search with
-# 'jerboa pkg search <term>'). Declaring them here makes 'jerboa build .'
-# self-contained — no --pkg flags needed.
-# pkgs = ["postgresql:18.7"]
-pkg_source = "jerboa"
+[build]
+# "raw" performs no compilation: files come from 'from' and [[copy]].
+lang = "raw"
 
 # Reserve free space in the image for runtime writes (database files, logs).
 # disk_size = "1G"
@@ -195,14 +193,15 @@ pkg_source = "jerboa"
 # scratch paths the program writes to).
 # dirs = ["/data"]
 
+# Copy project files or directories into the image.
+# [[copy]]
+# src = "app"
+# dst = "/app"
+
 [program]
-# The program to run, resolved against the package files. Give the FULL
-# in-image path (e.g. "/usr/local/bin/postgres"), not a bare name: some
-# packages ship a same-named launcher stub at the image root, and programs that
-# locate their install prefix via /proc/self/exe only work from their real path.
-#
-# If this whole [program] section is omitted, the build falls back to the
-# Program/Args declared by the ops package's own package.manifest.
+# The program to run (full in-image path, e.g. "/usr/local/bin/ruby").
+# When 'from' is set and [program] is omitted, the base image's program and
+# arguments are inherited.
 # path = "/usr/local/bin/example"
 
 # argv[1..] passed to the program (argv[0] is the program path itself).
@@ -220,7 +219,7 @@ pkg_source = "jerboa"
 
 [env]
 # Environment variables baked into the image (highest priority, overriding
-# package and driver env for the same key).
+# base image and driver env for the same key).
 # KEY = "value"
 ` + runSection
 	}
