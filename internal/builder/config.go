@@ -220,11 +220,13 @@ type EnvConfig map[string]string
 // the kernel's fork capability (fork without exec) for servers that fork
 // workers, such as PostgreSQL; 0, the default, is a program that cannot.
 type ProgramConfig struct {
-	Path string   `toml:"path"`
-	Args []string `toml:"args"`
-	User string   `toml:"user"`
-	Cwd  string   `toml:"cwd"`
-	Fork int      `toml:"fork"`
+	Path    string   `toml:"path"`
+	Args    []string `toml:"args"`
+	User    string   `toml:"user"`
+	Cwd     string   `toml:"cwd"`
+	Fork    int      `toml:"fork"`
+	Name    string   `toml:"name"`
+	Version string   `toml:"version"`
 }
 
 func LoadConfig(dir string) (*Config, error) {
@@ -299,6 +301,16 @@ func validateConfig(cfg *Config) error {
 
 	if err := (image.Process{User: cfg.Program.User, Cwd: cfg.Program.Cwd, Fork: cfg.Program.Fork}).Validate(); err != nil {
 		return err
+	}
+	if cfg.Program.Name != "" {
+		if err := validateProgramIdent(cfg.Program.Name); err != nil {
+			return fmt.Errorf("program.name: %w", err)
+		}
+	}
+	if cfg.Program.Version != "" {
+		if err := validateProgramIdent(cfg.Program.Version); err != nil {
+			return fmt.Errorf("program.version: %w", err)
+		}
 	}
 
 	if spec := cfg.ImageSpec(); spec != nil {
@@ -405,6 +417,26 @@ func validateCopy(c CopyConfig) error {
 	for _, part := range strings.Split(dst, "/") {
 		if part == ".." {
 			return fmt.Errorf("dst must not contain %q, got %q", "..", c.Dst)
+		}
+	}
+	return nil
+}
+
+// validateProgramIdent restricts SBOM component names and versions to safe
+// PURL-friendly ASCII characters ([A-Za-z0-9._+-]) with no leading dot/dash.
+func validateProgramIdent(val string) error {
+	if val == "" || len(val) > 128 {
+		return fmt.Errorf("invalid identifier %q", val)
+	}
+	if val[0] == '.' || val[0] == '-' {
+		return fmt.Errorf("invalid identifier %q", val)
+	}
+	for i := 0; i < len(val); i++ {
+		c := val[i]
+		ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+			c == '.' || c == '_' || c == '+' || c == '-'
+		if !ok {
+			return fmt.Errorf("invalid character %q in %q", c, val)
 		}
 	}
 	return nil

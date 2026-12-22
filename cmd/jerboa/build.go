@@ -421,16 +421,23 @@ project markers (go.mod, package.json, etc.).`,
 					sbomProgramPath = baseInfo.Program
 				}
 			}
+			var sbomProgramName, sbomProgramVersion string
+			if cfg != nil {
+				sbomProgramName = cfg.Program.Name
+				sbomProgramVersion = cfg.Program.Version
+			}
 			bom, err := sbom.Generate(sbom.Input{
-				Platform:    "linux/" + packageArchFor(cmd.Context()),
-				Program:     binaryPath,
-				ProgramPath: sbomProgramPath,
-				Base:        sbomBase,
-				Files:       pkgFiles,
-				Packages:    pkgRefs,
-				SourceDir:   sourceDir,
-				Tool:        version,
-				Created:     sourceDateEpoch(),
+				Platform:       "linux/" + packageArchFor(cmd.Context()),
+				Program:        binaryPath,
+				ProgramPath:    sbomProgramPath,
+				ProgramName:    sbomProgramName,
+				ProgramVersion: sbomProgramVersion,
+				Base:           sbomBase,
+				Files:          pkgFiles,
+				Packages:       pkgRefs,
+				SourceDir:      sourceDir,
+				Tool:           version,
+				Created:        sourceDateEpoch(),
 			})
 			if err != nil {
 				return fmt.Errorf("build: %w", err)

@@ -112,8 +112,10 @@ type Input struct {
 	// Program is the host path of the program the image runs, and
 	// ProgramPath its path in the image (empty for /program). Program may be
 	// empty when Base is set and the program is inherited from the base image.
-	Program     string
-	ProgramPath string
+	Program        string
+	ProgramPath    string
+	ProgramName    string
+	ProgramVersion string
 	// Base is the parent image this image was built on top of, if any.
 	Base *BaseImage
 	// Files are the files that enter the image.
@@ -141,6 +143,26 @@ func Generate(in Input) ([]byte, error) {
 	}
 	for _, r := range in.Packages {
 		c.add(packageComponent(r))
+	}
+	if in.ProgramVersion != "" && in.Program != "" {
+		// Emit a versioned pkg:generic component in addition to metadata.component
+		// (which carries BOMRef "program" and no PURL) so vulnerability scanners
+		// such as Grype match the main binary by CPE/PURL. Added after in.Packages
+		// so any matching package reference keeps its jerboa:package-source property
+		// and package SHA-256 on PURL deduplication. Only emitted when this build
+		// supplies the binary itself (in.Program != ""), not when inheriting a
+		// program from a base image.
+		progComp := Component{
+			Type:    "application",
+			Name:    program.Name,
+			Version: in.ProgramVersion,
+			PURL:    purl("generic", program.Name, in.ProgramVersion),
+			Hashes:  program.Hashes,
+		}
+		if in.Platform != "" {
+			progComp.PURL += "?platform=" + escape(in.Platform)
+		}
+		c.add(progComp)
 	}
 	if in.Program != "" {
 		if err := c.goModules(in.Program); err != nil {
@@ -255,11 +277,14 @@ func baseImageComponent(b BaseImage) Component {
 
 // programComponent is the document's subject: the program the image runs.
 func programComponent(in Input) (Component, error) {
-	name := path.Base(filepath.ToSlash(in.Program))
-	if in.ProgramPath != "" {
-		name = path.Base(in.ProgramPath)
+	name := in.ProgramName
+	if name == "" {
+		name = path.Base(filepath.ToSlash(in.Program))
+		if in.ProgramPath != "" {
+			name = path.Base(in.ProgramPath)
+		}
 	}
-	c := Component{Type: "application", BOMRef: "program", Name: name}
+	c := Component{Type: "application", BOMRef: "program", Name: name, Version: in.ProgramVersion}
 	if in.Program == "" {
 		return c, nil
 	}

@@ -36,25 +36,11 @@
     "build_script": "scripts/build-python.sh"
   },
   {
-    "package": "ruby",
-    "version": "3.2.2",
-    "source_url": "https://cache.ruby-lang.org/pub/ruby/3.2/ruby-3.2.2.tar.gz",
-    "sha256": "96c57558871a6748de5bc9f274e93f4b5aad06cd8f37befa0e8d94e7b8a423bc",
-    "build_script": "scripts/build-ruby.sh"
-  },
-  {
     "package": "lua",
     "version": "5.4.6",
     "source_url": "https://www.lua.org/ftp/lua-5.4.6.tar.gz",
     "sha256": "7d5ea1b9cb6aa0b59ca3dde1c6adcb57ef83a1ba8e5432c0ecd06bf439b3ad88",
     "build_script": "scripts/build-lua.sh"
-  },
-  {
-    "package": "php",
-    "version": "8.3.0",
-    "source_url": "https://www.php.net/distributions/php-8.3.0.tar.xz",
-    "sha256": "1db84fec57125aa93638b51bb2b15103e12ac196e2f960f0d124275b2687ea54",
-    "build_script": "scripts/build-php.sh"
   },
   {
     "package": "nginx",
@@ -1119,5 +1105,98 @@
     },
     "e2e": true,
     "reproducible": false
+  },
+  {
+    "package": "node",
+    "version": "24.24.0",
+    "source_url": "https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.xz",
+    "sha256": "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17",
+    "build_script": "scripts/build-node.sh",
+    "arm64": {
+      "source_url": "https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-arm64.tar.xz",
+      "sha256": "1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31"
+    }
+  },
+  {
+    "package": "node",
+    "version": "22.24.0",
+    "source_url": "https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-x64.tar.xz",
+    "sha256": "d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2",
+    "build_script": "scripts/build-node.sh",
+    "arm64": {
+      "source_url": "https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-arm64.tar.xz",
+      "sha256": "2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152"
+    }
+  },
+  {
+    "package": "python",
+    "version": "3.14.11",
+    "source_url": "https://www.python.org/ftp/python/3.14.11/Python-3.14.11.tar.xz",
+    "sha256": "700b6544c39dab58dcde2d9358e77a3408995aa1bf9fa6eb51105432fe4e6335",
+    "build_script": "scripts/build-python.sh"
+  },
+  {
+    "package": "python",
+    "version": "3.13.18",
+    "source_url": "https://www.python.org/ftp/python/3.13.18/Python-3.13.18.tar.xz",
+    "sha256": "abb0102e6d4ae027509bcb82327d9dd85515b44a3ba8ad538cfc5e9847029f68",
+    "build_script": "scripts/build-python.sh"
+  },
+  {
+    "package": "python",
+    "version": "3.12.16",
+    "source_url": "https://www.python.org/ftp/python/3.12.16/Python-3.12.16.tar.xz",
+    "sha256": "b5796915dc45ff745cfb4e990a7e7c93d6f546328a102ce31448d69ebc37575c",
+    "build_script": "scripts/build-python.sh"
+  },
+  {
+    "package": "ruby",
+    "version": "3.4.13",
+    "source_url": "https://cache.ruby-lang.org/pub/ruby/3.4/ruby-3.4.13.tar.gz",
+    "sha256": "d0d3bf3dd8c224a3c3b7ecd816a0f1b2cbcf4f87b5afcbdbe91d3fef177f351a",
+    "build_script": "scripts/build-ruby.sh"
+  },
+  {
+    "package": "ruby",
+    "version": "3.3.14",
+    "source_url": "https://cache.ruby-lang.org/pub/ruby/3.3/ruby-3.3.14.tar.gz",
+    "sha256": "d0438ee291b0cacaf97c7a71df4c939d7f3265c8c2d1b8ffe27311f71fc680b0",
+    "build_script": "scripts/build-ruby.sh"
+  },
+  {
+    "package": "php",
+    "version": "8.4.29",
+    "source_url": "https://www.php.net/distributions/php-8.4.29.tar.xz",
+    "sha256": "f9b561a9990affaf48d0bec376a6b8c15c3324db0eac178b2a90a31bd285db47",
+    "build_script": "scripts/build-php.sh"
+  },
+  {
+    "package": "php",
+    "version": "8.3.38",
+    "source_url": "https://www.php.net/distributions/php-8.3.38.tar.xz",
+    "sha256": "c66ae4a604629c44af9a702a60961053cbc989c3b1796c5d8f525a5a8f0ea415",
+    "build_script": "scripts/build-php.sh"
+  },
+  {
+    "package": "mongodb",
+    "version": "9.0.9",
+    "source_url": "https://fastdl.mongodb.org/linux/mongodb-linux-x86_64-ubuntu2404-9.0.9.tgz",
+    "sha256": "4014a778b3d8a9cbfa10d442309e81fc595abd924ddeb65e55a7e7b0db4ede59",
+    "build_script": "scripts/build-mongodb.sh",
+    "arm64": {
+      "source_url": "https://fastdl.mongodb.org/linux/mongodb-linux-aarch64-ubuntu2404-9.0.9.tgz",
+      "sha256": "cd364c518e463a7b13946fbf87384e0dff386a3d94a689661b48aeeb97b70071"
+    }
+  },
+  {
+    "package": "mongodb",
+    "version": "8.3.18",
+    "source_url": "https://fastdl.mongodb.org/linux/mongodb-linux-x86_64-ubuntu2404-8.3.18.tgz",
+    "sha256": "75a585b1510f13b525a0dde9c3615c639bc0ad8b9222b40da81c7ac617f076b3",
+    "build_script": "scripts/build-mongodb.sh",
+    "arm64": {
+      "source_url": "https://fastdl.mongodb.org/linux/mongodb-linux-aarch64-ubuntu2404-8.3.18.tgz",
+      "sha256": "e164f2c668f20840a173f225be6ab9eb325671dd639cf25495eeebb3b933798f"
+    }
   }
 ]

@@ -38,6 +38,16 @@ upgraded in place: their history is in the git history of this file.
   `jerboa volume seed <name> --image <image> [--src <path>]` populate a
   volume from an image (or an in-image subtree) while preserving per-file
   UID/GID ownership and POSIX modes.
+- **SBOM component metadata for raw images (`[program] name` and `version`).**
+  `unikernel.toml` now accepts optional `[program] name` and `[program] version`
+  fields so raw images built with `[[copy]]` emit versioned CycloneDX SBOM
+  components scannable by vulnerability scanners without package references.
+- **Supported base runtime and MongoDB build recipes.**
+  Added build recipes for Node.js (24.24.0, 22.24.0), Python (3.14.11, 3.13.18,
+  3.12.16), Ruby (3.4.13, 3.3.14 with staged stdlib), PHP (8.4.29, 8.3.38 CLI
+  with core web/data extensions, replacing the old `--enable-maintainer-zts`
+  minimal build), and MongoDB Community Server (9.0.9, 8.3.18; redistributed
+  under SSPL-1.0 with upstream license notices preserved).
 
 ### Changed
 
@@ -50,6 +60,13 @@ upgraded in place: their history is in the git history of this file.
   `scripts/benchmark-regressions.py` takes `--spark`, instead of the
   `firecracker` names. The hash in `results.json` is now `spark_sha256`;
   earlier result files still compare.
+
+### Removed
+
+- **Legacy `ruby:3.2.2` and `php:8.3.0` recipes from `scripts/release/packages.json`.**
+  Replaced by `ruby:3.4.13`/`3.3.14` (with staged stdlib) and
+  `php:8.4.29`/`8.3.38` (with core web/data extensions); existing published
+  `ruby:3.2.2` and `php:8.3.0` archives remain immutable in the release index.
 
 ### Fixed
 
