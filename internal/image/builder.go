@@ -649,7 +649,7 @@ func buildManifest(cfg BuildConfig, hostRef func(string) string) string {
 	return b.String()
 }
 
-// manifestNode is a node in the Nanos manifest filesystem tree.
+// manifestNode is a node in the manifest's file tree.
 type manifestNode struct {
 	hostPath string
 	children map[string]*manifestNode
@@ -676,8 +676,8 @@ func insertManifestFile(node *manifestNode, guestPath, hostPath string) {
 }
 
 // insertManifestDir ensures a directory node exists at the given slash-separated
-// guest path. Called for empty directories from package sysroots so mkfs creates
-// them in the TFS image even when they contain no files.
+// guest path. Called for empty directories from package sysroots so the manifest
+// names them even when they contain no files.
 func insertManifestDir(node *manifestNode, guestPath string) {
 	parts := strings.FieldsFunc(guestPath, func(r rune) bool { return r == '/' })
 	cur := node
@@ -689,7 +689,7 @@ func insertManifestDir(node *manifestNode, guestPath string) {
 	}
 }
 
-// manifestNameTerminals are the characters the Nanos tuple parser treats as
+// manifestNameTerminals are the characters the tuple parser treats as
 // name terminators (whitespace, parens, brackets, colons, pipes). Package
 // trees can contain filenames with such characters (e.g. "Lorem ipsum.txt",
 // "script (dev).tmpl"), which would otherwise truncate the parsed name and
@@ -707,7 +707,7 @@ func manifestName(name string) string {
 	return quoteManifestString(name)
 }
 
-// manifestValueTerminals are value terminators in the Nanos tuple parser.
+// manifestValueTerminals are value terminators in the tuple parser.
 // Values have a smaller terminal set than names: only whitespace and parens/brackets.
 // Unlike names, values may contain ':', '/', '|' unquoted.
 const manifestValueTerminals = " \t\n\r()[]"
@@ -737,7 +737,7 @@ func manifestValue(v string) string {
 }
 
 // writeManifestChildren serializes the children of node into b at the given indent level.
-// Directory nodes wrap their entries in a nested children:(...) scope — the Nanos manifest
+// Directory nodes wrap their entries in a nested children:(...) scope — the manifest
 // parser only descends into a directory when it finds a children: key inside the node.
 func writeManifestChildren(b *strings.Builder, node *manifestNode, indent string, hostRef func(string) string) {
 	keys := make([]string, 0, len(node.children))

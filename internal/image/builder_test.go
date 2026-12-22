@@ -89,7 +89,7 @@ func TestBuildManifest_OpsSysrootPkgFiles(t *testing.T) {
 	}
 	got := manifestOf(BuildConfig{BinaryPath: filepath.FromSlash("/usr/bin/hello"), PkgFiles: pkgFiles})
 	require.Contains(t, got, "node:(contents:(host:")
-	// Nested tree — no slash-separated flat manifest keys (the Nanos parser rejects them).
+	// Nested tree — no slash-separated flat manifest keys (the tuple parser rejects them).
 	// Check key form "foo/bar:" is absent; host path may still contain the substring.
 	require.NotContains(t, got, "lib/x86_64-linux-gnu:(")
 	require.NotContains(t, got, "etc/ssl/certs:(")

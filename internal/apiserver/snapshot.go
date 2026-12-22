@@ -20,8 +20,8 @@ import (
 	"github.com/AitorConS/jerboa/internal/vm"
 )
 
-// snapshotManager is implemented only by backends with snapshot support
-// (Firecracker on Linux, Spark on macOS); vm.Manager is not widened.
+// snapshotManager is implemented by managers with snapshot support, such as
+// Spark's; vm.Manager is not widened.
 type snapshotManager interface {
 	SnapshotCreate(ctx context.Context, id, name string) (snapshot.Info, error)
 	SnapshotRestore(ctx context.Context, id, name string, opts vm.RestoreOptions) error
@@ -33,7 +33,7 @@ type snapshotManager interface {
 func (s *Server) snapshots() (snapshotManager, *api.RPCError) {
 	sm, ok := s.mgr.(snapshotManager)
 	if !ok {
-		return nil, &api.RPCError{Code: -32000, Message: vm.ErrSnapshotUnsupported.Error() + ": snapshots require the Firecracker backend on Linux or Spark on macOS"}
+		return nil, &api.RPCError{Code: -32000, Message: vm.ErrSnapshotUnsupported.Error() + ": snapshots require Spark"}
 	}
 	return sm, nil
 }

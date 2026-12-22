@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real package -> API -> Nanos acceptance. Uses an isolated, retained HOME/store.
+"""Real package -> API -> guest acceptance. Uses an isolated, retained HOME/store.
 Requires JERBOA_TEST_BIN, JERBOA_SPARK_BIN and JERBOA_PKG_DOCKER_ID.
 Run on macOS ARM64 with Go on PATH. No installed binaries are changed.
 """

@@ -79,9 +79,9 @@ type VolumeMountSpec struct {
 	DiskPath  string `json:"disk_path"`
 	GuestPath string `json:"guest_path"`
 	ReadOnly  bool   `json:"read_only,omitempty"`
-	// Label is the volume's TFS filesystem label (its name). The daemon formats
+	// Label is the volume's file system label (its name). The daemon formats
 	// the volume with this label and injects "Label:GuestPath" into the guest's
-	// mount config (QEMU fw_cfg opt/uni/mounts or Firecracker boot args) so the
+	// mount config (fw_cfg, opt/uni/mounts) so the
 	// kernel mounts the matching volume at GuestPath.
 	Label string `json:"label,omitempty"`
 }
@@ -451,7 +451,7 @@ type VolumeSeedParams struct {
 	VolumeName string `json:"volume_name"`
 	// DiskPath is the daemon-visible path to the volume's raw disk image.
 	DiskPath string `json:"disk_path"`
-	// Label is the TFS filesystem label the guest kernel matches to mount the
+	// Label is the file system label the guest kernel matches to mount the
 	// volume; it must equal the label the volume was created with.
 	Label string `json:"label"`
 	// SizeBytes is the minimum image size; 0 keeps the disk's current size.

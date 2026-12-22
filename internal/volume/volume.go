@@ -55,7 +55,7 @@ type Volume struct {
 	SizeBytes int64 `json:"size_bytes"`
 	// CreatedAt is when the volume was created.
 	CreatedAt time.Time `json:"created_at"`
-	// Label is the TFS filesystem label written when the volume is formatted.
+	// Label is the file system label written when the volume is formatted.
 	// It defaults to the volume ID and is the key the guest kernel matches to
 	// mount this disk. Capped to maxLabelLen.
 	Label string `json:"label,omitempty"`

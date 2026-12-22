@@ -145,6 +145,8 @@ be built for Linux; macOS builds of them cannot be copied into the image.
 Not every package in the catalog is available for ARM64. For example, the
 PostgreSQL packages in the ops catalog are x86_64 only. You have three options:
 
+- **Use the first-party index** (`pkg_source = "jerboa"`): its packages, such
+  as `postgresql`, are built for ARM64 too.
 - **Create your own ARM64 package** from a Linux ARM64 binary, with no Docker
   needed:
 
@@ -185,7 +187,7 @@ subnet:
 
 ```sh
 jerboa network create app --subnet 192.168.77.0/24
-jerboa run postgres-arm64:latest --name db --network app --health-check tcp:5432
+jerboa run postgres:latest --name db --network app --health-check tcp:5432
 jerboa run backend:latest --network app -e DATABASE_HOST=db -p 127.0.0.1:8080:8080
 ```
 
@@ -339,7 +341,7 @@ checks, dependencies and volumes. Services can set a fixed IP and aliases:
 ```yaml
 services:
   postgres:
-    image: postgres-arm64:latest
+    image: postgres:latest
     health_check: tcp:5432
     networks:
       app:

@@ -137,13 +137,12 @@ new build, alternating which goes first, and compares the medians:
 
 ```sh
 scripts/benchmark-compare.py --packages PACKAGES --fio-engine psync \
-  --base-bin BASE/dist/macos-arm64 --base-firecracker BASE/spark \
-  --new-bin  NEW/dist/macos-arm64  --new-firecracker  NEW/spark \
+  --base-bin BASE/dist/macos-arm64 --base-spark BASE/spark \
+  --new-bin  NEW/dist/macos-arm64  --new-spark  NEW/spark \
   --rounds 3
 ```
 
-`--base-firecracker` and `--new-firecracker` keep their old names but name
-each build's Spark executable. Each `BIN` directory holds `jerboa`, `jerboad`,
+`--base-spark` and `--new-spark` name each build's Spark executable. Each `BIN` directory holds `jerboa`, `jerboad`,
 the Rust kernel as `jkernel` and `burrow`; `--base-jerboa-kernel`,
 `--new-jerboa-kernel`, `--base-burrow` and `--new-burrow` point elsewhere.
 `PACKAGES` holds the `sysbench`, `iperf3` and `fio-noshm` packages for the

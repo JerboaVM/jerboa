@@ -9,7 +9,7 @@ import (
 )
 
 // fcCapabilities is what a VMM build says it can run, from
-// `firecracker --capabilities`.
+// `spark --capabilities`.
 type fcCapabilities struct {
 	MaxVCPUs    int    `json:"max_vcpus"`
 	MemoryMiB   [2]int `json:"memory_mib"`

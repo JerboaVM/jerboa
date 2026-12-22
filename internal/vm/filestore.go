@@ -79,7 +79,7 @@ func (s *FileStore) Save(v *VM) error {
 
 // Restore loads all persisted VMs from disk into memory. VMs that were
 // in the "running" or "starting" state are marked as "stopped" with
-// DaemonRecovered=true, since the QEMU process died with the daemon.
+// DaemonRecovered=true, since the VMM process died with the daemon.
 func (s *FileStore) Restore() error {
 	s.mu.Lock()
 

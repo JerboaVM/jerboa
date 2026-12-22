@@ -75,8 +75,7 @@ func prepareBootDiskOwned(dst, src string, owner *uint32, digest string, minSize
 	return nil
 }
 
-// diskSizeAlign is the granularity a boot disk is extended to: the TFS log
-// extension size, which is also what mkfs padded images to.
+// diskSizeAlign is the granularity a boot disk is extended to: 512 KiB.
 const diskSizeAlign = 512 << 10
 
 // extendDisk grows a disk smaller than minSize bytes to minSize rounded up to
@@ -100,7 +99,8 @@ func extendDisk(path string, minSize int64) error {
 }
 
 // Private boot disk file names. The VM ID is embedded so a sweep can match a
-// leftover disk to its VM.
+// leftover disk to its VM. The qemu- ones were left by releases before 0.1.0;
+// nothing writes them now, but the sweep still removes them.
 const (
 	qemuBootDiskPrefix = "qemu-"
 	qemuBootDiskSuffix = "-boot.img"

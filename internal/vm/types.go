@@ -29,13 +29,13 @@ type State string
 const (
 	// StateCreated is the initial state after registration.
 	StateCreated State = "created"
-	// StateStarting means the QEMU process is being launched.
+	// StateStarting means the VMM process is being launched.
 	StateStarting State = "starting"
-	// StateRunning means the QEMU process is alive.
+	// StateRunning means the VMM process is alive.
 	StateRunning State = "running"
 	// StateStopping means a kill signal has been sent.
 	StateStopping State = "stopping"
-	// StateStopped means the QEMU process has exited.
+	// StateStopped means the VMM process has exited.
 	StateStopped State = "stopped"
 	// StateRestoring means a stopped VM is being restored in place from a
 	// snapshot. It is persisted so daemon recovery can finish or roll back.
@@ -69,13 +69,13 @@ type VolumeMount struct {
 	// DiskPath is the absolute path to the raw disk image on the host.
 	DiskPath string
 	// GuestPath is the mount point inside the VM. The hypervisor passes
-	// "Label:GuestPath" to the guest kernel (QEMU fw_cfg opt/uni/mounts or
-	// Firecracker boot args) so the volume is mounted there.
+	// "Label:GuestPath" to the guest kernel (fw_cfg, opt/uni/mounts) so the
+	// volume is mounted there.
 	GuestPath string
 	// ReadOnly marks the volume as read-only.
 	ReadOnly bool
-	// Label is the volume's TFS filesystem label, used by the guest kernel's
-	// volume_match to bind this disk to GuestPath. Empty volumes are skipped
+	// Label is the volume's file system label, which the guest kernel matches
+	// to bind this disk to GuestPath. Empty volumes are skipped
 	// for mount injection (attached as a bare block device only).
 	Label string
 }
@@ -168,29 +168,20 @@ type Config struct {
 	// ImageName is the name the user ran the image by ("jerboa/redis:7.2"),
 	// for display only: ImageRef and ImageDigest say which image it is.
 	ImageName string `json:"image_name,omitempty"`
-	// Memory is the QEMU memory string (e.g. "256M").
+	// Memory is the RAM size (e.g. "256M").
 	Memory string
-	// CPUs is the number of virtual CPUs; 0 uses QEMU default.
+	// CPUs is the number of virtual CPUs; 0 means one.
 	CPUs int
 	// NetworkName is the logical network the VM joins; empty disables
-	// networking. Networking is TAP only (SLIRP is not supported), so PortMaps
-	// require a non-empty NetworkName. Several VMs can share one network (and
-	// its bridge), so this is NOT used as the host TAP device name — see
-	// TapName.
+	// networking on Linux, and leaves the VM on a user-mode network of its own
+	// on macOS and Windows. Several VMs can share one network.
 	NetworkAliases []string
 	NetworkName    string
-	// TapName is the host TAP interface name for this VM's network attachment.
-	// A TAP device can be enslaved to only one VM at a time, so every VM on a
-	// shared bridge needs its own uniquely named TAP. It is assigned per VM at
-	// start (derived from the VM ID); when empty, callers fall back to
-	// NetworkName for backward compatibility with configs/tests that predate
-	// the split. See Config.tapDevice.
-	TapName string
 	// PortMaps is the list of host-to-guest port forwarding rules, published by
-	// a userspace forwarder. Requires TAP networking (a non-empty NetworkName).
+	// the daemon's userspace forwarder or, for a VM on no named network, by Spark.
 	PortMaps []PortMap
 	// Env is a list of "KEY=VALUE" environment variable pairs injected at
-	// boot time via QEMU fw_cfg. The kernel reads opt/uni/env to consume them.
+	// boot time via fw_cfg. The kernel reads opt/uni/env to consume them.
 	Env []string
 	// Name is a human-readable identifier for the VM. If empty, the UUID is used.
 	Name string
@@ -227,7 +218,7 @@ type Config struct {
 	DiskBPS int64
 	// DiskIOEngine selects the host block I/O engine for every drive:
 	// DiskIOEngineSync or DiskIOEngineAsync (io_uring). Empty selects the host
-	// default: async for Firecracker on Linux hosts where io_uring works.
+	// default: async on Linux hosts where io_uring works.
 	DiskIOEngine string `json:"disk_io_engine,omitempty"`
 	// VolumeCache selects how volume drives treat guest flushes:
 	// VolumeCacheWriteback (default when empty) or VolumeCacheUnsafe.
@@ -449,12 +440,12 @@ type VM struct {
 	State State
 	// CreatedAt is when the VM was registered.
 	CreatedAt time.Time
-	// StartedAt is when the QEMU process started (nil until then).
+	// StartedAt is when the VMM process started (nil until then).
 	StartedAt *time.Time
-	// StoppedAt is when the QEMU process exited (nil until then).
+	// StoppedAt is when the VMM process exited (nil until then).
 	StoppedAt *time.Time
 	// DaemonRecovered is true when this VM was recovered from a previous
-	// daemon run. The original QEMU process is gone; the VM is in StateStopped.
+	// daemon run. The original VMM process is gone; the VM is in StateStopped.
 	DaemonRecovered bool
 	// HealthStatus is the latest probe result. "unknown" if no health check.
 	HealthStatus HealthStatus
@@ -526,7 +517,7 @@ func (v *VM) GetState() State {
 	return v.State
 }
 
-// Logs returns a snapshot of captured QEMU serial console output.
+// Logs returns a snapshot of captured serial console output.
 func (v *VM) Logs() []byte {
 	return v.logBuf.Bytes()
 }
@@ -539,7 +530,7 @@ func (v *VM) LogsTail() (string, int64, []byte) {
 	return v.logBuf.RunTail()
 }
 
-// AttachReader returns a reader that streams QEMU serial console output.
+// AttachReader returns a reader that streams serial console output.
 // Returns nil if no attach pipe was created (VM not started in attach mode).
 func (v *VM) AttachReader() io.Reader {
 	v.mu.RLock()

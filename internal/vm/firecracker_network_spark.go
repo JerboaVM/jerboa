@@ -36,8 +36,7 @@ type fcHostPolicy struct {
 }
 
 // defaultFCPolicy is what guests may reach when the daemon was given no
-// security object: public addresses, as QEMU guests do, through the daemon's
-// resolver. The host and the networks around it stay out of reach; a
+// security object: public addresses, through the daemon's resolver. The host and the networks around it stay out of reach; a
 // supplied object replaces this entirely, {"version": 1} closing everything.
 func (m *FirecrackerManager) defaultFCPolicy() fcHostPolicy {
 	p := fcHostPolicy{Version: 1, PublicEgress: true}

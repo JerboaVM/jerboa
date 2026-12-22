@@ -549,7 +549,7 @@ func defaultSnapshotPath() string {
 	return filepath.Join(home, ".jerboa", "snapshots")
 }
 
-// snapshotStoreOption opens the store only when the Firecracker manager is
+// snapshotStoreOption opens the store only when the VM manager is
 // built. An unusable store disables snapshots instead of the daemon.
 func snapshotStoreOption(dir string, limits snapshot.Limits) vm.FCOption {
 	return func(m *vm.FirecrackerManager) {

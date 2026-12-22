@@ -55,14 +55,6 @@ func WithFCMetrics(s MetricsSink) FCOption {
 	return func(m *FirecrackerManager) { m.metrics = s }
 }
 
-// WithFCMetricsDir makes each Linux Firecracker VM write its device metrics
-// (per-drive bytes, operations, flushes and latency aggregates) as JSON lines
-// to <dir>/fc-<id>-metrics.json for storage profiling. Empty disables it.
-// Firecracker flushes metrics periodically and on the FlushMetrics action.
-func WithFCMetricsDir(dir string) FCOption {
-	return func(m *FirecrackerManager) { m.metricsDir = dir }
-}
-
 // WithFCTrustedImages lets VM starts skip re-hashing store disks that the
 // image store has already verified.
 func WithFCTrustedImages(fn TrustedImageFunc) FCOption {
@@ -104,18 +96,17 @@ type FirecrackerManager struct {
 	mkCmd         CommandFunc
 	hchecker      *HealthChecker
 	// Platform hooks for the VMM control and runtime paths.
-	vmSockPath        func(id string) string                                        // socket path as seen by the firecracker process
+	vmSockPath        func(id string) string                                        // socket path as seen by Spark
 	cfgPathForProcess func(path string) string                                      // translates config file path for the FC process
 	shutdownAPI       func(path string) error                                       // asks the guest to power down
 	shutdownPath      func(id string) string                                        // endpoint handed to shutdownAPI
 	signalAPI         func(ctx context.Context, path string, sig GuestSignal) error // passes a signal to the guest program
 	countVMMs         func(supervisorPID int) (int, bool)                           // counts the VMM processes under a supervisor
-	vmmLogPath        func(id string) string                                        // path for Firecracker's --log-path arg
+	vmmLogPath        func(id string) string                                        // path for Spark's --log-path arg
 	readVMMLog        func(path string) ([]byte, error)                             // reads the VMM log
 	shutdownGrace     time.Duration                                                 // outer bound after requesting guest shutdown
 	metrics           MetricsSink
 	diskDir           string
-	metricsDir        string
 	// applyLimits applies the requested CPU/memory limits to the running VMM
 	// (on Linux it checks the process started in the cgroup prepareLimits
 	// made), returning an error the caller turns into a failed Start.
@@ -132,7 +123,7 @@ type FirecrackerManager struct {
 }
 
 // NewFirecrackerManager returns a FirecrackerManager.
-// fcBin is the path to the firecracker binary.
+// fcBin is the path to the Spark binary.
 // kernelImage is the path to the Rust kernel, an ELF that Spark loads.
 func NewFirecrackerManager(fcBin, kernelImage string, opts ...FCOption) *FirecrackerManager {
 	m := &FirecrackerManager{
@@ -175,7 +166,7 @@ func (m *FirecrackerManager) Create(_ context.Context, cfg Config) (*VM, error) 
 	return v, nil
 }
 
-// Start writes a Firecracker config file and launches the firecracker process.
+// Start writes a Spark config file and launches the Spark process.
 // The VM boots immediately upon process start (no separate InstanceStart call needed).
 func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 	v, release, err := m.claimVM(id, "start")
@@ -220,7 +211,7 @@ func (m *FirecrackerManager) startClaimed(ctx context.Context, id string, v *VM)
 		}
 	}
 
-	// Boot off a private per-VM clone of the base image. Firecracker opens the
+	// Boot off a private per-VM clone of the base image. Spark opens the
 	// root drive read-write with no copy-on-write, so pointing several VMs at the
 	// shared store image would corrupt it; the clone gives each VM ephemeral
 	// scratch space and leaves the base pristine. Attached volumes stay shared
@@ -335,9 +326,8 @@ func (m *FirecrackerManager) startClaimed(ctx context.Context, id string, v *VM)
 	v.StartedAt = &now
 	v.mu.Unlock()
 
-	// Wire per-VM runtime stats from the firecracker process PID + tap device,
-	// same as the QEMU backend. Without this the VM reported the "fallback"
-	// source with zero CPU/mem/net counters.
+	// Wire per-VM runtime stats from the Spark process PID.
+	// Without this the VM reported the "fallback" source with zero CPU/mem/net counters.
 	if newStatsCollector != nil {
 		collector := newStatsCollector(cmd.Process.Pid, v)
 		v.SetStatsProvider(collector.Collect)
@@ -481,7 +471,7 @@ func (m *FirecrackerManager) Stop(ctx context.Context, id string) error {
 	return nil
 }
 
-// Kill immediately terminates the firecracker process.
+// Kill immediately terminates the Spark process.
 func (m *FirecrackerManager) Kill(ctx context.Context, id string) error {
 	v, release, err := m.claimVM(id, "kill")
 	if err != nil {
@@ -726,7 +716,7 @@ func (m *FirecrackerManager) monitor(v *VM, cmd *exec.Cmd, exit *fcExit, sockPat
 	}
 	v.mu.Unlock()
 
-	// If the VM died with no serial output (e.g. Firecracker couldn't start the
+	// If the VM died with no serial output (e.g. Spark couldn't start the
 	// microVM), surface the VMM log so `jerboa logs` shows the actual error.
 	if exitErr != nil && len(v.logBuf.Bytes()) == 0 {
 		if data, err := m.readVMMLog(vmmLog); err == nil && len(data) > 0 {

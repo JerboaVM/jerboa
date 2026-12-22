@@ -45,7 +45,7 @@ func MemoryBytes(s string) (int64, error) {
 	binary := strings.HasSuffix(t, "i") // "Mi", "Gi": the same units
 	t = strings.TrimSuffix(t, "i")
 	units := map[byte]int64{'k': 1 << 10, 'm': 1 << 20, 'g': 1 << 30, 't': 1 << 40}
-	mul := int64(1 << 20) // a bare number is MiB, as QEMU and Firecracker read it
+	mul := int64(1 << 20) // a bare number is MiB, as Spark reads it
 	if n := len(t); n > 0 && units[t[n-1]] != 0 {
 		mul, t = units[t[n-1]], t[:n-1]
 	} else if binary {

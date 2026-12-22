@@ -96,8 +96,8 @@ func expectedRuntimeDir(base string, uid int) string {
 
 // runtimeDirPath is vmRuntimeDir for code that only names paths in it: the
 // socket, config and log helpers, and recovery matching a live VMM's command
-// line. Everything that creates or binds an entry there (QEMU and Firecracker
-// Start, snapshot restore) calls vmRuntimeDir first and refuses to go on
+// line. Everything that creates or binds an entry there (Start, snapshot
+// restore) calls vmRuntimeDir first and refuses to go on
 // without a private directory, so the expected path this returns when none
 // could be made is only compared against or cleaned up, never written
 // through.
