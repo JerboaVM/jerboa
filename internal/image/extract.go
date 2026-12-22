@@ -208,7 +208,13 @@ func Extract(ctx context.Context, run BurrowFunc, diskPath, dstDir string) (*Ext
 // ExtractTemp extracts diskPath into a new temporary directory owned by the
 // returned Extracted value. The caller must call Close to remove it.
 func ExtractTemp(ctx context.Context, run BurrowFunc, diskPath string) (*Extracted, error) {
-	dir, err := os.MkdirTemp("", "jerboa-extract-*")
+	return ExtractTempInDir(ctx, run, diskPath, "")
+}
+
+// ExtractTempInDir extracts diskPath into a new temporary directory inside
+// parent (or os.TempDir when parent is empty). The caller must call Close.
+func ExtractTempInDir(ctx context.Context, run BurrowFunc, diskPath, parent string) (*Extracted, error) {
+	dir, err := os.MkdirTemp(parent, "jerboa-extract-*")
 	if err != nil {
 		return nil, fmt.Errorf("extract image: create temp dir: %w", err)
 	}

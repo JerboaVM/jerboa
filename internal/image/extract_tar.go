@@ -101,7 +101,13 @@ func ExportTar(ctx context.Context, run BurrowFunc, diskPath, tarPath string) (*
 // ExportTemp exports diskPath to a temporary POSIX tar file owned by the
 // returned Exported value. The caller must call Close to remove it.
 func ExportTemp(ctx context.Context, run BurrowFunc, diskPath string) (*Exported, error) {
-	f, err := os.CreateTemp("", "jerboa-export-*.tar")
+	return ExportTempInDir(ctx, run, diskPath, "")
+}
+
+// ExportTempInDir exports diskPath to a temporary POSIX tar file inside dir
+// (or os.TempDir when dir is empty). The caller must call Close to remove it.
+func ExportTempInDir(ctx context.Context, run BurrowFunc, diskPath, dir string) (*Exported, error) {
+	f, err := os.CreateTemp(dir, "jerboa-export-*.tar")
 	if err != nil {
 		return nil, fmt.Errorf("export image: create temp tar: %w", err)
 	}
@@ -1111,4 +1117,337 @@ func stageTemplatesForTar(
 		}
 	}
 	return added, warnings, nil
+}
+
+// ErrSubtreeNotFound and ErrSubtreeNotDir distinguish invalid --src arguments
+// from host I/O or archive errors during SubtreeTar.
+var (
+	ErrSubtreeNotFound = errors.New("subtree not found")
+	ErrSubtreeNotDir   = errors.New("subtree is not a directory")
+)
+
+// SubtreeTar copies all entries under srcSubtree (e.g. "/var/lib/postgresql/data",
+// or "/" for the full image) from srcTar into a new POSIX tar at dstTar,
+// rebasing their paths so srcSubtree's children sit at the archive root.
+// When srcSubtree is a directory in srcTar, its own header is emitted as "./"
+// so the destination root keeps its exact POSIX mode and UID/GID owner.
+// Exact POSIX modes, per-file UID/GID owners, symlinks and hard links are
+// preserved. Returns the number of entries written; removes dstTar and returns
+// an error if any step fails or no entries matched srcSubtree.
+func SubtreeTar(srcTar, srcSubtree, dstTar string) (int64, error) {
+	if srcTar == "" || dstTar == "" {
+		return 0, fmt.Errorf("subtree tar: source and destination tar paths are required")
+	}
+	want, _, err := cleanTarRel(srcSubtree)
+	if err != nil {
+		return 0, fmt.Errorf("%w: subtree tar --src: %w", ErrSubtreeNotFound, err)
+	}
+	idx, err := IndexTar(srcTar)
+	if err != nil {
+		return 0, fmt.Errorf("subtree tar: %w", err)
+	}
+	// Resolve any symlinks in srcSubtree itself (e.g. /var/run -> /run).
+	if want != "" {
+		if resolved, meta, rerr := idx.Resolve("/" + want); rerr == nil {
+			if meta.Typeflag != tar.TypeDir {
+				return 0, fmt.Errorf("%w: subtree tar: /%s is not a directory", ErrSubtreeNotDir, want)
+			}
+			want = resolved
+		}
+	}
+
+	rebase := func(rel string) (string, bool) {
+		switch {
+		case want == "":
+			return rel, rel != ""
+		case rel == want:
+			return "", false
+		case strings.HasPrefix(rel, want+"/"):
+			return strings.TrimPrefix(rel, want+"/"), true
+		default:
+			return "", false
+		}
+	}
+
+	// If a hard link inside the subtree points to a target outside the subtree,
+	// spool that outside target and promote the survivor that appears FIRST in
+	// tar order so later hard links always name an earlier tar entry.
+	type rebasedLink struct {
+		rebased string
+		order   int
+	}
+	needSpool := map[string]bool{}
+	promoted := map[string]string{} // rebasedLinkPath -> origTarget
+	repoint := map[string]string{}  // otherRebasedLinkPath -> firstRebasedLinkPath
+	byOutside := map[string][]rebasedLink{}
+	for _, meta := range idx.entries {
+		if meta.Typeflag != tar.TypeLink {
+			continue
+		}
+		rebased, ok := rebase(meta.Path)
+		if !ok {
+			continue
+		}
+		origTarget, tok, terr := cleanTarRel(meta.Linkname)
+		if terr != nil || !tok {
+			continue
+		}
+		for hops := 0; hops < maxSymlinkHops; hops++ {
+			tm, exists := idx.entries[origTarget]
+			if !exists || tm.Typeflag != tar.TypeLink {
+				break
+			}
+			next, nok, nerr := cleanTarRel(tm.Linkname)
+			if nerr != nil || !nok {
+				break
+			}
+			origTarget = next
+		}
+		if _, inside := rebase(origTarget); !inside {
+			needSpool[origTarget] = true
+			byOutside[origTarget] = append(byOutside[origTarget], rebasedLink{rebased: rebased, order: meta.Order})
+		}
+	}
+	for origTarget, links := range byOutside {
+		sort.Slice(links, func(i, j int) bool {
+			return links[i].order < links[j].order
+		})
+		promoted[links[0].rebased] = origTarget
+		for _, other := range links[1:] {
+			repoint[other.rebased] = links[0].rebased
+		}
+	}
+
+	type spooled struct {
+		path string
+		size int64
+		meta TarEntryMeta
+	}
+	spooledTargets := map[string]spooled{}
+	defer func() {
+		for _, s := range spooledTargets {
+			_ = os.Remove(s.path)
+		}
+	}()
+
+	srcFile, err := os.Open(srcTar) //nolint:gosec // controlled exported image tar
+	if err != nil {
+		return 0, fmt.Errorf("subtree tar open source: %w", err)
+	}
+	defer func() { _ = srcFile.Close() }()
+
+	dstFile, err := os.Create(dstTar) //nolint:gosec // controlled temp tar
+	if err != nil {
+		return 0, fmt.Errorf("subtree tar create dest: %w", err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = os.Remove(dstTar)
+		}
+	}()
+	tw := tar.NewWriter(dstFile)
+
+	const maxSubtreeSpoolBytes int64 = 1 << 30 // 1 GiB cap on spooled outside hard-link targets
+	var totalSpooled int64
+	if len(needSpool) > 0 {
+		// Pre-spool outside hard-link targets so an in-subtree link appearing
+		// before its target in the source tar still resolves cleanly.
+		pre := tar.NewReader(srcFile)
+		for {
+			hdr, err := pre.Next()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				_ = tw.Close()
+				_ = dstFile.Close()
+				return 0, fmt.Errorf("subtree tar read: %w", err)
+			}
+			rel, ok, err := cleanTarRel(hdr.Name)
+			if err != nil {
+				_ = tw.Close()
+				_ = dstFile.Close()
+				return 0, fmt.Errorf("subtree tar: %w", err)
+			}
+			if !ok || !needSpool[rel] {
+				continue
+			}
+			if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != 0 {
+				_ = tw.Close()
+				_ = dstFile.Close()
+				return 0, fmt.Errorf("subtree tar: hardlink target /%s is not a regular file", rel)
+			}
+			remaining := maxSubtreeSpoolBytes - totalSpooled
+			if hdr.Size > remaining {
+				_ = tw.Close()
+				_ = dstFile.Close()
+				return 0, fmt.Errorf("subtree tar: spooled hardlink targets exceed %d bytes", maxSubtreeSpoolBytes)
+			}
+			tmp, err := os.CreateTemp(filepath.Dir(dstTar), "jerboa-subtree-*")
+			if err != nil {
+				_ = tw.Close()
+				_ = dstFile.Close()
+				return 0, fmt.Errorf("subtree tar spool %s: %w", rel, err)
+			}
+			n, copyErr := io.Copy(tmp, io.LimitReader(pre, remaining+1))
+			closeErr := tmp.Close()
+			if copyErr != nil || closeErr != nil || n > remaining {
+				_ = os.Remove(tmp.Name())
+				_ = tw.Close()
+				_ = dstFile.Close()
+				if n > remaining {
+					return 0, fmt.Errorf("subtree tar: spooled hardlink targets exceed %d bytes", maxSubtreeSpoolBytes)
+				}
+				if copyErr != nil {
+					return 0, fmt.Errorf("subtree tar spool %s: %w", rel, copyErr)
+				}
+				return 0, fmt.Errorf("subtree tar spool %s: %w", rel, closeErr)
+			}
+			totalSpooled += n
+			spooledTargets[rel] = spooled{
+				path: tmp.Name(),
+				size: n,
+				meta: TarEntryMeta{Mode: hdr.Mode, UID: hdr.Uid, GID: hdr.Gid, ModTime: hdr.ModTime},
+			}
+		}
+		if _, err := srcFile.Seek(0, io.SeekStart); err != nil {
+			_ = tw.Close()
+			_ = dstFile.Close()
+			return 0, fmt.Errorf("subtree tar rewind: %w", err)
+		}
+	}
+	var count int64
+	var rootEmitted bool
+	tr := tar.NewReader(srcFile)
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			_ = tw.Close()
+			_ = dstFile.Close()
+			return 0, fmt.Errorf("subtree tar read: %w", err)
+		}
+		rel, ok, err := cleanTarRel(hdr.Name)
+		if err != nil {
+			_ = tw.Close()
+			_ = dstFile.Close()
+			return 0, fmt.Errorf("subtree tar: %w", err)
+		}
+		if !ok {
+			// Preserve an explicit root "./" header when extracting "/".
+			if want == "" && hdr.Typeflag == tar.TypeDir && !rootEmitted {
+				outHdr := *hdr
+				outHdr.Format = tar.FormatPAX
+				outHdr.PAXRecords = nil
+				outHdr.Name = "./"
+				if err := tw.WriteHeader(&outHdr); err != nil {
+					_ = tw.Close()
+					_ = dstFile.Close()
+					return 0, fmt.Errorf("subtree tar write root header: %w", err)
+				}
+				rootEmitted = true
+			}
+			continue
+		}
+		// Preserve the subtree directory's own mode and UID/GID as the volume root "./".
+		if want != "" && rel == want && hdr.Typeflag == tar.TypeDir && !rootEmitted {
+			outHdr := *hdr
+			outHdr.Format = tar.FormatPAX
+			outHdr.PAXRecords = nil
+			outHdr.Name = "./"
+			if err := tw.WriteHeader(&outHdr); err != nil {
+				_ = tw.Close()
+				_ = dstFile.Close()
+				return 0, fmt.Errorf("subtree tar write root header: %w", err)
+			}
+			rootEmitted = true
+			continue
+		}
+		if needSpool[rel] {
+			continue
+		}
+
+		rebased, match := rebase(rel)
+		if !match {
+			continue
+		}
+		outHdr := *hdr
+		outHdr.Format = tar.FormatPAX
+		outHdr.PAXRecords = nil
+		outHdr.Name = rebased
+		if outHdr.Typeflag == tar.TypeDir {
+			outHdr.Name = rebased + "/"
+		}
+		if outHdr.Typeflag == tar.TypeLink {
+			if origTarget, isPromoted := promoted[rebased]; isPromoted {
+				sp, ok := spooledTargets[origTarget]
+				if !ok {
+					_ = tw.Close()
+					_ = dstFile.Close()
+					return 0, fmt.Errorf("subtree tar: hardlink %s target %s missing", rebased, origTarget)
+				}
+				outHdr.Typeflag = tar.TypeReg
+				outHdr.Linkname = ""
+				outHdr.Size = sp.size
+				outHdr.Mode = sp.meta.Mode
+				outHdr.Uid = sp.meta.UID
+				outHdr.Gid = sp.meta.GID
+				if err := tw.WriteHeader(&outHdr); err != nil {
+					_ = tw.Close()
+					_ = dstFile.Close()
+					return 0, fmt.Errorf("subtree tar write header %s: %w", rebased, err)
+				}
+				sf, err := os.Open(sp.path) //nolint:gosec // temp file created above
+				if err != nil {
+					_ = tw.Close()
+					_ = dstFile.Close()
+					return 0, fmt.Errorf("subtree tar open spooled %s: %w", rebased, err)
+				}
+				_, copyErr := io.Copy(tw, sf)
+				_ = sf.Close()
+				if copyErr != nil {
+					_ = tw.Close()
+					_ = dstFile.Close()
+					return 0, fmt.Errorf("subtree tar copy spooled %s: %w", rebased, copyErr)
+				}
+				count++
+				continue
+			}
+			if newTarget, isRepointed := repoint[rebased]; isRepointed {
+				outHdr.Linkname = newTarget
+			} else if origTarget, tok, terr := cleanTarRel(hdr.Linkname); terr == nil && tok {
+				if rebasedTarget, inside := rebase(origTarget); inside {
+					outHdr.Linkname = rebasedTarget
+				}
+			}
+		}
+		if err := tw.WriteHeader(&outHdr); err != nil {
+			_ = tw.Close()
+			_ = dstFile.Close()
+			return 0, fmt.Errorf("subtree tar write header %s: %w", rebased, err)
+		}
+		if hdr.Typeflag == tar.TypeReg || hdr.Typeflag == 0 {
+			if _, err := io.Copy(tw, tr); err != nil {
+				_ = tw.Close()
+				_ = dstFile.Close()
+				return 0, fmt.Errorf("subtree tar copy %s: %w", rebased, err)
+			}
+		}
+		count++
+	}
+	if err := tw.Close(); err != nil {
+		_ = dstFile.Close()
+		return 0, fmt.Errorf("subtree tar close writer: %w", err)
+	}
+	if err := dstFile.Close(); err != nil {
+		return 0, fmt.Errorf("subtree tar close file: %w", err)
+	}
+	if count == 0 && !rootEmitted {
+		return 0, fmt.Errorf("%w: no files found under --src %q in the image", ErrSubtreeNotFound, srcSubtree)
+	}
+	committed = true
+	return count, nil
 }

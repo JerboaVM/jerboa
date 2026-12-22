@@ -257,7 +257,7 @@ func TestVolumeCommandsRejectBadInputBeforeReachingTheDaemon(t *testing.T) {
 		{"size zero", []string{"volume", "create", "data", "--size", "0"}, "--size must be greater than 0"},
 		{"size zero with unit", []string{"volume", "create", "data", "--size", "0M"}, "--size must be greater than 0"},
 		{"size negative", []string{"volume", "create", "data", "--size", "-1G"}, "--size must be greater than 0"},
-		{"seed without package", []string{"volume", "seed", "data"}, "at least one --pkg (or --from-dir) is required"},
+		{"seed without package", []string{"volume", "seed", "data"}, "specify --image, --from-dir or --pkg"},
 		{"seed unknown source", []string{"volume", "seed", "data", "--pkg", "a/b:1", "--pkg-source", "npm"}, "volume seed: "},
 	}
 	for _, tc := range cases {

@@ -72,11 +72,21 @@ func (s *Server) handleVolumeSeed(ctx context.Context, params json.RawMessage, s
 		return
 	}
 
+	if p.Image != "" {
+		s.handleVolumeSeedFromImage(ctx, p, stream, conn, reqID)
+		return
+	}
+
 	// The disk to seed is the daemon's own volume: seeding truncates the file,
 	// so a client-supplied path is never written. Legacy volumes outside the
 	// store are moved in with 'jerboa volume migrate'.
 	s.resourceMu.Lock()
 	defer s.resourceMu.Unlock()
+	if _, busy := s.seedingVols[p.VolumeName]; busy {
+		drain(stream)
+		s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: fmt.Sprintf("volume %q is already being seeded", p.VolumeName)})
+		return
+	}
 	vol, err := s.volStore.Get(p.VolumeName)
 	if err != nil {
 		drain(stream)
@@ -154,6 +164,218 @@ func (s *Server) handleVolumeSeed(ctx context.Context, params json.RawMessage, s
 	}
 	resp := api.Response{JSONRPC: "2.0", ID: reqID}
 	raw, mErr := json.Marshal(api.VolumeSeedResult{DiskPath: diskPath, SizeBytes: size})
+	if mErr != nil {
+		s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: "marshal result: " + mErr.Error()})
+		return
+	}
+	resp.Result = raw
+	_ = json.NewEncoder(conn).Encode(resp)
+}
+
+// handleVolumeSeedFromImage populates an existing volume from a subtree of a
+// stored image. It holds resourceMu only for the initial store lookup/pin and
+// the final write to the volume disk so slow exports do not block unrelated
+// lifecycle calls, and writes temporary tars under the daemon's own pin
+// directory (swept on startup) after checking available disk space.
+func (s *Server) handleVolumeSeedFromImage(ctx context.Context, p api.VolumeSeedParams, stream io.Reader, conn net.Conn, reqID int64) {
+	if s.imgStore == nil {
+		drain(stream)
+		s.writeError(conn, reqID, &api.RPCError{Code: -32601, Message: "method not found: Volume.Seed (image store disabled)"})
+		return
+	}
+	if !strings.HasPrefix(p.Image, "sha256:") {
+		drain(stream)
+		s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: fmt.Sprintf("volume seed image must be a sha256 digest, got %q", p.Image)})
+		return
+	}
+	if s.burrow == nil {
+		drain(stream)
+		s.writeError(conn, reqID, &api.RPCError{Code: -32601, Message: "method not found: Volume.Seed (seeding disabled)"})
+		return
+	}
+
+	var (
+		diskPath string
+		imgPin   *diskPin
+	)
+	prepCode, prepErr := func() (int, error) {
+		s.resourceMu.Lock()
+		defer s.resourceMu.Unlock()
+		vol, err := s.volStore.Get(p.VolumeName)
+		if err != nil {
+			return -32602, fmt.Errorf("volume %q not found; create the volume first with 'jerboa volume create %s'", p.VolumeName, p.VolumeName)
+		}
+		if p.DiskPath != "" && filepath.Clean(p.DiskPath) != filepath.Clean(vol.DiskPath) {
+			return -32602, fmt.Errorf("disk_path does not match the requested volume")
+		}
+		if info, statErr := os.Stat(vol.DiskPath); statErr != nil || info.IsDir() {
+			return -32602, fmt.Errorf("volume disk %q not found; create the volume first with 'jerboa volume create %s'", vol.DiskPath, p.VolumeName)
+		}
+		if err := s.volumeUnused(vol.DiskPath); err != nil {
+			return -32000, err
+		}
+		if _, busy := s.seedingVols[p.VolumeName]; busy {
+			return -32000, fmt.Errorf("volume %q is already being seeded", p.VolumeName)
+		}
+		_, imgDisk, err := s.imgStore.Get(p.Image)
+		if err != nil {
+			return -32000, fmt.Errorf("seed image %s: %w", p.Image, err)
+		}
+		pin, err := startPinImageDisk(s.imagePinsRoot(), imgDisk)
+		if err != nil {
+			return -32000, fmt.Errorf("pin seed image %s: %w", p.Image, err)
+		}
+		if s.seedingVols == nil {
+			s.seedingVols = make(map[string]struct{})
+		}
+		s.seedingVols[p.VolumeName] = struct{}{}
+		diskPath = vol.DiskPath
+		imgPin = pin
+		return 0, nil
+	}()
+	if prepErr != nil {
+		drain(stream)
+		s.writeError(conn, reqID, &api.RPCError{Code: prepCode, Message: prepErr.Error()})
+		return
+	}
+	defer func() {
+		s.resourceMu.Lock()
+		delete(s.seedingVols, p.VolumeName)
+		s.resourceMu.Unlock()
+	}()
+
+	ctx, cancel, drained := watchHangup(ctx, stream, conn)
+	defer cancel()
+
+	pinnedImg, unpinImg, err := imgPin.finish()
+	if err != nil {
+		<-drained
+		s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: fmt.Sprintf("pin seed image %s: %v", p.Image, err)})
+		return
+	}
+	defer unpinImg()
+
+	// Keep scratch exports in the daemon's own pin root (on the image store's
+	// filesystem and swept on daemon restart) instead of a small /tmp tmpfs.
+	scratchBase := s.imagePinsRoot()
+	if scratchBase != "" {
+		if mkErr := os.MkdirAll(scratchBase, 0o700); mkErr != nil {
+			<-drained
+			s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: "create seed scratch root: " + mkErr.Error()})
+			return
+		}
+	}
+	workDir, err := os.MkdirTemp(scratchBase, "seed-*")
+	if err != nil {
+		<-drained
+		s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: "create seed scratch dir: " + err.Error()})
+		return
+	}
+	defer func() { _ = os.RemoveAll(workDir) }()
+
+	// Check free space on the scratch filesystem before exporting a large image.
+	if st, statErr := os.Stat(pinnedImg); statErr == nil && st.Size() > 0 {
+		if _, free := statfsSpace(workDir); free > 0 && free < st.Size()*2 {
+			<-drained
+			s.writeError(conn, reqID, &api.RPCError{
+				Code:    -32000,
+				Message: fmt.Sprintf("insufficient free space to export seed image (%d bytes available, need at least %d bytes)", free, st.Size()*2),
+			})
+			return
+		}
+	}
+
+	srcSubtree := p.Src
+	if srcSubtree == "" {
+		srcSubtree = "/"
+	}
+	var (
+		seedSource string
+		seedFn     volume.BurrowSeeder
+		warnings   []string
+	)
+	if image.BurrowSupportsTar(ctx, s.burrow) {
+		ex, err := image.ExportTempInDir(ctx, s.burrow, pinnedImg, workDir)
+		if err != nil {
+			<-drained
+			s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: fmt.Sprintf("export seed image: %v", err)})
+			return
+		}
+		defer func() { _ = ex.Close() }()
+		subTar := filepath.Join(workDir, "subtree.tar")
+		if _, err := image.SubtreeTar(ex.TarPath, srcSubtree, subTar); err != nil {
+			<-drained
+			code := -32000
+			if errors.Is(err, image.ErrSubtreeNotFound) || errors.Is(err, image.ErrSubtreeNotDir) {
+				code = -32602
+			}
+			s.writeError(conn, reqID, &api.RPCError{Code: code, Message: err.Error()})
+			return
+		}
+		seedSource = subTar
+		seedFn = s.burrowSeedTar
+	} else {
+		warnings = append(warnings, "installed burrow does not support tar export; volume seed fell back to directory extraction and did not preserve per-file ownership or exact modes")
+		ex, err := image.ExtractTempInDir(ctx, s.burrow, pinnedImg, workDir)
+		if err != nil {
+			<-drained
+			s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: fmt.Sprintf("extract seed image: %v", err)})
+			return
+		}
+		defer func() { _ = ex.Close() }()
+		hostSub, _, err := image.ResolveInRoot(ex.Dir, srcSubtree)
+		if err != nil {
+			<-drained
+			s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: fmt.Sprintf("no files found under --src %q in the image: %v", srcSubtree, err)})
+			return
+		}
+		info, err := os.Stat(hostSub)
+		if err != nil || !info.IsDir() {
+			<-drained
+			s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: fmt.Sprintf("--src %q is not a directory in the image", srcSubtree)})
+			return
+		}
+		entries, err := os.ReadDir(hostSub)
+		if err != nil || len(entries) == 0 {
+			<-drained
+			s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: fmt.Sprintf("no files found under --src %q in the image", srcSubtree)})
+			return
+		}
+		seedSource = hostSub
+		seedFn = s.burrowSeed
+	}
+
+	// Re-acquire resourceMu only while truncating and writing the volume disk.
+	seedCode, seedErr := func() (int, error) {
+		s.resourceMu.Lock()
+		defer s.resourceMu.Unlock()
+		vol, err := s.volStore.Get(p.VolumeName)
+		if err != nil {
+			return -32602, fmt.Errorf("volume %q was removed during seed", p.VolumeName)
+		}
+		if filepath.Clean(vol.DiskPath) != filepath.Clean(diskPath) {
+			return -32602, fmt.Errorf("volume %q path changed during seed", p.VolumeName)
+		}
+		if err := s.volumeUnused(diskPath); err != nil {
+			return -32000, err
+		}
+		if err := volume.SeedBurrow(ctx, diskPath, p.Label, seedSource, p.SizeBytes, seedFn); err != nil {
+			return -32000, err
+		}
+		return 0, nil
+	}()
+	if seedErr != nil {
+		<-drained
+		s.writeError(conn, reqID, &api.RPCError{Code: seedCode, Message: seedErr.Error()})
+		return
+	}
+	<-drained
+	var size int64
+	if st, statErr := os.Stat(diskPath); statErr == nil {
+		size = st.Size()
+	}
+	resp := api.Response{JSONRPC: "2.0", ID: reqID}
+	raw, mErr := json.Marshal(api.VolumeSeedResult{DiskPath: diskPath, SizeBytes: size, Warnings: warnings})
 	if mErr != nil {
 		s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: "marshal result: " + mErr.Error()})
 		return

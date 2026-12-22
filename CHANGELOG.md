@@ -28,6 +28,16 @@ upgraded in place: their history is in the git history of this file.
   program, arguments, environment, user, working directory, fork limit,
   memory, CPUs, ports and minimum disk size, letting the project override any
   of them, and record the base image in the manifest and CycloneDX SBOM.
+- **Import Docker images directly as Jerboa images with `jerboa import`.**
+  `jerboa import <docker-image> --name <name>[:<tag>]` extracts the program
+  ELF binary and its shared-library closure from a Docker image and builds a
+  runnable Jerboa image directly in the daemon's store, recording Docker
+  provenance in the CycloneDX SBOM.
+- **Seed volumes directly from Jerboa images.**
+  `jerboa volume create <name> --seed-image <image> [--src <path>]` and
+  `jerboa volume seed <name> --image <image> [--src <path>]` populate a
+  volume from an image (or an in-image subtree) while preserving per-file
+  UID/GID ownership and POSIX modes.
 
 ### Changed
 

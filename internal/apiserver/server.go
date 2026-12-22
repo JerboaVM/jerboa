@@ -96,8 +96,9 @@ type Server struct {
 	autoRemoving map[*vm.VM]chan struct{}
 	// nameMu serializes the VM-name uniqueness check with VM creation so two
 	// concurrent runs cannot both register the same name.
-	nameMu     sync.Mutex
-	resourceMu sync.Mutex
+	nameMu      sync.Mutex
+	resourceMu  sync.Mutex
+	seedingVols map[string]struct{}
 	// paths is where the daemon's data lives, for System.DF/Prune/Check.
 	paths SystemPaths
 }
@@ -1470,7 +1471,7 @@ func (s *Server) handleDaemonVersion() (any, *api.RPCError) {
 	// image that needs them there rather than make one that fails at start.
 	// shared_folders says Run honors RunParams.SharedFolders: a daemon
 	// without it, or whose Spark cannot share folders, would drop them.
-	info := map[string]string{"version": s.version, "build_process": "1", "volume_copy": "1", "templates": "1", "base_image": "1"}
+	info := map[string]string{"version": s.version, "build_process": "1", "volume_copy": "1", "templates": "1", "base_image": "1", "seed_image": "1"}
 	if s.maxSharedFolders() > 0 {
 		info["shared_folders"] = "1"
 	}
@@ -1663,6 +1664,12 @@ func (s *Server) burrowMkfs(ctx context.Context, img string, size int64, label s
 // burrowSeed writes a Burrow file system holding the files under from.
 func (s *Server) burrowSeed(ctx context.Context, img, from string, size int64, label string) error {
 	return s.runBurrowMkfs(ctx, img, size, label, "--from", from)
+}
+
+// burrowSeedTar writes a Burrow file system holding the POSIX tar archive at
+// fromTar, preserving per-file owners, modes, symlinks and hard links.
+func (s *Server) burrowSeedTar(ctx context.Context, img, fromTar string, size int64, label string) error {
+	return s.runBurrowMkfs(ctx, img, size, label, "--from-tar", fromTar)
 }
 
 // runBurrowMkfs runs burrow mkfs. The file system's UUID is chosen here:
