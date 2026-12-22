@@ -141,11 +141,15 @@ func Generate(in Input) ([]byte, error) {
 	if in.Base != nil && in.Base.DiskDigest != "" {
 		c.add(baseImageComponent(*in.Base))
 	}
+	for _, r := range in.Packages {
+		c.add(packageComponent(r))
+	}
 	if in.ProgramVersion != "" {
 		// Emit a versioned pkg:generic component in addition to metadata.component
 		// (which carries BOMRef "program" and no PURL) so vulnerability scanners
-		// such as Grype match the main binary by CPE/PURL and deduplicate against
-		// any package entry with the same PURL.
+		// such as Grype match the main binary by CPE/PURL. Added after in.Packages
+		// so any matching package reference keeps its jerboa:package-source property
+		// and package SHA-256 on PURL deduplication.
 		progComp := Component{
 			Type:    "application",
 			Name:    program.Name,
@@ -157,9 +161,6 @@ func Generate(in Input) ([]byte, error) {
 			progComp.PURL += "?platform=" + escape(in.Platform)
 		}
 		c.add(progComp)
-	}
-	for _, r := range in.Packages {
-		c.add(packageComponent(r))
 	}
 	if in.Program != "" {
 		if err := c.goModules(in.Program); err != nil {

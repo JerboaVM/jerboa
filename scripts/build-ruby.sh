@@ -49,8 +49,12 @@ cp -a "$TMPDIR/install/usr/local/lib/ruby" "$OUTDIR/rootfs/usr/local/lib/"
 find "$OUTDIR/rootfs" -type f \( -name '*.a' -o -name '*.o' -o -name '*.ri' \) -delete
 # Package archives keep files, not symlinks: turn links into copies.
 find "$OUTDIR/rootfs" -type l | while read -r link; do
-  target="$(readlink -f "$link")"
-  [ -f "$target" ] && rm "$link" && cp "$target" "$link" || rm -f "$link"
+  if ! target="$(readlink -f "$link")" || [ ! -f "$target" ]; then
+    echo "Error: cannot resolve symlink $link -> ${target:-<missing>}"
+    exit 1
+  fi
+  rm "$link"
+  cp "$target" "$link"
 done
 
 # Verify Ruby runs with the staged standard library (json + socket).

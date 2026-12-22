@@ -74,9 +74,25 @@ func TestGenerate_WithProgramVersion(t *testing.T) {
 	require.Empty(t, bomNameOnly.Metadata.Component.Version)
 	require.Empty(t, bomNameOnly.Components)
 
-	// With real binary file + duplicate package reference, hash is carried and PURL dedupes to 1 entry.
+	// With real binary file and no package ref, binary SHA-256 is carried on the program component.
 	bin := filepath.Join(t.TempDir(), "python3")
 	require.NoError(t, os.WriteFile(bin, []byte("fake-binary"), 0o755))
+	dataBin, err := Generate(Input{
+		Platform:       "linux/amd64",
+		Program:        bin,
+		ProgramPath:    "/usr/local/bin/python3",
+		ProgramName:    "python",
+		ProgramVersion: "3.12.16",
+		Tool:           "0.1.0",
+	})
+	require.NoError(t, err)
+	var bomBin BOM
+	require.NoError(t, json.Unmarshal(dataBin, &bomBin))
+	require.Len(t, bomBin.Components, 1)
+	require.Len(t, bomBin.Components[0].Hashes, 1)
+
+	// With duplicate package reference, PURL dedupes to 1 entry preserving the package's source property and digest.
+	pkgDigest := strings.Repeat("cd", 32)
 	dataDedup, err := Generate(Input{
 		Platform:       "linux/amd64",
 		Program:        bin,
@@ -88,6 +104,7 @@ func TestGenerate_WithProgramVersion(t *testing.T) {
 			Name:     "python",
 			Version:  "3.12.16",
 			Platform: "linux/amd64",
+			SHA256:   pkgDigest,
 		}},
 		Tool: "0.1.0",
 	})
@@ -95,5 +112,6 @@ func TestGenerate_WithProgramVersion(t *testing.T) {
 	var bomDedup BOM
 	require.NoError(t, json.Unmarshal(dataDedup, &bomDedup))
 	require.Len(t, bomDedup.Components, 1)
-	require.Len(t, bomDedup.Components[0].Hashes, 1)
+	require.Equal(t, []Hash{{Alg: "SHA-256", Content: pkgDigest}}, bomDedup.Components[0].Hashes)
+	require.Contains(t, bomDedup.Components[0].Properties, Property{Name: "jerboa:package-source", Value: "jerboa"})
 }

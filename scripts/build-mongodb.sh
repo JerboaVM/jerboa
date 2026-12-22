@@ -13,16 +13,22 @@ rm -rf "$TMPDIR" && mkdir -p "$TMPDIR"
 trap 'rm -rf "$TMPDIR"' EXIT
 
 echo "Packaging ${NAME}:${VERSION}..."
-export DEBIAN_FRONTEND=noninteractive
-apt-get install -y --no-install-recommends libcurl4 liblzma5 libssl3t64 >/dev/null 2>&1 || true
-
+# packages.yml verifies the archive SHA-256 against scripts/release/packages.json
+# before passing file://... as SOURCE_URL, and already installs curl/libssl/liblzma.
 curl -fSL -o "$TMPDIR/mongodb.tgz" "$SOURCE_URL"
 tar -xzf "$TMPDIR/mongodb.tgz" -C "$TMPDIR"
 
-TOP="$(find "$TMPDIR" -mindepth 1 -maxdepth 1 -type d -name 'mongodb-*' | head -n1)"
+shopt -s nullglob
+tops=("$TMPDIR"/mongodb-*)
+shopt -u nullglob
+if [ "${#tops[@]}" -ne 1 ] || [ ! -d "${tops[0]}" ]; then
+  echo "Error: expected exactly one mongodb-* directory under $TMPDIR, found ${#tops[@]}"
+  exit 1
+fi
+TOP="${tops[0]}"
 BINARY="${TOP}/bin/mongod"
 if [ ! -f "$BINARY" ]; then
-  echo "Error: mongod binary not found under $TMPDIR"
+  echo "Error: mongod binary not found at $BINARY"
   exit 1
 fi
 
@@ -32,9 +38,16 @@ mkdir -p "$OUTDIR" "$ROOTFS/data/db" "$ROOTFS/usr/share/doc/mongodb"
 cp "$BINARY" "$OUTDIR/mongod"
 chmod +x "$OUTDIR/mongod"
 
-# Preserve SSPL-1.0 license and third-party notices inside the image.
-for doc in LICENSE-Community.txt THIRD-PARTY-NOTICES MPL-2 README; do
-  [ -f "${TOP}/${doc}" ] && cp "${TOP}/${doc}" "$ROOTFS/usr/share/doc/mongodb/"
+# Preserve mandatory SSPL-1.0 license and third-party notices inside the image.
+for required in LICENSE-Community.txt THIRD-PARTY-NOTICES; do
+  if [ ! -f "${TOP}/${required}" ]; then
+    echo "Error: required MongoDB license file missing: ${TOP}/${required}"
+    exit 1
+  fi
+  cp "${TOP}/${required}" "$ROOTFS/usr/share/doc/mongodb/"
+done
+for optional in MPL-2 README; do
+  [ -f "${TOP}/${optional}" ] && cp "${TOP}/${optional}" "$ROOTFS/usr/share/doc/mongodb/"
 done
 
 "$OUTDIR/mongod" --version | head -n 5
