@@ -297,7 +297,7 @@ fresh work paths. The exact truncation and network matrices were documented in
 the guest README (`tests/guest/README.md`, removed with the C kernel; the kernel
 source moved to [JerboaVM/jerboa-kernel](https://github.com/JerboaVM/jerboa-kernel)).
 Application runs use
-`scripts/benchmark-regressions.py --bin BIN --firecracker FC
+`scripts/benchmark-regressions.py --bin BIN --spark SPARK
 --packages PACKAGES --work NEW_DIRECTORY --cases network,disk
 --network-seconds 60 --udp-rates 100M,400M,1G --network-reverse`.
 Run Docker separately, if a Docker comparison is desired. The runner cleans up

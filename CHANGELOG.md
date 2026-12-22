@@ -19,6 +19,14 @@ upgraded in place: their history is in the git history of this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **The benchmark scripts name Spark in their options.**
+  `scripts/benchmark-compare.py` takes `--base-spark` and `--new-spark`, and
+  `scripts/benchmark-regressions.py` takes `--spark`, instead of the
+  `firecracker` names. The hash in `results.json` is now `spark_sha256`;
+  earlier result files still compare.
+
 ### Fixed
 
 - **A program that wrote a lot of data no longer ends as a failure when its
