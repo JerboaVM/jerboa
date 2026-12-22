@@ -142,6 +142,10 @@ func Generate(in Input) ([]byte, error) {
 		c.add(baseImageComponent(*in.Base))
 	}
 	if in.ProgramVersion != "" {
+		// Emit a versioned pkg:generic component in addition to metadata.component
+		// (which carries BOMRef "program" and no PURL) so vulnerability scanners
+		// such as Grype match the main binary by CPE/PURL and deduplicate against
+		// any package entry with the same PURL.
 		progComp := Component{
 			Type:    "application",
 			Name:    program.Name,

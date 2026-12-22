@@ -146,3 +146,37 @@ func FuzzValidateCopy(f *testing.F) {
 		}
 	})
 }
+
+func TestValidateProgramNameAndVersion(t *testing.T) {
+	good := []string{
+		"[build]\nlang = \"raw\"\n[program]\nname = \"python\"\nversion = \"3.12.16\"\npath = \"/usr/local/bin/python3\"\n",
+		"[build]\nlang = \"raw\"\n[program]\nname = \"go-httpbin\"\nversion = \"2.26.0+rc1\"\npath = \"go-httpbin\"\n",
+	}
+	for _, src := range good {
+		d := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(d, ConfigFileName), []byte(src), 0o644))
+		cfg, err := LoadConfig(d)
+		require.NoError(t, err)
+		require.NotEmpty(t, cfg.Program.Name)
+		require.NotEmpty(t, cfg.Program.Version)
+	}
+	bad := []struct {
+		name string
+		toml string
+		want string
+	}{
+		{"query in version", "[build]\nlang = \"raw\"\n[program]\nversion = \"1.0?x=1\"\n", "program.version"},
+		{"hash in version", "[build]\nlang = \"raw\"\n[program]\nversion = \"1.0#frag\"\n", "program.version"},
+		{"at in name", "[build]\nlang = \"raw\"\n[program]\nname = \"foo@bar\"\n", "program.name"},
+		{"slash in name", "[build]\nlang = \"raw\"\n[program]\nname = \"a/b\"\n", "program.name"},
+		{"leading dot", "[build]\nlang = \"raw\"\n[program]\nversion = \".1\"\n", "program.version"},
+	}
+	for _, tc := range bad {
+		t.Run(tc.name, func(t *testing.T) {
+			d := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(d, ConfigFileName), []byte(tc.toml), 0o644))
+			_, err := LoadConfig(d)
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+}

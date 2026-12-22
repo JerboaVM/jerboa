@@ -60,10 +60,5 @@ mkdir -p "$OUTDIR"
 cp "$BINARY" "$OUTDIR/php"
 chmod +x "$OUTDIR/php"
 
-ldd "$OUTDIR/php" 2>/dev/null | grep "=>" | awk '{print $3}' | while read -r lib; do
-  if [ -f "$lib" ]; then
-    cp "$lib" "$OUTDIR/"
-  fi
-done || true
-
+# Note: archive-package.py collects the ELF shared-library closure automatically.
 echo "Built ${NAME}:${VERSION}"

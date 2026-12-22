@@ -53,10 +53,9 @@ find "$OUTDIR/rootfs" -type l | while read -r link; do
   [ -f "$target" ] && rm "$link" && cp "$target" "$link" || rm -f "$link"
 done
 
-ldd "$OUTDIR/ruby" 2>/dev/null | grep "=>" | awk '{print $3}' | while read -r lib; do
-  if [ -f "$lib" ]; then
-    cp "$lib" "$OUTDIR/"
-  fi
-done || true
+# Verify Ruby runs with the staged standard library (json + socket).
+RUBYLIB="$(find "$OUTDIR/rootfs/usr/local/lib/ruby" -maxdepth 2 -type d | paste -sd: -)" \
+  "$OUTDIR/ruby" -r json -r socket -e 'puts JSON.generate(ruby: RUBY_VERSION)'
 
+# Note: archive-package.py collects the ELF shared-library closure automatically.
 echo "Built ${NAME}:${VERSION}"

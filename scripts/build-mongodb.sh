@@ -37,10 +37,7 @@ for doc in LICENSE-Community.txt THIRD-PARTY-NOTICES MPL-2 README; do
   [ -f "${TOP}/${doc}" ] && cp "${TOP}/${doc}" "$ROOTFS/usr/share/doc/mongodb/"
 done
 
-ldd "$OUTDIR/mongod" 2>/dev/null | grep "=>" | awk '{print $3}' | while read -r lib; do
-  if [ -f "$lib" ]; then
-    cp "$lib" "$OUTDIR/"
-  fi
-done || true
+"$OUTDIR/mongod" --version | head -n 5
 
+# Note: archive-package.py collects the ELF shared-library closure automatically.
 echo "Built ${NAME}:${VERSION}"
