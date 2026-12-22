@@ -515,16 +515,22 @@ func TestSubtreeTar_OwnersPermsSymlinksAndHardlinks(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(5), n)
 
-	// Verify tar order & fields: z-out promoted as TypeReg BEFORE a-out (TypeLink -> z-out).
+	// Verify tar order & fields: ./ root preserves var/data mode/uid/gid, and
+	// z-out is promoted as TypeReg BEFORE a-out (TypeLink -> z-out).
 	rf, err := os.Open(dstTar)
 	require.NoError(t, err)
 	defer func() { _ = rf.Close() }()
 	tr := tar.NewReader(rf)
 	seen := map[string]byte{}
+	var rootHdr *tar.Header
 	for {
 		hdr, err := tr.Next()
 		if err != nil {
 			break
+		}
+		if hdr.Name == "./" {
+			cp := *hdr
+			rootHdr = &cp
 		}
 		if hdr.Name == "a-out" {
 			require.Equal(t, byte(tar.TypeLink), hdr.Typeflag)
@@ -533,6 +539,11 @@ func TestSubtreeTar_OwnersPermsSymlinksAndHardlinks(t *testing.T) {
 		}
 		seen[hdr.Name] = hdr.Typeflag
 	}
+	require.NotNil(t, rootHdr, "subtree root header ./ must be preserved")
+	require.Equal(t, byte(tar.TypeDir), rootHdr.Typeflag)
+	require.Equal(t, int64(0o700), rootHdr.Mode&0o7777)
+	require.Equal(t, 999, rootHdr.Uid)
+	require.Equal(t, 999, rootHdr.Gid)
 
 	idx, err := IndexTar(dstTar)
 	require.NoError(t, err)
@@ -556,13 +567,13 @@ func TestSubtreeTar_OwnersPermsSymlinksAndHardlinks(t *testing.T) {
 	// Error cases must not leave dstTar behind.
 	badFileDst := filepath.Join(t.TempDir(), "file.tar")
 	_, err = SubtreeTar(srcTar, "/var/data/PG_VERSION", badFileDst)
-	require.ErrorContains(t, err, "is not a directory")
+	require.ErrorIs(t, err, ErrSubtreeNotDir)
 	_, statErr := os.Stat(badFileDst)
 	require.True(t, os.IsNotExist(statErr))
 
 	missingDst := filepath.Join(t.TempDir(), "missing.tar")
 	_, err = SubtreeTar(srcTar, "/does/not/exist", missingDst)
-	require.ErrorContains(t, err, "no files found")
+	require.ErrorIs(t, err, ErrSubtreeNotFound)
 	_, statErr = os.Stat(missingDst)
 	require.True(t, os.IsNotExist(statErr))
 

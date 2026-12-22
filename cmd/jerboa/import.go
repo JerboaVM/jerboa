@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"path"
+	"sort"
 	"strings"
 	"time"
 
@@ -45,6 +46,10 @@ Without --file, the program is derived from the Docker image's Entrypoint/Cmd
 and resolved on the container's PATH. Images whose entrypoint is a shell
 script (such as docker-entrypoint.sh) require --file pointing to the real
 ELF binary.
+
+Docker ENV and WORKDIR entries are imported into the Jerboa image (override
+with --env / --cwd). Docker USER names are not mapped automatically; pass
+--user UID:GID explicitly when the service should run non-root.
 
 Examples:
   jerboa import redis:7.4 --name redis --file /usr/local/bin/redis-server
@@ -113,25 +118,13 @@ Examples:
 				}
 			}
 
-			finalArgs := argsFlag
-			if !cmd.Flags().Changed("arg") && len(derivedArgs) > 0 {
-				finalArgs = derivedArgs
-			}
-
-			finalEnv := make(map[string]string)
-			if cfgErr == nil {
-				for _, pair := range dockerCfg.Env {
-					if k, v, ok := strings.Cut(pair, "="); ok && k != "" {
-						finalEnv[k] = v
-					}
-				}
-				if cwd == "" && dockerCfg.WorkingDir != "" && strings.HasPrefix(dockerCfg.WorkingDir, "/") && path.Clean(dockerCfg.WorkingDir) == dockerCfg.WorkingDir {
-					cwd = dockerCfg.WorkingDir
-					proc.Cwd = cwd
-				}
-			}
-			for k, v := range extraEnv {
-				finalEnv[k] = v
+			finalArgs, finalEnv, importedEnvKeys, finalCwd := mergeImportConfig(
+				dockerCfg, cfgErr == nil, derivedArgs, argsFlag, cmd.Flags().Changed("arg"), extraEnv, cwd,
+			)
+			cwd = finalCwd
+			proc.Cwd = cwd
+			if len(importedEnvKeys) > 0 {
+				fmt.Fprintf(cmd.ErrOrStderr(), "note: imported Docker ENV keys (%s); override with --env if needed\n", strings.Join(importedEnvKeys, ", "))
 			}
 
 			sp.Start(fmt.Sprintf("Extracting %s and libraries from %s", termField(filePath), termField(args[0])))
@@ -255,6 +248,41 @@ Examples:
 	cmd.Flags().StringVar(&diskSize, "disk-size", "", "minimum boot disk size (e.g. 512M, 1G)")
 	cmd.Flags().StringVar(&sbomOut, "sbom", "", "also write the image's CycloneDX SBOM to this file")
 	return cmd
+}
+
+func mergeImportConfig(
+	dockerCfg *pkg.DockerImageConfig,
+	hasDockerCfg bool,
+	derivedArgs []string,
+	argsFlag []string,
+	argsChanged bool,
+	extraEnv map[string]string,
+	cwd string,
+) ([]string, map[string]string, []string, string) {
+	finalArgs := argsFlag
+	if !argsChanged && len(derivedArgs) > 0 {
+		finalArgs = derivedArgs
+	}
+	finalEnv := make(map[string]string)
+	var importedKeys []string
+	if hasDockerCfg && dockerCfg != nil {
+		for _, pair := range dockerCfg.Env {
+			k, v, ok := strings.Cut(pair, "=")
+			if !ok || k == "" || strings.ContainsAny(k, "\x00=\n\r") || strings.ContainsRune(v, 0) {
+				continue
+			}
+			finalEnv[k] = v
+			importedKeys = append(importedKeys, k)
+		}
+		sort.Strings(importedKeys)
+		if cwd == "" && dockerCfg.WorkingDir != "" && strings.HasPrefix(dockerCfg.WorkingDir, "/") && path.Clean(dockerCfg.WorkingDir) == dockerCfg.WorkingDir {
+			cwd = dockerCfg.WorkingDir
+		}
+	}
+	for k, v := range extraEnv {
+		finalEnv[k] = v
+	}
+	return finalArgs, finalEnv, importedKeys, cwd
 }
 
 func splitImageNameTag(nameFlag, tagFlag string, tagExplicit bool) (string, string) {

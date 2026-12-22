@@ -125,6 +125,8 @@ func (s *Server) handleVolumeSeed(ctx context.Context, params json.RawMessage, s
 		}
 		ctx, cancel, drained := watchHangup(ctx, stream, conn)
 		defer cancel()
+		// resourceMu is already held by handleVolumeSeed above to protect the
+		// target volume disk from concurrent VM attachment during seeding.
 		_, imgDisk, err := s.imgStore.Get(p.Image)
 		if err != nil {
 			<-drained
@@ -156,7 +158,11 @@ func (s *Server) handleVolumeSeed(ctx context.Context, params json.RawMessage, s
 			defer func() { _ = os.Remove(subTar) }()
 			if _, err := image.SubtreeTar(ex.TarPath, srcSubtree, subTar); err != nil {
 				<-drained
-				s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: err.Error()})
+				code := -32000
+				if errors.Is(err, image.ErrSubtreeNotFound) || errors.Is(err, image.ErrSubtreeNotDir) {
+					code = -32602
+				}
+				s.writeError(conn, reqID, &api.RPCError{Code: code, Message: err.Error()})
 				return
 			}
 			seedErr = volume.SeedBurrow(ctx, diskPath, p.Label, subTar, p.SizeBytes, s.burrowSeedTar)

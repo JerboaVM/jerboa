@@ -1113,9 +1113,18 @@ func stageTemplatesForTar(
 	return added, warnings, nil
 }
 
+// ErrSubtreeNotFound and ErrSubtreeNotDir distinguish invalid --src arguments
+// from host I/O or archive errors during SubtreeTar.
+var (
+	ErrSubtreeNotFound = errors.New("subtree not found")
+	ErrSubtreeNotDir   = errors.New("subtree is not a directory")
+)
+
 // SubtreeTar copies all entries under srcSubtree (e.g. "/var/lib/postgresql/data",
 // or "/" for the full image) from srcTar into a new POSIX tar at dstTar,
 // rebasing their paths so srcSubtree's children sit at the archive root.
+// When srcSubtree is a directory in srcTar, its own header is emitted as "./"
+// so the destination root keeps its exact POSIX mode and UID/GID owner.
 // Exact POSIX modes, per-file UID/GID owners, symlinks and hard links are
 // preserved. Returns the number of entries written; removes dstTar and returns
 // an error if any step fails or no entries matched srcSubtree.
@@ -1125,7 +1134,7 @@ func SubtreeTar(srcTar, srcSubtree, dstTar string) (int64, error) {
 	}
 	want, _, err := cleanTarRel(srcSubtree)
 	if err != nil {
-		return 0, fmt.Errorf("subtree tar --src: %w", err)
+		return 0, fmt.Errorf("%w: subtree tar --src: %w", ErrSubtreeNotFound, err)
 	}
 	idx, err := IndexTar(srcTar)
 	if err != nil {
@@ -1135,7 +1144,7 @@ func SubtreeTar(srcTar, srcSubtree, dstTar string) (int64, error) {
 	if want != "" {
 		if resolved, meta, rerr := idx.Resolve("/" + want); rerr == nil {
 			if meta.Typeflag != tar.TypeDir {
-				return 0, fmt.Errorf("subtree tar: /%s is not a directory", want)
+				return 0, fmt.Errorf("%w: subtree tar: /%s is not a directory", ErrSubtreeNotDir, want)
 			}
 			want = resolved
 		}
@@ -1236,6 +1245,7 @@ func SubtreeTar(srcTar, srcSubtree, dstTar string) (int64, error) {
 	const maxSubtreeSpoolBytes int64 = 1 << 30 // 1 GiB cap on spooled outside hard-link targets
 	var totalSpooled int64
 	var count int64
+	var rootEmitted bool
 	tr := tar.NewReader(srcFile)
 	for {
 		hdr, err := tr.Next()
@@ -1254,6 +1264,33 @@ func SubtreeTar(srcTar, srcSubtree, dstTar string) (int64, error) {
 			return 0, fmt.Errorf("subtree tar: %w", err)
 		}
 		if !ok {
+			// Preserve an explicit root "./" header when extracting "/".
+			if want == "" && hdr.Typeflag == tar.TypeDir && !rootEmitted {
+				outHdr := *hdr
+				outHdr.Format = tar.FormatPAX
+				outHdr.PAXRecords = nil
+				outHdr.Name = "./"
+				if err := tw.WriteHeader(&outHdr); err != nil {
+					_ = tw.Close()
+					_ = dstFile.Close()
+					return 0, fmt.Errorf("subtree tar write root header: %w", err)
+				}
+				rootEmitted = true
+			}
+			continue
+		}
+		// Preserve the subtree directory's own mode and UID/GID as the volume root "./".
+		if want != "" && rel == want && hdr.Typeflag == tar.TypeDir && !rootEmitted {
+			outHdr := *hdr
+			outHdr.Format = tar.FormatPAX
+			outHdr.PAXRecords = nil
+			outHdr.Name = "./"
+			if err := tw.WriteHeader(&outHdr); err != nil {
+				_ = tw.Close()
+				_ = dstFile.Close()
+				return 0, fmt.Errorf("subtree tar write root header: %w", err)
+			}
+			rootEmitted = true
 			continue
 		}
 		if needSpool[rel] {
@@ -1372,8 +1409,8 @@ func SubtreeTar(srcTar, srcSubtree, dstTar string) (int64, error) {
 	if err := dstFile.Close(); err != nil {
 		return 0, fmt.Errorf("subtree tar close file: %w", err)
 	}
-	if count == 0 {
-		return 0, fmt.Errorf("no files found under --src %q in the image", srcSubtree)
+	if count == 0 && !rootEmitted {
+		return 0, fmt.Errorf("%w: no files found under --src %q in the image", ErrSubtreeNotFound, srcSubtree)
 	}
 	committed = true
 	return count, nil

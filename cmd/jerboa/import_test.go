@@ -15,6 +15,7 @@ import (
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/apiserver"
 	"github.com/AitorConS/jerboa/internal/image"
+	pkg "github.com/AitorConS/jerboa/internal/package"
 	"github.com/AitorConS/jerboa/internal/vm"
 	"github.com/AitorConS/jerboa/internal/volume"
 )
@@ -44,6 +45,34 @@ func TestImportCmd_Validation(t *testing.T) {
 	name, tag = splitImageNameTag("myimg:v2", "v3", true)
 	require.Equal(t, "myimg", name)
 	require.Equal(t, "v3", tag)
+
+	name, tag = splitImageNameTag("localhost:5000/myimg", "latest", false)
+	require.Equal(t, "localhost:5000/myimg", name)
+	require.Equal(t, "latest", tag)
+
+	name, tag = splitImageNameTag("localhost:5000/myimg:v4", "latest", false)
+	require.Equal(t, "localhost:5000/myimg", name)
+	require.Equal(t, "v4", tag)
+}
+
+func TestMergeImportConfig(t *testing.T) {
+	cfg := &pkg.DockerImageConfig{
+		Entrypoint: []string{"/usr/local/bin/redis-server"},
+		Cmd:        []string{"--appendonly", "yes"},
+		Env:        []string{"REDIS_VERSION=7.4", "PATH=/usr/local/bin:/usr/bin", "BAD\x00KEY=skip"},
+		WorkingDir: "/data",
+	}
+	derived := cfg.ProgramArgs()
+	args, env, keys, cwd := mergeImportConfig(cfg, true, derived, nil, false, map[string]string{"REDIS_VERSION": "custom", "EXTRA": "1"}, "")
+	require.Equal(t, []string{"--appendonly", "yes"}, args)
+	require.Equal(t, map[string]string{"REDIS_VERSION": "custom", "PATH": "/usr/local/bin:/usr/bin", "EXTRA": "1"}, env)
+	require.Equal(t, []string{"PATH", "REDIS_VERSION"}, keys)
+	require.Equal(t, "/data", cwd)
+
+	// Explicit --arg overrides Docker Cmd args; explicit --cwd overrides WORKDIR.
+	args, _, _, cwd = mergeImportConfig(cfg, true, derived, []string{"--port", "6380"}, true, nil, "/srv")
+	require.Equal(t, []string{"--port", "6380"}, args)
+	require.Equal(t, "/srv", cwd)
 }
 
 func TestVolumeCmd_CreateAndSeedFromImageEndToEnd(t *testing.T) {
