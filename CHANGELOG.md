@@ -31,6 +31,10 @@ upgraded in place: their history is in the git history of this file.
 
 ### Changed
 
+- **Rust kernel and `burrow` bumped to 0.2.1 (`rust-kernel.lock`).**
+  Ships `burrow export` and `burrow mkfs --from-tar` (POSIX PAX/USTAR tar
+  export and import), preserving per-file UID/GID ownership, modes, symlinks
+  and hard links identically across Linux, macOS and Windows.
 - **The benchmark scripts name Spark in their options.**
   `scripts/benchmark-compare.py` takes `--base-spark` and `--new-spark`, and
   `scripts/benchmark-regressions.py` takes `--spark`, instead of the

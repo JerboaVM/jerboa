@@ -90,7 +90,7 @@ The Spark executable keeps the signature and Hypervisor entitlement of Spark's
 release; Jerboa does not rebuild or re-sign it.
 
 The kernel this version of Jerboa is tested with is the release that
-`rust-kernel.lock` pins (0.2.0); `scripts/rust-kernel.sh DIR` downloads it and
+`rust-kernel.lock` pins (0.2.1); `scripts/rust-kernel.sh DIR` downloads it and
 `burrow`, refuses any file whose SHA-256 is not the pinned one, and leaves
 `DIR/jkernel-aarch64.boot` and `DIR/burrow` (links to the checked files) to pass
 to the daemon.
