@@ -777,7 +777,7 @@ class WorkflowContracts(unittest.TestCase):
    mod.extract_package_archive(good,out1)
    self.assertEqual((out1/'usr/bin/app').read_bytes(),b'hello')
    out2=Path(d)/'out2';out2.mkdir()
-   with self.assertRaises(Exception):
+   with self.assertRaisesRegex(RuntimeError,'escapes rootfs'):
     mod.extract_package_archive(bad,out2)
    # Also verify the pre-3.12 fallback path without data_filter.
    orig_hasattr=mod.tarfile

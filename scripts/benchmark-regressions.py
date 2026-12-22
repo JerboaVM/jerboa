@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Run the reported workloads against an isolated daemon and local packages.
+"""Run the reported workloads against an isolated daemon and local package archives.
 
-Requires sysbench:1.0.20, iperf3:3.18 and fio-noshm:3.39 packages for the
-native guest architecture.
+Expects <packages>/<name>/<version>/linux-<arch>/files.tar.gz for
+sysbench:1.0.20, iperf3:3.18 and fio-noshm:3.39 (plus redis:8.0.2 when the
+redis case is requested), unpacked into raw [[copy]] build contexts.
 Each case must finish and satisfy its result checks; partial results fail.
 """
 import argparse
@@ -24,18 +25,18 @@ import time
 
 def extract_package_archive(archive: Path, rootfs: Path) -> None:
     """Safely unpack a local package rootfs tar.gz into rootfs."""
+    root_resolved = rootfs.resolve()
     with tarfile.open(archive, "r:gz") as tf:
-        if hasattr(tarfile, "data_filter"):
-            tf.extractall(rootfs, filter="data")
-            return
-        root_resolved = rootfs.resolve()
         for m in tf.getmembers():
             if m.issym() or m.islnk() or not (m.isfile() or m.isdir()):
                 raise RuntimeError(f"unsupported tar member in {archive}: {m.name}")
             target = (rootfs / m.name).resolve()
             if target != root_resolved and root_resolved not in target.parents:
                 raise RuntimeError(f"tar member escapes rootfs in {archive}: {m.name}")
-        tf.extractall(rootfs)
+        if hasattr(tarfile, "data_filter"):
+            tf.extractall(rootfs, filter="data")
+        else:
+            tf.extractall(rootfs)
 
 
 def main():
