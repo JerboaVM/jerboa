@@ -220,11 +220,13 @@ type EnvConfig map[string]string
 // the kernel's fork capability (fork without exec) for servers that fork
 // workers, such as PostgreSQL; 0, the default, is a program that cannot.
 type ProgramConfig struct {
-	Path string   `toml:"path"`
-	Args []string `toml:"args"`
-	User string   `toml:"user"`
-	Cwd  string   `toml:"cwd"`
-	Fork int      `toml:"fork"`
+	Path    string   `toml:"path"`
+	Args    []string `toml:"args"`
+	User    string   `toml:"user"`
+	Cwd     string   `toml:"cwd"`
+	Fork    int      `toml:"fork"`
+	Name    string   `toml:"name"`
+	Version string   `toml:"version"`
 }
 
 func LoadConfig(dir string) (*Config, error) {
@@ -299,6 +301,12 @@ func validateConfig(cfg *Config) error {
 
 	if err := (image.Process{User: cfg.Program.User, Cwd: cfg.Program.Cwd, Fork: cfg.Program.Fork}).Validate(); err != nil {
 		return err
+	}
+	if cfg.Program.Name != "" && (strings.ContainsAny(cfg.Program.Name, " \t\r\n/\\") || strings.ContainsRune(cfg.Program.Name, 0)) {
+		return fmt.Errorf("program.name: invalid component name %q", cfg.Program.Name)
+	}
+	if cfg.Program.Version != "" && (strings.ContainsAny(cfg.Program.Version, " \t\r\n/\\") || strings.ContainsRune(cfg.Program.Version, 0)) {
+		return fmt.Errorf("program.version: invalid component version %q", cfg.Program.Version)
 	}
 
 	if spec := cfg.ImageSpec(); spec != nil {

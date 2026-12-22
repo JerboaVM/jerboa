@@ -112,8 +112,10 @@ type Input struct {
 	// Program is the host path of the program the image runs, and
 	// ProgramPath its path in the image (empty for /program). Program may be
 	// empty when Base is set and the program is inherited from the base image.
-	Program     string
-	ProgramPath string
+	Program        string
+	ProgramPath    string
+	ProgramName    string
+	ProgramVersion string
 	// Base is the parent image this image was built on top of, if any.
 	Base *BaseImage
 	// Files are the files that enter the image.
@@ -138,6 +140,19 @@ func Generate(in Input) ([]byte, error) {
 	c := collector{seen: map[string]bool{}}
 	if in.Base != nil && in.Base.DiskDigest != "" {
 		c.add(baseImageComponent(*in.Base))
+	}
+	if in.ProgramVersion != "" {
+		progComp := Component{
+			Type:    "application",
+			Name:    program.Name,
+			Version: in.ProgramVersion,
+			PURL:    purl("generic", program.Name, in.ProgramVersion),
+			Hashes:  program.Hashes,
+		}
+		if in.Platform != "" {
+			progComp.PURL += "?platform=" + escape(in.Platform)
+		}
+		c.add(progComp)
 	}
 	for _, r := range in.Packages {
 		c.add(packageComponent(r))
@@ -255,11 +270,14 @@ func baseImageComponent(b BaseImage) Component {
 
 // programComponent is the document's subject: the program the image runs.
 func programComponent(in Input) (Component, error) {
-	name := path.Base(filepath.ToSlash(in.Program))
-	if in.ProgramPath != "" {
-		name = path.Base(in.ProgramPath)
+	name := in.ProgramName
+	if name == "" {
+		name = path.Base(filepath.ToSlash(in.Program))
+		if in.ProgramPath != "" {
+			name = path.Base(in.ProgramPath)
+		}
 	}
-	c := Component{Type: "application", BOMRef: "program", Name: name}
+	c := Component{Type: "application", BOMRef: "program", Name: name, Version: in.ProgramVersion}
 	if in.Program == "" {
 		return c, nil
 	}
