@@ -189,6 +189,8 @@ func (s *Server) handleImageGet(params json.RawMessage) (any, *api.RPCError) {
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, &api.RPCError{Code: -32602, Message: "invalid params: " + err.Error()}
 	}
+	s.resourceMu.Lock()
+	defer s.resourceMu.Unlock()
 	m, diskPath, err := s.imgStore.Get(p.Ref)
 	if errors.Is(err, image.ErrNotFound) {
 		return nil, &api.RPCError{Code: api.CodeNotFound, Message: err.Error()}
@@ -200,7 +202,10 @@ func (s *Server) handleImageGet(params json.RawMessage) (any, *api.RPCError) {
 	if s.burrow != nil && diskPath != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if km, kerr := image.ReadKernelManifest(ctx, s.burrow, diskPath); kerr == nil {
+		km, kerr := image.ReadKernelManifest(ctx, s.burrow, diskPath)
+		if kerr != nil {
+			slog.Warn("image get: read kernel manifest", "ref", p.Ref, "err", kerr)
+		} else {
 			proc := km.Process()
 			res.Program = km.Program
 			res.Args = km.Args
@@ -402,17 +407,17 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 			baseKM       image.KernelManifest
 			baseCleanup  func() error
 		)
-		baseErr, baseCode := func() (error, int) {
+		baseCode, baseErr := func() (int, error) {
 			s.resourceMu.Lock()
 			defer s.resourceMu.Unlock()
 			var baseDisk string
 			var err error
 			baseManifest, baseDisk, err = s.imgStore.Get(p.BaseImage)
 			if err != nil {
-				return fmt.Errorf("base image %s: %w", p.BaseImage, err), -32000
+				return -32000, fmt.Errorf("base image %s: %w", p.BaseImage, err)
 			}
 			if platform != "" && baseManifest.Platform != "" && platform != baseManifest.Platform {
-				return fmt.Errorf("base image platform %s conflicts with requested %s", baseManifest.Platform, platform), -32602
+				return -32602, fmt.Errorf("base image platform %s conflicts with requested %s", baseManifest.Platform, platform)
 			}
 			if platform == "" {
 				platform = baseManifest.Platform
@@ -420,7 +425,7 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 			if image.BurrowSupportsTar(ctx, s.burrow) {
 				ex, err := image.ExportTemp(ctx, s.burrow, baseDisk)
 				if err != nil {
-					return fmt.Errorf("export base image: %w", err), -32000
+					return -32000, fmt.Errorf("export base image: %w", err)
 				}
 				baseTar = ex.TarPath
 				baseKM = ex.KernelManifest
@@ -428,13 +433,13 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 			} else {
 				ex, err := image.ExtractTemp(ctx, s.burrow, baseDisk)
 				if err != nil {
-					return fmt.Errorf("extract base image: %w", err), -32000
+					return -32000, fmt.Errorf("extract base image: %w", err)
 				}
 				baseDir = ex.Dir
 				baseKM = ex.KernelManifest
 				baseCleanup = ex.Close
 			}
-			return nil, 0
+			return 0, nil
 		}()
 		if baseErr != nil {
 			<-drained

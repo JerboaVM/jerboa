@@ -180,8 +180,9 @@ func resolveContainedPath(realRoot, p string) (string, error) {
 
 // resolveBaseImage locates fromRef in the daemon's local store for platform,
 // or pulls and verifies it from the registry (using the same signature checks
-// as `jerboa pull`) when it is not present locally. Returns the exact stored
-// manifest (with its pinned DiskDigest and kernel manifest).
+// as `jerboa pull`) when it is not present locally. When verify is true or
+// identity is non-empty, fromRef is always resolved and verified against the
+// remote registry so an unverified local tag cannot bypass signature checks.
 func resolveBaseImage(cmd *cobra.Command, endpoint, fromRef, platform string, verify bool, identity string) (api.ImageManifestResult, error) {
 	client, err := api.Dial(endpoint)
 	if err != nil {
@@ -193,15 +194,19 @@ func resolveBaseImage(cmd *cobra.Command, endpoint, fromRef, platform string, ve
 		return api.ImageManifestResult{}, err
 	}
 
-	got, err := client.ImageGet(cmd.Context(), fromRef)
-	if err == nil && (platform == "" || got.Platform == "" || got.Platform == platform) {
-		return got, nil
-	}
-	if !strings.Contains(fromRef, "/") {
-		if err == nil {
-			return api.ImageManifestResult{}, fmt.Errorf("base image %q is %s, not %s", fromRef, got.Platform, platform)
+	if !verify && identity == "" {
+		got, err := client.ImageGet(cmd.Context(), fromRef)
+		if err == nil && (platform == "" || got.Platform == "" || got.Platform == platform) {
+			return got, nil
 		}
-		return api.ImageManifestResult{}, fmt.Errorf("base image %q not found locally: %w", fromRef, err)
+		if !strings.Contains(fromRef, "/") {
+			if err == nil {
+				return api.ImageManifestResult{}, fmt.Errorf("base image %q is %s, not %s", fromRef, got.Platform, platform)
+			}
+			return api.ImageManifestResult{}, fmt.Errorf("base image %q not found locally: %w", fromRef, err)
+		}
+	} else if !strings.Contains(fromRef, "/") {
+		return api.ImageManifestResult{}, fmt.Errorf("base image %q cannot be verified with --verify/--identity because it is a local name, not a remote registry reference", fromRef)
 	}
 
 	// Pull and verify from the registry using the same flow as `jerboa pull`.
@@ -213,7 +218,7 @@ func resolveBaseImage(cmd *cobra.Command, endpoint, fromRef, platform string, ve
 	if pullErr != nil {
 		return api.ImageManifestResult{}, fmt.Errorf("pull base image %s: %w", fromRef, pullErr)
 	}
-	got, err = client.ImageGet(cmd.Context(), pulled.Image.DiskDigest)
+	got, err := client.ImageGet(cmd.Context(), pulled.Image.DiskDigest)
 	if err != nil {
 		return api.ImageManifestResult{}, fmt.Errorf("inspect pulled base image %s: %w", fromRef, err)
 	}
