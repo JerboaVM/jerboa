@@ -259,6 +259,8 @@ type TreeEntry struct {
 	Path       string
 	Kind       TreeEntryKind
 	Mode       uint16
+	UID        uint32
+	GID        uint32
 	LinkTarget string
 	SHA256     string
 	Size       int64

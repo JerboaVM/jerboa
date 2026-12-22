@@ -337,6 +337,114 @@ func indexBaseDir(c *containerFS, baseDir string) error {
 	return walk(baseDir, "")
 }
 
+// ValidateImageWithBaseTar validates the image's program binary and ELF
+// closure against an exported base image POSIX tar archive (baseTar) overlaid
+// with files. When overrideProgram is true, binary is placed at program on top
+// of baseTar; when false, program is resolved and read directly from baseTar
+// without extracting any files to the host filesystem.
+func ValidateImageWithBaseTar(binary, program, baseTar string, overrideProgram bool, files []File, platform string) (string, error) {
+	if program == "" {
+		program = "program"
+	}
+	c := &containerFS{
+		tarPath: baseTar,
+		index:   map[string]cfsEntry{},
+		hosts:   map[string]string{},
+	}
+	if err := indexBaseTar(c, baseTar); err != nil {
+		return "", err
+	}
+
+	var actual string
+	if overrideProgram {
+		var err error
+		actual, err = ELFPlatform(binary)
+		if err != nil {
+			return "", err
+		}
+	} else {
+		resolved, err := c.resolve(absClean(program))
+		if err != nil {
+			return "", fmt.Errorf("base program /%s: %w", strings.TrimPrefix(program, "/"), err)
+		}
+		data, err := c.readFile(resolved)
+		if err != nil {
+			return "", fmt.Errorf("read base program /%s: %w", strings.TrimPrefix(program, "/"), err)
+		}
+		if len(data) < 4 || !bytes.Equal(data[:4], []byte{0x7f, 'E', 'L', 'F'}) {
+			return "", fmt.Errorf("/%s is not an ELF binary", strings.TrimPrefix(program, "/"))
+		}
+		info, err := readELFInfoAt(bytes.NewReader(data))
+		if err != nil {
+			return "", fmt.Errorf("/%s: %w", strings.TrimPrefix(program, "/"), err)
+		}
+		actual = info.platform
+	}
+	if platform == "" {
+		platform = actual
+	}
+	if platform != actual {
+		return "", fmt.Errorf("program platform %s conflicts with requested %s", actual, platform)
+	}
+
+	checkFiles := append([]File{}, files...)
+	if overrideProgram {
+		checkFiles = append(checkFiles, File{HostPath: binary, GuestPath: program})
+	}
+	if len(checkFiles) > 0 {
+		if err := ValidateFiles(checkFiles, platform); err != nil {
+			return "", err
+		}
+	}
+	for _, f := range checkFiles {
+		gp := absClean(guestPathOf(f))
+		gp = resolveContainerParent(c, gp)
+		if f.IsDir {
+			if _, exists := c.index[gp]; !exists {
+				c.index[gp] = cfsEntry{typeflag: tar.TypeDir}
+			}
+			continue
+		}
+		c.index[gp] = cfsEntry{typeflag: tar.TypeReg}
+		c.hosts[gp] = f.HostPath
+	}
+	_, err := c.elfClosure(program)
+	return platform, err
+}
+
+func indexBaseTar(c *containerFS, baseTar string) error {
+	f, err := os.Open(baseTar) //nolint:gosec // controlled exported image tar
+	if err != nil {
+		return fmt.Errorf("open base tar %s: %w", baseTar, err)
+	}
+	defer func() { _ = f.Close() }()
+	tr := tar.NewReader(f)
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("read base tar: %w", err)
+		}
+		gp := absClean(hdr.Name)
+		if gp == "/" {
+			continue
+		}
+		switch hdr.Typeflag {
+		case tar.TypeReg, 0:
+			c.index[gp] = cfsEntry{typeflag: tar.TypeReg}
+		case tar.TypeDir:
+			c.index[gp] = cfsEntry{typeflag: tar.TypeDir}
+		case tar.TypeSymlink:
+			c.index[gp] = cfsEntry{typeflag: tar.TypeSymlink, linkname: hdr.Linkname}
+		case tar.TypeLink:
+			c.index[gp] = cfsEntry{typeflag: tar.TypeLink, linkname: hdr.Linkname}
+		}
+	}
+	return nil
+}
+
 // resolveContainerParent resolves symlink components in the parent directory of
 // gp within c so an overlay file placed under a symlinked base directory (such
 // as /lib -> usr/lib) lands at the canonical path elfClosure inspects.

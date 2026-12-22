@@ -325,7 +325,9 @@ func (c *containerFS) readFile(real string) ([]byte, error) {
 			}
 			return data, nil
 		}
-		return nil, fmt.Errorf("missing %s", real)
+		if c.tarPath == "" {
+			return nil, fmt.Errorf("missing %s", real)
+		}
 	}
 	f, err := os.Open(c.tarPath)
 	if err != nil {

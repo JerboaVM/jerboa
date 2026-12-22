@@ -1,0 +1,338 @@
+package image
+
+import (
+	"archive/tar"
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/AitorConS/jerboa/internal/imageconfig"
+	pkg "github.com/AitorConS/jerboa/internal/package"
+	"github.com/stretchr/testify/require"
+)
+
+func burrowSupportsTar(tool string) bool {
+	out, err := exec.Command(tool, "--help").CombinedOutput()
+	if err != nil {
+		return false
+	}
+	s := string(out)
+	return strings.Contains(s, "export") && strings.Contains(s, "--from-tar")
+}
+
+// writeSyntheticBaseTar builds a POSIX PAX tar containing rich entries that
+// cannot even be represented on Windows or case-insensitive macOS hosts:
+// per-file owners (0:0, 999:998, large PAX 10000000:10000001), setuid bit,
+// read-only 0555 dir, case-sensitive siblings (README + readme), relative /
+// absolute / dangling / long symlinks, and hard links.
+func writeSyntheticBaseTar(t *testing.T, elfBytes []byte) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "seed.tar")
+	f, err := os.Create(p)
+	require.NoError(t, err)
+	tw := tar.NewWriter(f)
+	stamp := time.Unix(1_700_000_000, 0).UTC()
+
+	addDir := func(name string, mode int64, uid, gid int) {
+		require.NoError(t, tw.WriteHeader(&tar.Header{
+			Name: name + "/", Typeflag: tar.TypeDir, Mode: mode, Uid: uid, Gid: gid, ModTime: stamp, Format: tar.FormatPAX,
+		}))
+	}
+	addFile := func(name string, data []byte, mode int64, uid, gid int) {
+		require.NoError(t, tw.WriteHeader(&tar.Header{
+			Name: name, Typeflag: tar.TypeReg, Mode: mode, Uid: uid, Gid: gid, Size: int64(len(data)), ModTime: stamp, Format: tar.FormatPAX,
+		}))
+		_, err := tw.Write(data)
+		require.NoError(t, err)
+	}
+	addSymlink := func(name, target string, uid, gid int) {
+		require.NoError(t, tw.WriteHeader(&tar.Header{
+			Name: name, Typeflag: tar.TypeSymlink, Linkname: target, Mode: 0o777, Uid: uid, Gid: gid, ModTime: stamp, Format: tar.FormatPAX,
+		}))
+	}
+	addHardlink := func(name, target string) {
+		require.NoError(t, tw.WriteHeader(&tar.Header{
+			Name: name, Typeflag: tar.TypeLink, Linkname: target, Mode: 0o644, ModTime: stamp, Format: tar.FormatPAX,
+		}))
+	}
+
+	addDir("usr", 0o755, 0, 0)
+	addDir("usr/bin", 0o755, 0, 0)
+	addDir("usr/lib", 0o755, 0, 0)
+	addDir("usr/share", 0o755, 0, 0)
+	addDir("etc", 0o755, 0, 0)
+	addDir("etc/locked", 0o555, 999, 998)
+	addDir("var", 0o755, 0, 0)
+	addDir("var/empty", 0o755, 999, 998)
+	addDir("srv", 0o755, 0, 0)
+	addDir("srv/app", 0o755, 999, 998)
+	addDir("root", 0o755, 0, 0)
+
+	addFile("usr/bin/app.real", elfBytes, 0o755, 0, 0)
+	addSymlink("usr/bin/app", "app.real", 0, 0)
+	addSymlink("lib", "usr/lib", 0, 0)
+	addFile("usr/lib/data.txt", []byte("libdata"), 0o644, 0, 0)
+	addSymlink("etc/abs-link", "/usr/lib/data.txt", 999, 998)
+	addSymlink("etc/dangling-link", "/does/not/exist", 0, 0)
+	addSymlink("etc/long-link", "/opt/"+strings.Repeat("x", 120)+"/target", 0, 0)
+
+	addFile("etc/resolv.conf", []byte("nameserver 10.0.2.3\n"), 0o644, 0, 0)
+	addFile("etc/passwd", []byte("root:x:0:0:root:/root:/bin/nobash\n"), 0o644, 0, 0)
+	addFile("etc/group", []byte("root:x:0:\n"), 0o644, 0, 0)
+	addFile("etc/locked/readonly.conf", []byte("ro=1\n"), 0o440, 999, 998)
+	addFile("etc/bigowner.txt", []byte("pax-uid-gid"), 0o600, 10_000_000, 10_000_001)
+	addFile("usr/bin/suid.bin", []byte("suid"), 0o4755, 0, 0)
+
+	// Case-sensitive siblings (impossible on case-insensitive APFS or Windows).
+	addFile("usr/share/README", []byte("UPPER"), 0o644, 0, 0)
+	addFile("usr/share/readme", []byte("lower"), 0o755, 1000, 1001)
+
+	// Hard link pair (and a third link for testing overlay replacement of primary).
+	addFile("usr/share/doc-a.txt", []byte("shared-inode"), 0o640, 42, 43)
+	addHardlink("usr/share/doc-b.txt", "usr/share/doc-a.txt")
+	addHardlink("usr/share/doc-c.txt", "usr/share/doc-a.txt")
+
+	require.NoError(t, tw.Close())
+	require.NoError(t, f.Close())
+	return p
+}
+
+// TestExportAndRebuildTarRoundTripWithBurrow runs on Linux, macOS AND Windows
+// without touching host permissions, links or case sensitivity. It verifies
+// that exporting a Burrow image to tar and rebuilding unchanged preserves
+// contents, exact POSIX modes, per-file UID/GID owners, symlinks, hard links,
+// case-sensitive filenames, kernel manifest, and byte-identical disk digests.
+func TestExportAndRebuildTarRoundTripWithBurrow(t *testing.T) {
+	tool, err := exec.LookPath("burrow")
+	if err != nil {
+		t.Skip("burrow is not on the PATH")
+	}
+	if !burrowSupportsTar(tool) {
+		t.Skip("burrow binary does not support export/--from-tar yet")
+	}
+	burrowRun := func(ctx context.Context, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, tool, args...)
+	}
+
+	elfPath := writeELF(t, t.TempDir())
+	elfBytes, err := os.ReadFile(elfPath)
+	require.NoError(t, err)
+	seedTar := writeSyntheticBaseTar(t, elfBytes)
+	fixedTime := time.Unix(1_700_000_000, 0).UTC()
+
+	// 1. Build initial image directly from seedTar using `burrow mkfs --from-tar`.
+	origDisk := filepath.Join(t.TempDir(), "orig.img")
+	cmd := exec.Command(tool,
+		"mkfs", origDisk,
+		"--from-tar", seedTar,
+		"--size", "64M",
+		"--time", "1700000000",
+		"--uuid", "0123456789abcdef0123456789abcdef",
+		"--program", "/usr/bin/app",
+		"--arg", "--listen",
+		"--arg", ":8080",
+		"--env", "ALPHA=1",
+		"--env", "HOME=/root",
+		"--env", "ZED=a=b",
+		"--cwd", "/srv/app",
+		"--user", "999:998",
+		"--fork", "32",
+	)
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "burrow mkfs --from-tar failed: %s", string(out))
+
+	// 2. Export origDisk via ExportTemp.
+	ex1, err := ExportTemp(context.Background(), burrowRun, origDisk)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, ex1.Close()) }()
+
+	require.Equal(t, "/usr/bin/app", ex1.KernelManifest.Program)
+	require.Equal(t, []string{"--listen", ":8080"}, ex1.KernelManifest.Args)
+	require.Equal(t, []string{"ALPHA=1", "HOME=/root", "ZED=a=b"}, ex1.KernelManifest.Env)
+	require.Equal(t, "/srv/app", ex1.KernelManifest.Cwd)
+	require.Equal(t, Process{User: "999:998", Cwd: "/srv/app", Fork: 32}, ex1.KernelManifest.Process())
+
+	snap1, err := SnapshotTar(ex1.TarPath)
+	require.NoError(t, err)
+	byPath := map[string]TreeEntry{}
+	for _, e := range snap1 {
+		byPath[e.Path] = e
+	}
+	require.Equal(t, TreeDir, byPath["etc/locked"].Kind)
+	require.Equal(t, uint16(0o555), byPath["etc/locked"].Mode)
+	require.Equal(t, uint32(999), byPath["etc/locked"].UID)
+	require.Equal(t, uint32(998), byPath["etc/locked"].GID)
+	require.Equal(t, uint16(0o440), byPath["etc/locked/readonly.conf"].Mode)
+	require.Equal(t, uint32(999), byPath["etc/locked/readonly.conf"].UID)
+	require.Equal(t, uint32(10_000_000), byPath["etc/bigowner.txt"].UID)
+	require.Equal(t, uint32(10_000_001), byPath["etc/bigowner.txt"].GID)
+	require.Equal(t, uint16(0o4755), byPath["usr/bin/suid.bin"].Mode)
+	require.Equal(t, TreeFile, byPath["usr/share/README"].Kind)
+	require.Equal(t, TreeFile, byPath["usr/share/readme"].Kind)
+	require.NotEqual(t, byPath["usr/share/README"].SHA256, byPath["usr/share/readme"].SHA256)
+	require.Equal(t, TreeHardlink, byPath["usr/share/doc-b.txt"].Kind)
+	require.Equal(t, "usr/share/doc-a.txt", byPath["usr/share/doc-b.txt"].LinkTarget)
+	require.Equal(t, TreeSymlink, byPath["etc/long-link"].Kind)
+	require.Equal(t, "/opt/"+strings.Repeat("x", 120)+"/target", byPath["etc/long-link"].LinkTarget)
+
+	// 3. Rebuild unchanged via Builder.Build with BaseTar.
+	env1, err := ex1.KernelManifest.EnvMap()
+	require.NoError(t, err)
+	store := makeStore(t)
+	m2, err := NewBuilder(store).Build(context.Background(), BuildConfig{
+		Name:        "tar-rebuilt",
+		Tag:         "v1",
+		BaseTar:     ex1.TarPath,
+		ProgramPath: ex1.KernelManifest.Program,
+		Args:        ex1.KernelManifest.Args,
+		Env:         env1,
+		Process:     ex1.KernelManifest.Process(),
+		Created:     fixedTime,
+		BurrowRun:   burrowRun,
+	})
+	require.NoError(t, err)
+
+	disk2, err := store.DiskPath(m2.Ref())
+	require.NoError(t, err)
+	ex2, err := ExportTemp(context.Background(), burrowRun, disk2)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, ex2.Close()) }()
+
+	snap2, err := SnapshotTar(ex2.TarPath)
+	require.NoError(t, err)
+	require.Equal(t, snap1, snap2, "rebuilt image must preserve every file, mode, owner, symlink, hardlink and case-sensitive name")
+	require.Equal(t, ex1.KernelManifest, ex2.KernelManifest)
+
+	// 4. Rebuild a second time from ex2 -> byte-identical disk digest.
+	env2, err := ex2.KernelManifest.EnvMap()
+	require.NoError(t, err)
+	m3, err := NewBuilder(store).Build(context.Background(), BuildConfig{
+		Name:        "tar-rebuilt",
+		Tag:         "v2",
+		BaseTar:     ex2.TarPath,
+		ProgramPath: ex2.KernelManifest.Program,
+		Args:        ex2.KernelManifest.Args,
+		Env:         env2,
+		Process:     ex2.KernelManifest.Process(),
+		Created:     fixedTime,
+		BurrowRun:   burrowRun,
+	})
+	require.NoError(t, err)
+	require.Equal(t, m2.DiskDigest, m3.DiskDigest)
+
+	// 5. Overlay onto BaseTar:
+	//    - replace readonly file inside 0555 999:998 dir
+	//    - place file through /lib -> usr/lib symlink
+	//    - replace symlink /etc/abs-link without touching /usr/lib/data.txt
+	//    - replace hardlink primary /usr/share/doc-a.txt while doc-b.txt & doc-c.txt
+	//      keep the original "shared-inode" bytes and remain hardlinked to each other
+	//    - stage a template on /etc/locked/readonly.conf
+	ovDir := t.TempDir()
+	overRO := filepath.Join(ovDir, "ro.conf")
+	require.NoError(t, os.WriteFile(overRO, []byte("port=${PORT}\n"), 0o644))
+	overLib := filepath.Join(ovDir, "added.so")
+	require.NoError(t, os.WriteFile(overLib, []byte("added"), 0o644))
+	overLink := filepath.Join(ovDir, "abs.txt")
+	require.NoError(t, os.WriteFile(overLink, []byte("regular-now"), 0o644))
+	overHard := filepath.Join(ovDir, "doc-a.txt")
+	require.NoError(t, os.WriteFile(overHard, []byte("replaced-a"), 0o644))
+	port := "9090"
+
+	m4, err := NewBuilder(store).Build(context.Background(), BuildConfig{
+		Name:        "tar-rebuilt",
+		Tag:         "overlay",
+		BaseTar:     ex2.TarPath,
+		ProgramPath: ex2.KernelManifest.Program,
+		Args:        ex2.KernelManifest.Args,
+		Env:         env2,
+		Process:     ex2.KernelManifest.Process(),
+		PkgFiles: []pkg.File{
+			{HostPath: overRO, GuestPath: "etc/locked/readonly.conf"},
+			{HostPath: overLib, GuestPath: "lib/added.so"},
+			{HostPath: overLink, GuestPath: "etc/abs-link"},
+			{HostPath: overHard, GuestPath: "usr/share/doc-a.txt"},
+		},
+		Templates: &imageconfig.Spec{
+			Version: imageconfig.SpecVersion,
+			Files:   []string{"/etc/locked/readonly.conf"},
+			Vars:    map[string]imageconfig.Var{"PORT": {Default: &port}},
+		},
+		Created:   fixedTime,
+		BurrowRun: burrowRun,
+	})
+	require.NoError(t, err)
+	require.NotEqual(t, m2.DiskDigest, m4.DiskDigest)
+
+	disk4, err := store.DiskPath(m4.Ref())
+	require.NoError(t, err)
+	ex4, err := ExportTemp(context.Background(), burrowRun, disk4)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, ex4.Close()) }()
+
+	idx4, err := IndexTar(ex4.TarPath)
+	require.NoError(t, err)
+
+	// /etc/locked kept 0555 and 999:998.
+	require.Equal(t, int64(0o555), idx4.entries["etc/locked"].Mode&0o7777)
+	require.Equal(t, 999, idx4.entries["etc/locked"].UID)
+	require.Equal(t, 998, idx4.entries["etc/locked"].GID)
+
+	// Template rendered with default PORT=9090 and symlinked cleanly.
+	require.Equal(t, byte(tar.TypeSymlink), idx4.entries["etc/locked/readonly.conf"].Typeflag)
+	rendered, err := idx4.ReadFile("/etc/locked/readonly.conf", 1024)
+	require.NoError(t, err)
+	require.Equal(t, "port=9090\n", string(rendered))
+
+	// /lib/added.so landed inside usr/lib/added.so, keeping /lib as symlink.
+	require.Equal(t, byte(tar.TypeSymlink), idx4.entries["lib"].Typeflag)
+	gotAdded, err := idx4.ReadFile("/usr/lib/added.so", 1024)
+	require.NoError(t, err)
+	require.Equal(t, "added", string(gotAdded))
+
+	// /etc/abs-link became a regular file; /usr/lib/data.txt was untouched.
+	require.Equal(t, byte(tar.TypeReg), idx4.entries["etc/abs-link"].Typeflag)
+	origData, err := idx4.ReadFile("/usr/lib/data.txt", 1024)
+	require.NoError(t, err)
+	require.Equal(t, "libdata", string(origData))
+
+	// /usr/share/doc-a.txt has the new content; doc-b.txt was promoted with
+	// original bytes and doc-c.txt remains hardlinked to doc-b.txt!
+	gotA, err := idx4.ReadFile("/usr/share/doc-a.txt", 1024)
+	require.NoError(t, err)
+	require.Equal(t, "replaced-a", string(gotA))
+
+	gotB, err := idx4.ReadFile("/usr/share/doc-b.txt", 1024)
+	require.NoError(t, err)
+	require.Equal(t, "shared-inode", string(gotB))
+	require.Equal(t, 42, idx4.entries["usr/share/doc-b.txt"].UID)
+	require.Equal(t, 43, idx4.entries["usr/share/doc-b.txt"].GID)
+
+	require.Equal(t, byte(tar.TypeLink), idx4.entries["usr/share/doc-c.txt"].Typeflag)
+	require.Equal(t, "usr/share/doc-b.txt", idx4.entries["usr/share/doc-c.txt"].Linkname)
+}
+
+func TestBaseTar_ContentUUIDChangesOnOwner(t *testing.T) {
+	makeTar := func(uid, gid int) string {
+		p := filepath.Join(t.TempDir(), "b.tar")
+		f, err := os.Create(p)
+		require.NoError(t, err)
+		tw := tar.NewWriter(f)
+		require.NoError(t, tw.WriteHeader(&tar.Header{
+			Name: "file.txt", Typeflag: tar.TypeReg, Mode: 0o644, Uid: uid, Gid: gid, Size: 2, Format: tar.FormatPAX,
+		}))
+		_, err = tw.Write([]byte("ok"))
+		require.NoError(t, err)
+		require.NoError(t, tw.Close())
+		require.NoError(t, f.Close())
+		return p
+	}
+	u1, err := ContentUUID(BuildConfig{Name: "a", BaseTar: makeTar(0, 0), ProgramPath: "/p"})
+	require.NoError(t, err)
+	u2, err := ContentUUID(BuildConfig{Name: "a", BaseTar: makeTar(999, 999), ProgramPath: "/p"})
+	require.NoError(t, err)
+	require.NotEqual(t, u1, u2)
+}

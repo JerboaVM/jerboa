@@ -277,6 +277,9 @@ func stageFile(src, dst string, mode os.FileMode) (int64, error) {
 // in a temporary directory, then `burrow mkfs`. The directory is removed on
 // every path.
 func buildBurrow(ctx context.Context, cfg BuildConfig, img string, minDisk int64) error {
+	if cfg.BaseTar != "" {
+		return buildBurrowFromTar(ctx, cfg, img, minDisk)
+	}
 	dir, err := os.MkdirTemp("", "jerboa-burrow-*")
 	if err != nil {
 		return fmt.Errorf("stage image tree: %w", err)
@@ -312,7 +315,11 @@ func buildBurrow(ctx context.Context, cfg BuildConfig, img string, minDisk int64
 	}
 	// A whole number of MiB, as burrow lays out the image.
 	size = (size + 1<<20 - 1) &^ (1<<20 - 1)
-	cmd := cfg.BurrowRun(ctx, burrowArgs(cfg, img, dir, size)...)
+	return runBurrowBuild(ctx, cfg, burrowArgs(cfg, img, dir, size))
+}
+
+func runBurrowBuild(ctx context.Context, cfg BuildConfig, args []string) error {
+	cmd := cfg.BurrowRun(ctx, args...)
 	out := cfg.Output
 	if out == nil {
 		out = os.Stderr
@@ -323,7 +330,7 @@ func buildBurrow(ctx context.Context, cfg BuildConfig, img string, minDisk int64
 	both := io.MultiWriter(out, said)
 	cmd.Stdout = both
 	cmd.Stderr = both
-	err = cmd.Run()
+	err := cmd.Run()
 	// burrow says what went wrong, and what it warns of, in lines that
 	// start with its name.
 	var told []string
