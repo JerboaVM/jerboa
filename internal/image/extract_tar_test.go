@@ -565,4 +565,27 @@ func TestSubtreeTar_OwnersPermsSymlinksAndHardlinks(t *testing.T) {
 	require.ErrorContains(t, err, "no files found")
 	_, statErr = os.Stat(missingDst)
 	require.True(t, os.IsNotExist(statErr))
+
+	// Outside hardlink targeting a non-regular entry (symlink) must fail cleanly.
+	badHLTar := filepath.Join(t.TempDir(), "badhl.tar")
+	bf, err := os.Create(badHLTar)
+	require.NoError(t, err)
+	btw := tar.NewWriter(bf)
+	require.NoError(t, btw.WriteHeader(&tar.Header{
+		Name: "etc/sym", Typeflag: tar.TypeSymlink, Linkname: "/target", Format: tar.FormatPAX,
+	}))
+	require.NoError(t, btw.WriteHeader(&tar.Header{
+		Name: "sub/", Typeflag: tar.TypeDir, Mode: 0o755, Format: tar.FormatPAX,
+	}))
+	require.NoError(t, btw.WriteHeader(&tar.Header{
+		Name: "sub/bad", Typeflag: tar.TypeLink, Linkname: "etc/sym", Format: tar.FormatPAX,
+	}))
+	require.NoError(t, btw.Close())
+	require.NoError(t, bf.Close())
+
+	badHLDst := filepath.Join(t.TempDir(), "badhl-out.tar")
+	_, err = SubtreeTar(badHLTar, "/sub", badHLDst)
+	require.ErrorContains(t, err, "not a regular file")
+	_, statErr = os.Stat(badHLDst)
+	require.True(t, os.IsNotExist(statErr))
 }

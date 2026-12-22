@@ -485,7 +485,9 @@ files a program reads (configuration, routes, a site):
 			}
 			if seedImage != "" {
 				if err := seedVolumeFromImage(cmd, endpoint, verbose, name, seedImage, src, platform, verify, identity, cmd.OutOrStdout()); err != nil {
-					_ = client.VolumeRemove(cmd.Context(), name, "")
+					if rmErr := client.VolumeRemove(cmd.Context(), name, ""); rmErr != nil {
+						fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not remove unseeded volume %q after failure (%v); remove it with 'jerboa volume rm %s'\n", name, rmErr, name)
+					}
 					return err
 				}
 			}

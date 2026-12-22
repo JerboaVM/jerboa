@@ -258,10 +258,15 @@ Examples:
 }
 
 func splitImageNameTag(nameFlag, tagFlag string, tagExplicit bool) (string, string) {
-	name, embeddedTag, hasTag := strings.Cut(strings.TrimSpace(nameFlag), ":")
+	raw := strings.TrimSpace(nameFlag)
+	name := raw
 	tag := tagFlag
-	if hasTag && !tagExplicit {
-		tag = embeddedTag
+	lastSlash := strings.LastIndex(raw, "/")
+	if colon := strings.LastIndex(raw, ":"); colon > lastSlash {
+		name = raw[:colon]
+		if !tagExplicit {
+			tag = raw[colon+1:]
+		}
 	}
 	if tag == "" {
 		tag = "latest"
