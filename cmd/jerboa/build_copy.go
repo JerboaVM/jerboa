@@ -57,7 +57,7 @@ func collectOneCopy(projectRoot, realRoot string, c builder.CopyConfig) ([]pkg.F
 	}
 	for _, part := range strings.Split(dstSlash, "/") {
 		if part == ".." {
-			return nil, fmt.Errorf("dst %q must not contain ..", c.Dst)
+			return nil, fmt.Errorf("dst %q must not contain parent traversal", c.Dst)
 		}
 	}
 	cleanDst := path.Clean(dstSlash)
@@ -103,7 +103,7 @@ func collectOneCopy(projectRoot, realRoot string, c builder.CopyConfig) ([]pkg.F
 		}
 		rel, err := filepath.Rel(resolved, p)
 		if err != nil {
-			return err
+			return fmt.Errorf("relative path for %s: %w", p, err)
 		}
 		if rel == "." {
 			if dstPrefix != "" {
@@ -117,7 +117,7 @@ func collectOneCopy(projectRoot, realRoot string, c builder.CopyConfig) ([]pkg.F
 		}
 		entryLinfo, err := os.Lstat(p)
 		if err != nil {
-			return err
+			return fmt.Errorf("lstat %s: %w", rel, err)
 		}
 		if entryLinfo.Mode()&os.ModeSymlink != 0 {
 			targetResolved, err := resolveContainedPath(realRoot, p)
@@ -126,7 +126,7 @@ func collectOneCopy(projectRoot, realRoot string, c builder.CopyConfig) ([]pkg.F
 			}
 			targetInfo, err := os.Stat(targetResolved)
 			if err != nil {
-				return err
+				return fmt.Errorf("stat symlink target %s: %w", rel, err)
 			}
 			if targetInfo.IsDir() {
 				return fmt.Errorf("symlink directory %s inside [[copy]] is not supported", rel)
@@ -159,7 +159,7 @@ func collectOneCopy(projectRoot, realRoot string, c builder.CopyConfig) ([]pkg.F
 		return nil
 	})
 	if walkErr != nil {
-		return nil, walkErr
+		return nil, fmt.Errorf("walk %s: %w", c.Src, walkErr)
 	}
 	return out, nil
 }

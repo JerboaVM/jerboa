@@ -715,7 +715,8 @@ func buildSingle(cmd *cobra.Command, srcPath string, cfg *builder.Config, sandbo
 		var programArgs []string
 		env := make(map[string]string)
 
-		if detected == builder.LangRaw {
+		switch {
+		case detected == builder.LangRaw:
 			var prog opsProgram
 			fromOps := false
 			if cfg != nil {
@@ -750,13 +751,13 @@ func buildSingle(cmd *cobra.Command, srcPath string, cfg *builder.Config, sandbo
 				}
 			}
 			programArgs = prog.Args
-		} else if fromRef != "" {
+		case fromRef != "":
 			// Interpreted build on top of a base image: the runtime binary
 			// comes from the base image; only the project files and entrypoint
 			// are layered on top.
 			runtimeBinary = ""
 			programPath = ""
-		} else {
+		default:
 			autoPkgs := filterCoveredAutoPkgs(result.Packages, userPkgs)
 			resolvedPkgs, err := resolveAutoPackages(cmd.Context(), autoPkgs, pkgSource)
 			if err != nil {

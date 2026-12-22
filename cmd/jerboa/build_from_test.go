@@ -252,7 +252,7 @@ APP_ENV = "prod"
 	require.NoError(t, err)
 	gotCfg, err := exec.Command(tool, "cat", diskPath, "/etc/miapp/config.json").Output()
 	require.NoError(t, err)
-	require.Equal(t, `{"env":"prod"}`, string(gotCfg))
+	require.JSONEq(t, `{"env":"prod"}`, string(gotCfg))
 
 	// Verify SBOM records the base image digest.
 	rawSBOM, err := client.ImageSBOM(ctx, "myapp:v1")

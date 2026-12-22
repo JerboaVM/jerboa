@@ -167,7 +167,7 @@ func validate(m Manifest) error {
 	}
 	if m.Base != nil {
 		if len(m.Base.DiskDigest) < 8 || m.Base.DiskDigest[:7] != "sha256:" {
-			return fmt.Errorf("base.diskDigest must start with sha256:")
+			return fmt.Errorf("base.diskDigest must start with sha256")
 		}
 	}
 	return nil
