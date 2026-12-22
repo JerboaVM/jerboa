@@ -30,8 +30,20 @@ type BuildConfig struct {
 	Name string
 	// Tag is the image tag (default "latest" if empty).
 	Tag string
-	// BinaryPath is the path to the static ELF binary to package.
+	// BinaryPath is the path to the static ELF binary to package. May be empty
+	// when BaseDir is set and ProgramPath names a program already inside BaseDir.
 	BinaryPath string
+	// BaseDir, when non-empty, is an extracted base image filesystem tree (such
+	// as from Extract) copied into the image before PkgFiles are layered on top.
+	// Regular files, permissions, directories, symbolic links and hard links are
+	// preserved. Mutually exclusive with BaseTar.
+	BaseDir string
+	// BaseTar, when non-empty, is an exported base image POSIX tar archive (such
+	// as from ExportTar / ExportTemp) merged with PkgFiles before running
+	// `burrow mkfs --from-tar`. Preserves contents, exact POSIX modes, per-file
+	// UID/GID owners, symbolic links, hard links and case-sensitive names on
+	// Linux, macOS and Windows. Mutually exclusive with BaseDir.
+	BaseTar string
 	// ProgramPath, when non-empty, is the in-image guest path at which the
 	// program is placed and from which it is executed (e.g.
 	// "usr/local/postgresql/bin/postgres"). The program the image runs,
@@ -157,17 +169,46 @@ func (b *Builder) Build(ctx context.Context, cfg BuildConfig) (Manifest, error) 
 	if err := ValidateRunConfig(Config{Memory: cfg.Memory, CPUs: cfg.CPUs}); err != nil {
 		return Manifest{}, fmt.Errorf("build: %w", err)
 	}
-	if err := checkELF(cfg.BinaryPath); err != nil {
-		return Manifest{}, fmt.Errorf("build: %w", err)
-	}
 	minDisk, err := ParseDiskSize(cfg.DiskSize)
 	if err != nil {
 		return Manifest{}, fmt.Errorf("build: %w", err)
 	}
 
-	platform, err := pkg.ValidateImage(cfg.BinaryPath, cfg.ProgramPath, cfg.PkgFiles, cfg.Platform)
-	if err != nil {
-		return Manifest{}, fmt.Errorf("build: %w", err)
+	var platform string
+	var baseTarIdx *TarIndex
+	if cfg.BaseTar != "" {
+		baseTarIdx, err = IndexTar(cfg.BaseTar)
+		if err != nil {
+			return Manifest{}, fmt.Errorf("build: %w", err)
+		}
+		overrideProgram := cfg.BinaryPath != ""
+		if overrideProgram {
+			if err := checkELF(cfg.BinaryPath); err != nil {
+				return Manifest{}, fmt.Errorf("build: %w", err)
+			}
+		}
+		platform, err = pkg.ValidateImageWithBaseTar(cfg.BinaryPath, cfg.ProgramPath, cfg.BaseTar, overrideProgram, cfg.PkgFiles, cfg.Platform)
+		if err != nil {
+			return Manifest{}, fmt.Errorf("build: %w", err)
+		}
+	} else {
+		validationBinary := cfg.BinaryPath
+		overrideProgram := true
+		if validationBinary == "" && cfg.BaseDir != "" {
+			resolvedHost, _, err := ResolveInRoot(cfg.BaseDir, "/"+programGuestPath(cfg))
+			if err != nil {
+				return Manifest{}, fmt.Errorf("build: base program /%s: %w", programGuestPath(cfg), err)
+			}
+			validationBinary = resolvedHost
+			overrideProgram = false
+		}
+		if err := checkELF(validationBinary); err != nil {
+			return Manifest{}, fmt.Errorf("build: %w", err)
+		}
+		platform, err = pkg.ValidateImageWithBase(validationBinary, cfg.ProgramPath, cfg.BaseDir, overrideProgram, cfg.PkgFiles, cfg.Platform)
+		if err != nil {
+			return Manifest{}, fmt.Errorf("build: %w", err)
+		}
 	}
 	architecture := strings.TrimPrefix(platform, "linux/")
 	if err := pkg.ValidateReferences(cfg.Packages, platform); err != nil {
@@ -189,12 +230,12 @@ func (b *Builder) Build(ctx context.Context, cfg BuildConfig) (Manifest, error) 
 	// Without this the guest has no nameserver and every lookup fails.
 	// cleanup is always non-nil; defer it before the error check so a temp file
 	// created just before a WriteString/Close failure is still removed.
-	resolvCleanup, resolvErr := injectResolvConf(&cfg)
+	resolvCleanup, resolvErr := injectResolvConfWithBase(&cfg, baseTarIdx)
 	defer resolvCleanup()
 	if resolvErr != nil {
 		return Manifest{}, fmt.Errorf("build: %w", resolvErr)
 	}
-	userCleanup, userErr := injectUserFiles(&cfg)
+	userCleanup, userErr := injectUserFilesWithBase(&cfg, baseTarIdx)
 	defer userCleanup()
 	if userErr != nil {
 		return Manifest{}, fmt.Errorf("build: %w", userErr)
@@ -205,9 +246,14 @@ func (b *Builder) Build(ctx context.Context, cfg BuildConfig) (Manifest, error) 
 	if validationProgram == "" {
 		validationProgram = "program"
 	}
-	finalFiles := append(append([]pkg.File{}, cfg.PkgFiles...), pkg.File{HostPath: cfg.BinaryPath, GuestPath: validationProgram})
-	if err := pkg.ValidateFiles(finalFiles, platform); err != nil {
-		return Manifest{}, err
+	finalFiles := append([]pkg.File{}, cfg.PkgFiles...)
+	if cfg.BinaryPath != "" {
+		finalFiles = append(finalFiles, pkg.File{HostPath: cfg.BinaryPath, GuestPath: validationProgram})
+	}
+	if len(finalFiles) > 0 {
+		if err := pkg.ValidateFiles(finalFiles, platform); err != nil {
+			return Manifest{}, err
+		}
 	}
 
 	uuid, err := ContentUUID(cfg)
@@ -291,7 +337,11 @@ var resolvConf = "nameserver " + netconst.DNSAnycastIP + "\nnameserver 10.0.2.3\
 // the image. It returns a cleanup func (always non-nil) to remove the temp file.
 // If a package already ships /etc/resolv.conf it is left untouched.
 func injectResolvConf(cfg *BuildConfig) (cleanup func(), err error) {
-	return injectFile(cfg, "etc/resolv.conf", resolvConf)
+	return injectResolvConfWithBase(cfg, nil)
+}
+
+func injectResolvConfWithBase(cfg *BuildConfig, baseTarIdx *TarIndex) (cleanup func(), err error) {
+	return injectFile(cfg, baseTarIdx, "etc/resolv.conf", resolvConf)
 }
 
 // passwd and group are the /etc/passwd and /etc/group baked into an image
@@ -322,21 +372,36 @@ const maxPasswdSize = 1 << 20
 // else /root. A program run as another user with no passwd entry gets none.
 // It returns a cleanup func (always non-nil).
 func injectUserFiles(cfg *BuildConfig) (cleanup func(), err error) {
+	return injectUserFilesWithBase(cfg, nil)
+}
+
+func injectUserFilesWithBase(cfg *BuildConfig, baseTarIdx *TarIndex) (cleanup func(), err error) {
 	uid := processUID(cfg.Process)
 	shipped, hasPasswd := guestFile(cfg.PkgFiles, "etc/passwd")
 	home := ""
-	if hasPasswd {
+	switch {
+	case hasPasswd:
 		home = passwdHome(shipped.HostPath, uid)
+	case baseTarIdx != nil:
+		if data, err := baseTarIdx.ReadFile("/etc/passwd", maxPasswdSize); err == nil {
+			home = passwdHomeBytes(data, uid)
+		}
+	case cfg.BaseDir != "":
+		if host, _, err := ResolveInRoot(cfg.BaseDir, "/etc/passwd"); err == nil {
+			if info, statErr := os.Lstat(host); statErr == nil && info.Mode().IsRegular() {
+				home = passwdHome(host, uid)
+			}
+		}
 	}
 	if home == "" && uid == 0 {
-		home = defaultHome(cfg.PkgFiles)
+		home = defaultHomeForBuild(cfg, baseTarIdx)
 	}
 
-	rmPasswd, err := injectFile(cfg, "etc/passwd", fmt.Sprintf(passwdFormat, defaultHome(cfg.PkgFiles)))
+	rmPasswd, err := injectFile(cfg, baseTarIdx, "etc/passwd", fmt.Sprintf(passwdFormat, defaultHomeForBuild(cfg, baseTarIdx)))
 	if err != nil {
 		return rmPasswd, err
 	}
-	rmGroup, err := injectFile(cfg, "etc/group", group)
+	rmGroup, err := injectFile(cfg, baseTarIdx, "etc/group", group)
 	cleanup = func() { rmPasswd(); rmGroup() }
 	if err != nil {
 		return cleanup, err
@@ -352,10 +417,62 @@ func injectUserFiles(cfg *BuildConfig) (cleanup func(), err error) {
 	if !runsAsRoot(cfg.Process) {
 		return cleanup, nil
 	}
-	if h := cfg.Env["HOME"]; h == home && h != "" && h != "/" && !hasGuestPath(cfg.PkgFiles, strings.TrimPrefix(h, "/")) {
+	if h := cfg.Env["HOME"]; h == home && h != "" && h != "/" && !hasGuestPathInBuild(cfg, baseTarIdx, strings.TrimPrefix(h, "/")) {
 		cfg.PkgFiles = append(cfg.PkgFiles, pkg.File{GuestPath: strings.TrimPrefix(h, "/"), IsDir: true})
 	}
 	return cleanup, nil
+}
+
+func defaultHomeForBuild(cfg *BuildConfig, baseTarIdx *TarIndex) string {
+	if h := defaultHome(cfg.PkgFiles); h != homeDir {
+		return h
+	}
+	if baseTarIdx != nil {
+		return baseTarIdx.DefaultHome()
+	}
+	if cfg.BaseDir == "" {
+		return homeDir
+	}
+	hostHome, _, err := ResolveInRoot(cfg.BaseDir, "/home")
+	if err != nil {
+		return homeDir
+	}
+	entries, err := os.ReadDir(hostHome)
+	if err != nil {
+		return homeDir
+	}
+	var only string
+	for _, de := range entries {
+		if !de.IsDir() {
+			continue
+		}
+		if only != "" && only != de.Name() {
+			return homeDir
+		}
+		only = de.Name()
+	}
+	if only == "" {
+		return homeDir
+	}
+	return "/home/" + only
+}
+
+func hasGuestPathInBuild(cfg *BuildConfig, baseTarIdx *TarIndex, guest string) bool {
+	if hasGuestPath(cfg.PkgFiles, guest) {
+		return true
+	}
+	if baseTarIdx != nil && baseTarIdx.Has(guest) {
+		return true
+	}
+	return hasBaseEntry(cfg.BaseDir, guest)
+}
+
+func hasBaseEntry(baseDir, guest string) bool {
+	if baseDir == "" {
+		return false
+	}
+	_, _, err := resolveInRoot(baseDir, "/"+strings.TrimPrefix(path.Clean("/"+filepath.ToSlash(guest)), "/"), false)
+	return err == nil
 }
 
 // defaultHome is root's home when no package ships /etc/passwd: the one
@@ -462,12 +579,18 @@ func hasGuestPath(files []pkg.File, guest string) bool {
 // injectFile writes content to a temporary file and appends it to
 // cfg.PkgFiles at guest, unless a file is already there. It returns a cleanup
 // func (always non-nil) to remove the temporary file.
-func injectFile(cfg *BuildConfig, guest, content string) (cleanup func(), err error) {
+func injectFile(cfg *BuildConfig, baseTarIdx *TarIndex, guest, content string) (cleanup func(), err error) {
 	cleanup = func() {}
 	for _, f := range cfg.PkgFiles {
 		if strings.TrimPrefix(filepath.ToSlash(f.GuestPath), "/") == guest {
 			return cleanup, nil
 		}
+	}
+	if baseTarIdx != nil && baseTarIdx.Has(guest) {
+		return cleanup, nil
+	}
+	if hasBaseEntry(cfg.BaseDir, guest) {
+		return cleanup, nil
 	}
 	tmp, err := os.CreateTemp("", "jerboa-"+path.Base(guest)+"-*")
 	if err != nil {
@@ -493,7 +616,10 @@ func validateBuildConfig(cfg BuildConfig) error {
 	if err := naming.ValidateLocalImageName(cfg.Name, cfg.Tag); err != nil {
 		return err
 	}
-	if cfg.BinaryPath == "" {
+	if cfg.BaseDir != "" && cfg.BaseTar != "" {
+		return fmt.Errorf("base dir and base tar cannot be used together")
+	}
+	if cfg.BinaryPath == "" && ((cfg.BaseDir == "" && cfg.BaseTar == "") || cfg.ProgramPath == "") {
 		return fmt.Errorf("binary path is required")
 	}
 	if cfg.BurrowRun == nil {
@@ -534,7 +660,34 @@ func ContentUUID(cfg BuildConfig) (string, error) {
 	cfg.UUID = ""
 	digests := make(map[string]string)
 	var firstErr error
-	text := buildManifest(cfg, func(host string) string {
+	var text string
+	if cfg.BaseTar != "" {
+		baseEntries, err := SnapshotTar(cfg.BaseTar)
+		if err != nil {
+			return "", fmt.Errorf("content uuid: %w", err)
+		}
+		var b strings.Builder
+		b.WriteString("base-tar\n")
+		for _, e := range baseEntries {
+			fmt.Fprintf(&b, "%s %04o %d:%d %s %s %s\n", e.Kind, e.Mode, e.UID, e.GID, quoteManifestString(e.Path), e.SHA256, quoteManifestString(e.LinkTarget))
+		}
+		text = b.String()
+	} else if cfg.BaseDir != "" {
+		baseEntries, err := SnapshotTree(cfg.BaseDir)
+		if err != nil {
+			return "", fmt.Errorf("content uuid: %w", err)
+		}
+		var b strings.Builder
+		b.WriteString("base\n")
+		for _, e := range baseEntries {
+			fmt.Fprintf(&b, "%s %04o %s %s %s\n", e.Kind, e.Mode, quoteManifestString(e.Path), e.SHA256, quoteManifestString(e.LinkTarget))
+		}
+		text = b.String()
+	}
+	text += buildManifest(cfg, func(host string) string {
+		if host == "" {
+			return ""
+		}
 		if d, ok := digests[host]; ok {
 			return d
 		}
@@ -609,7 +762,9 @@ func buildManifest(cfg BuildConfig, hostRef func(string) string) string {
 	// Place the program node last so it is authoritative when ProgramPath
 	// coincides with a package file already present at that path (the raw/ops
 	// case, where the same binary is also streamed among the package files).
-	insertManifestFile(root, progGuest, absBin)
+	if cfg.BinaryPath != "" {
+		insertManifestFile(root, progGuest, absBin)
+	}
 
 	var b strings.Builder
 	b.WriteString("(\n    children:(\n")
