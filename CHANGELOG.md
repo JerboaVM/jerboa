@@ -72,8 +72,9 @@ upgraded in place: their history is in the git history of this file.
   (`from` / `--from`, `jerboa import`, `lang = "raw"` + `[[copy]]`,
   `--seed-image` / `--image`). Node and Python builds without an explicit
   `from` now default to `jerboa/node:<version>` (default `22`) and
-  `jerboa/python:<version>` (default `3.12`), and all examples under
-  `examples/` have been migrated to images.
+  `jerboa/python:<version>` (default `3.12`), pulling the base image from the
+  registry when not already cached locally (pre-pull with `jerboa pull` for
+  offline builds). All examples under `examples/` have been migrated to images.
 - **Legacy `ruby:3.2.2` and `php:8.3.0` recipes from `scripts/release/packages.json`.**
   Replaced by `ruby:3.4.13`/`3.3.14` (with staged stdlib) and
   `php:8.4.29`/`8.3.38` (with core web/data extensions); existing published

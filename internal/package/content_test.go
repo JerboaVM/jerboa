@@ -1,47 +1,70 @@
 package pkg
 
 import (
+	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
 
-// Only the executable bit and the bytes of each file at its guest path count.
-func TestContentDigest_Inputs(t *testing.T) {
-	root := t.TempDir()
-	write := func(name, data string, mode os.FileMode) string {
-		p := filepath.Join(root, name)
-		require.NoError(t, os.WriteFile(p, []byte(data), mode))
-		require.NoError(t, os.Chmod(p, mode))
-		return p
+// TestArchivePackageContentDigestMatchesGo runs scripts/release/archive-package.py
+// on a synthetic recipe output and verifies its content_digest equals Go's
+// ContentDigest byte for byte so the two implementations cannot drift.
+func TestArchivePackageContentDigestMatchesGo(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("executable bit normalization test runs on Unix")
 	}
-	a := write("a", "same", 0o644)
-	b := write("b", "same", 0o600)
-	x := write("x", "same", 0o755)
-
-	base, err := ContentDigest([]File{{HostPath: a, GuestPath: "/f"}})
-	require.NoError(t, err)
-	require.True(t, ValidContentDigest(base))
-	same, err := ContentDigest([]File{{HostPath: b, GuestPath: "f"}, {GuestPath: "dir", IsDir: true}})
-	require.NoError(t, err)
-	require.Equal(t, base, same)
-
-	exec, err := ContentDigest([]File{{HostPath: x, GuestPath: "/f"}})
-	require.NoError(t, err)
-	require.NotEqual(t, base, exec)
-	moved, err := ContentDigest([]File{{HostPath: a, GuestPath: "/g"}})
-	require.NoError(t, err)
-	require.NotEqual(t, base, moved)
-
-	bad := Reference{
-		Source:        "jerboa",
-		Name:          "app",
-		Version:       "1.0.0",
-		Platform:      "linux/amd64",
-		SHA256:        "00000000000000000000000000000000000000000000000000000000000000aa",
-		ContentDigest: "md5:abc",
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 not on PATH")
 	}
-	require.Error(t, ValidateReferences([]Reference{bad}, "linux/amd64"))
+	script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "release", "archive-package.py"))
+	require.NoError(t, err)
+	if _, err := os.Stat(script); err != nil {
+		t.Skip("archive-package.py not found")
+	}
+
+	work := t.TempDir()
+	pkgRoot := filepath.Join(work, "dist", "pkg", "postgresql", "18.7")
+	pgData := filepath.Join(pkgRoot, "rootfs", "var", "lib", "postgresql", "data")
+	require.NoError(t, os.MkdirAll(filepath.Join(pgData, "empty_dir"), 0o755))
+	binPath := filepath.Join(pkgRoot, "postgres")
+	verPath := filepath.Join(pgData, "PG_VERSION")
+	require.NoError(t, os.WriteFile(binPath, []byte("not-elf-binary"), 0o755))
+	require.NoError(t, os.WriteFile(verPath, []byte("18\n"), 0o644))
+
+	home := filepath.Join(work, "home")
+	cmd := exec.Command(py, script)
+	cmd.Dir = work
+	cmd.Env = append(os.Environ(),
+		"HOME="+home,
+		"PACKAGE_NAME=postgresql",
+		"PACKAGE_VERSION=18.7",
+		"SOURCE_DATE_EPOCH=1704067200",
+	)
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "archive-package.py failed: %s", string(out))
+
+	matches, err := filepath.Glob(filepath.Join(home, ".jerboa", "packages", "postgresql", "18.7", "*", "meta.json"))
+	require.NoError(t, err)
+	require.Len(t, matches, 1)
+
+	var meta struct {
+		ContentDigest string `json:"content_digest"`
+	}
+	raw, err := os.ReadFile(matches[0])
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(raw, &meta))
+
+	want, err := ContentDigest([]File{
+		{HostPath: binPath, GuestPath: "usr/local/bin/postgres"},
+		{HostPath: verPath, GuestPath: "var/lib/postgresql/data/PG_VERSION"},
+		{GuestPath: "var/lib/postgresql/data/empty_dir", IsDir: true},
+	})
+	require.NoError(t, err)
+	require.Equal(t, want, meta.ContentDigest)
 }

@@ -60,6 +60,6 @@ done
 RUBYLIB="$(find "$OUTDIR/rootfs/usr/local/lib/ruby" -maxdepth 2 -type d | paste -sd: -)" \
   "$OUTDIR/ruby" -r json -r socket -e 'puts JSON.generate(ruby: RUBY_VERSION)'
 
-# Note: archive-package.py invokes `jerboa pkg create`, which resolves the full
-# ELF shared-library closure via pkg.LocalFiles for the binary and mapped ELF files.
+# Note: archive-package.py resolves the ELF shared-library closure via ldd
+# for the binary and any mapped ELF files under rootfs/.
 echo "Built ${NAME}:${VERSION}"
