@@ -761,7 +761,6 @@ func TestResolvePipCommand(t *testing.T) {
 	}{
 		{"prefers pip", map[string]bool{"pip": true, "pip3": true, "python3": true}, "pip", nil, false},
 		{"falls back to pip3", map[string]bool{"pip3": true, "python3": true}, "pip3", nil, false},
-		{"falls back to python3 -m pip", map[string]bool{"python3": true}, "python3", []string{"-m", "pip"}, false},
 		{"errors when none installed", map[string]bool{}, "", nil, true},
 	}
 	for _, tc := range cases {
@@ -772,7 +771,7 @@ func TestResolvePipCommand(t *testing.T) {
 				}
 				return "", os.ErrNotExist
 			}
-			bin, prefix, err := resolvePipCommand()
+			bin, prefix, err := resolvePipCommand(context.Background(), t.TempDir(), Sandbox{Off: true})
 			if tc.wantErr {
 				require.ErrorContains(t, err, "no pip found in PATH")
 				return

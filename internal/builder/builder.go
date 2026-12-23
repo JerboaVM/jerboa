@@ -814,19 +814,35 @@ func (p *PythonDriver) Detect(dir string) bool {
 	return false
 }
 
-// resolvePipCommand locates a pip executable in PATH, preferring pip, then
-// pip3 (standard on Homebrew macOS and Debian/Ubuntu), then python3 -m pip.
-func resolvePipCommand() (string, []string, error) {
+// resolvePipCommand locates a working pip executable in PATH, preferring pip,
+// then pip3 (standard on Homebrew macOS and Debian/Ubuntu), then `python3 -m pip`
+// or `python -m pip` (common on Windows) after probing `-m pip --version` inside
+// sb so a Python installation lacking the pip module still gets an actionable error.
+func resolvePipCommand(ctx context.Context, dir string, sb Sandbox) (string, []string, error) {
 	if _, err := builderLookPath("pip"); err == nil {
 		return "pip", nil, nil
 	}
 	if _, err := builderLookPath("pip3"); err == nil {
 		return "pip3", nil, nil
 	}
-	if _, err := builderLookPath("python3"); err == nil {
-		return "python3", []string{"-m", "pip"}, nil
+	for _, py := range []string{"python3", "python"} {
+		if _, err := builderLookPath(py); err != nil {
+			continue
+		}
+		probe, done, err := sb.Command(ctx, Step{Dir: dir, Network: false}, py, "-m", "pip", "--version")
+		if err != nil {
+			continue
+		}
+		err = probe.Run()
+		done()
+		if err == nil {
+			return py, []string{"-m", "pip"}, nil
+		}
+		if ctx.Err() != nil {
+			return "", nil, ctx.Err()
+		}
 	}
-	return "", nil, fmt.Errorf("no pip found in PATH (tried pip, pip3, python3 -m pip); install pip to build requirements.txt")
+	return "", nil, fmt.Errorf("no pip found in PATH (tried pip, pip3, python3 -m pip, python -m pip); install pip to build requirements.txt")
 }
 
 // Build installs Python dependencies and returns the source directory with
@@ -861,7 +877,7 @@ func (p *PythonDriver) Build(ctx context.Context, dir string, opts Options) (Bui
 		sum := sha256.Sum256(append([]byte(pythonVersion+"\n"+wheelPlatform+"\n"), reqData...))
 		stamp := hex.EncodeToString(sum[:])
 		if strings.TrimSpace(readStamp(stampPath)) != stamp {
-			pipBin, pipPrefix, err := resolvePipCommand()
+			pipBin, pipPrefix, err := resolvePipCommand(ctx, dir, opts.Sandbox)
 			if err != nil {
 				return BuildResult{}, fmt.Errorf("python driver: %w", err)
 			}
