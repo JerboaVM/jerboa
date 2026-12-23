@@ -818,7 +818,7 @@ func (p *PythonDriver) Detect(dir string) bool {
 // then pip3 (standard on Homebrew macOS and Debian/Ubuntu), then `python3 -m pip`
 // or `python -m pip` (common on Windows) after probing `-m pip --version` inside
 // sb so a Python installation lacking the pip module still gets an actionable error.
-func resolvePipCommand(ctx context.Context, dir string, sb Sandbox) (string, []string, error) {
+func resolvePipCommand(ctx context.Context, dir string, sb Sandbox, logOut io.Writer) (string, []string, error) {
 	if _, err := builderLookPath("pip"); err == nil {
 		return "pip", nil, nil
 	}
@@ -831,7 +831,10 @@ func resolvePipCommand(ctx context.Context, dir string, sb Sandbox) (string, []s
 		}
 		probe, done, err := sb.Command(ctx, Step{Dir: dir, Network: false}, py, "-m", "pip", "--version")
 		if err != nil {
-			continue
+			return "", nil, fmt.Errorf("probe %s -m pip: %w", py, err)
+		}
+		if logOut != nil {
+			probe.Stderr = logOut
 		}
 		err = probe.Run()
 		done()
@@ -877,7 +880,7 @@ func (p *PythonDriver) Build(ctx context.Context, dir string, opts Options) (Bui
 		sum := sha256.Sum256(append([]byte(pythonVersion+"\n"+wheelPlatform+"\n"), reqData...))
 		stamp := hex.EncodeToString(sum[:])
 		if strings.TrimSpace(readStamp(stampPath)) != stamp {
-			pipBin, pipPrefix, err := resolvePipCommand(ctx, dir, opts.Sandbox)
+			pipBin, pipPrefix, err := resolvePipCommand(ctx, dir, opts.Sandbox, opts.buildOutput())
 			if err != nil {
 				return BuildResult{}, fmt.Errorf("python driver: %w", err)
 			}

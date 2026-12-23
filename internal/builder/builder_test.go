@@ -2,6 +2,7 @@ package builder
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -771,7 +772,7 @@ func TestResolvePipCommand(t *testing.T) {
 				}
 				return "", os.ErrNotExist
 			}
-			bin, prefix, err := resolvePipCommand(context.Background(), t.TempDir(), Sandbox{Off: true})
+			bin, prefix, err := resolvePipCommand(context.Background(), t.TempDir(), Sandbox{Off: true}, io.Discard)
 			if tc.wantErr {
 				require.ErrorContains(t, err, "no pip found in PATH")
 				return
@@ -781,4 +782,22 @@ func TestResolvePipCommand(t *testing.T) {
 			require.Equal(t, tc.wantPrefix, prefix)
 		})
 	}
+
+	t.Run("surfaces sandbox error from probe", func(t *testing.T) {
+		builderLookPath = func(name string) (string, error) {
+			if name == "python3" {
+				return "/usr/bin/python3", nil
+			}
+			return "", os.ErrNotExist
+		}
+		project := filepath.Join(t.TempDir(), "proj")
+		require.NoError(t, os.MkdirAll(project, 0o755))
+		sb, err := Sandbox{}.PinProject(project)
+		require.NoError(t, err)
+		require.NoError(t, os.RemoveAll(project))
+
+		_, _, err = resolvePipCommand(context.Background(), project, sb, io.Discard)
+		require.ErrorContains(t, err, "probe python3 -m pip:")
+		require.ErrorContains(t, err, "sandbox:")
+	})
 }
