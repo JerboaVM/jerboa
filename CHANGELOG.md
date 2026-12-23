@@ -80,7 +80,8 @@ this 0.1.0 release and must reinstall.
   images and volumes on disk remain readable.
 - **Volume creation validates Burrow size limits upfront (#536).**
   `jerboa volume create --size`, `Volume.Create`, and Compose volume `size`
-  now reject sizes smaller than `4 MiB` or not a multiple of `4096` bytes
+  now reject negative sizes (previously defaulted to `1 GiB` in the store),
+  sizes smaller than `4 MiB`, or sizes not a multiple of `4096` bytes
   immediately instead of creating an unusable disk that fails at VM start.
 - **`jerboa build --port` overrides `[run] ports` (#536).**
   Passing `--port <n>` on `jerboa build` validates `1–65535` and records

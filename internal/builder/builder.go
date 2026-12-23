@@ -283,30 +283,41 @@ func resolveNodePackageManager(dir, override string) (string, error) {
 	return "", fmt.Errorf("no Node package manager found in PATH (tried npm, pnpm, yarn, bun); install one or set --package-manager / [build] package_manager")
 }
 
-// isYarnBerry reports whether the Yarn installation or project uses Yarn v2+
-// (Berry), whose CLI flags differ from Yarn Classic v1.
-func isYarnBerry(ctx context.Context, dir string, sb Sandbox) bool {
-	if fileExists(filepath.Join(dir, ".yarnrc.yml")) {
-		return true
-	}
+// yarnMajorVersion runs `yarn --version` inside sb and returns its major
+// version number. A failed probe returns an error rather than silently
+// falling back to Classic flags against a Yarn Berry project.
+func yarnMajorVersion(ctx context.Context, dir string, sb Sandbox) (int, error) {
 	cmd, done, err := sb.Command(ctx, Step{Dir: dir, Network: false}, "yarn", "--version")
 	if err != nil {
-		return false
+		return 0, fmt.Errorf("detect yarn version: %w", err)
 	}
 	out, err := cmd.Output()
 	done()
 	if err != nil {
-		return false
+		return 0, fmt.Errorf("detect yarn version: %w", err)
 	}
 	ver := strings.TrimSpace(string(out))
 	majorStr, _, _ := strings.Cut(ver, ".")
 	major, err := strconv.Atoi(majorStr)
-	return err == nil && major >= 2
+	if err != nil || major < 1 {
+		return 0, fmt.Errorf("detect yarn version: unexpected output %q", ver)
+	}
+	return major, nil
+}
+
+// yarnHasWorkspaceTools reports whether .yarnrc.yml declares the Yarn 2/3
+// workspace-tools plugin that provides `yarn workspaces focus`.
+func yarnHasWorkspaceTools(dir string) bool {
+	data, err := os.ReadFile(filepath.Join(dir, ".yarnrc.yml")) //nolint:gosec // project config
+	if err != nil {
+		return false
+	}
+	return strings.Contains(string(data), "workspace-tools")
 }
 
 // nodeInstallCommand returns the executable, arguments, and extra environment
 // variables to install production dependencies with pm in dir.
-func nodeInstallCommand(ctx context.Context, dir, pm string, installScripts bool, sb Sandbox) (string, []string, []string) {
+func nodeInstallCommand(ctx context.Context, dir, pm string, installScripts bool, sb Sandbox) (string, []string, []string, error) {
 	switch pm {
 	case "pnpm":
 		// --config.node-linker=hoisted produces a flat node_modules layout
@@ -319,13 +330,13 @@ func nodeInstallCommand(ctx context.Context, dir, pm string, installScripts bool
 		if !installScripts {
 			args = append(args, "--ignore-scripts")
 		}
-		return "pnpm", args, []string{"pnpm_config_update_notifier=false"}
+		return "pnpm", args, []string{"pnpm_config_update_notifier=false"}, nil
 	case "yarn":
-		if isYarnBerry(ctx, dir, sb) {
-			// Yarn Berry has no `install --production`; `workspaces focus
-			// --production` installs only production dependencies into a flat
-			// node_modules tree (YARN_NODE_LINKER=node-modules).
-			args := []string{"workspaces", "focus", "--production"}
+		major, err := yarnMajorVersion(ctx, dir, sb)
+		if err != nil {
+			return "", nil, nil, err
+		}
+		if major >= 2 {
 			extra := []string{"YARN_NODE_LINKER=node-modules"}
 			if fileExists(filepath.Join(dir, "yarn.lock")) {
 				extra = append(extra, "YARN_ENABLE_IMMUTABLE_INSTALLS=true")
@@ -333,7 +344,13 @@ func nodeInstallCommand(ctx context.Context, dir, pm string, installScripts bool
 			if !installScripts {
 				extra = append(extra, "YARN_ENABLE_SCRIPTS=false")
 			}
-			return "yarn", args, extra
+			// `yarn workspaces focus --production` is built in from Yarn 4
+			// and provided by the workspace-tools plugin in Yarn 2/3.
+			if major >= 4 || yarnHasWorkspaceTools(dir) {
+				return "yarn", []string{"workspaces", "focus", "--production"}, extra, nil
+			}
+			extra = append(extra, "NODE_ENV=production")
+			return "yarn", []string{"install"}, extra, nil
 		}
 		args := []string{"install", "--production"}
 		if fileExists(filepath.Join(dir, "yarn.lock")) {
@@ -342,7 +359,7 @@ func nodeInstallCommand(ctx context.Context, dir, pm string, installScripts bool
 		if !installScripts {
 			args = append(args, "--ignore-scripts")
 		}
-		return "yarn", args, nil
+		return "yarn", args, nil, nil
 	case "bun":
 		args := []string{"install", "--production"}
 		if fileExists(filepath.Join(dir, "bun.lock")) || fileExists(filepath.Join(dir, "bun.lockb")) {
@@ -351,7 +368,7 @@ func nodeInstallCommand(ctx context.Context, dir, pm string, installScripts bool
 		if !installScripts {
 			args = append(args, "--ignore-scripts")
 		}
-		return "bun", args, nil
+		return "bun", args, nil, nil
 	default: // npm
 		// npm ci is faster and reproducible when a lockfile exists; --omit=dev
 		// replaces the deprecated --production. --no-audit/--no-fund skip
@@ -366,7 +383,7 @@ func nodeInstallCommand(ctx context.Context, dir, pm string, installScripts bool
 			// machine; [build] install_scripts = true opts back in.
 			args = append(args, "--ignore-scripts")
 		}
-		return "npm", args, nil
+		return "npm", args, nil, nil
 	}
 }
 
@@ -411,7 +428,10 @@ func (n *NodeDriver) Build(ctx context.Context, dir string, opts Options) (Build
 		stampPath := filepath.Join(dir, "node_modules", ".jerboa-deps-stamp")
 		stamp := hex.EncodeToString(nodeHash.Sum(nil))
 		if readStamp(stampPath) != stamp {
-			bin, args, extraEnv := nodeInstallCommand(ctx, dir, pm, opts.InstallScripts, opts.Sandbox)
+			bin, args, extraEnv, err := nodeInstallCommand(ctx, dir, pm, opts.InstallScripts, opts.Sandbox)
+			if err != nil {
+				return BuildResult{}, fmt.Errorf("node driver: %w", err)
+			}
 			step := Step{Dir: dir, Network: true}
 			if len(extraEnv) > 0 {
 				step.Env = Env(extraEnv...)
@@ -1035,18 +1055,7 @@ func queryRustcToolchainInfo(ctx context.Context, dir string, sb Sandbox) (sysro
 	return sysroot, hostTriple, hostTriple != ""
 }
 
-// rustLinkerConfigured reports whether the user already configured a linker
-// for target via environment variables or Cargo config files.
-func rustLinkerConfigured(dir, target, envPrefix string, extraEnv []string) bool {
-	key := envPrefix + "_LINKER"
-	if v, ok := os.LookupEnv(key); ok && strings.TrimSpace(v) != "" {
-		return true
-	}
-	for _, kv := range extraEnv {
-		if k, v, ok := strings.Cut(kv, "="); ok && k == key && strings.TrimSpace(v) != "" {
-			return true
-		}
-	}
+func cargoConfigPaths(dir string) []string {
 	paths := []string{
 		filepath.Join(dir, ".cargo", "config.toml"),
 		filepath.Join(dir, ".cargo", "config"),
@@ -1060,7 +1069,88 @@ func rustLinkerConfigured(dir, target, envPrefix string, extraEnv []string) bool
 	if cargoHome != "" {
 		paths = append(paths, filepath.Join(cargoHome, "config.toml"), filepath.Join(cargoHome, "config"))
 	}
-	for _, p := range paths {
+	return paths
+}
+
+func envLookupLast(extraEnv []string, key string) (string, bool) {
+	found := false
+	val := ""
+	for _, kv := range extraEnv {
+		if k, v, ok := strings.Cut(kv, "="); ok && k == key {
+			val = v
+			found = true
+		}
+	}
+	if found {
+		return val, true
+	}
+	return os.LookupEnv(key)
+}
+
+func parseCargoRustflags(v any) string {
+	switch x := v.(type) {
+	case string:
+		return strings.TrimSpace(x)
+	case []any:
+		var parts []string
+		for _, elem := range x {
+			if s, ok := elem.(string); ok && strings.TrimSpace(s) != "" {
+				parts = append(parts, strings.TrimSpace(s))
+			}
+		}
+		return strings.Join(parts, " ")
+	default:
+		return ""
+	}
+}
+
+// rustEffectiveFlags resolves the existing rustflags Cargo would apply for
+// target (following Cargo's precedence: CARGO_TARGET_<T>_RUSTFLAGS >
+// RUSTFLAGS > target.<triple>.rustflags > build.rustflags) so the rust-lld
+// fallback preserves project and user flags instead of silently dropping them.
+func rustEffectiveFlags(dir, target, rfKey string, extraEnv []string) string {
+	if v, ok := envLookupLast(extraEnv, rfKey); ok && strings.TrimSpace(v) != "" {
+		return strings.TrimSpace(v)
+	}
+	if v, ok := envLookupLast(extraEnv, "RUSTFLAGS"); ok && strings.TrimSpace(v) != "" {
+		return strings.TrimSpace(v)
+	}
+	var buildFlags string
+	for _, p := range cargoConfigPaths(dir) {
+		data, err := os.ReadFile(p) //nolint:gosec // project or user Cargo config
+		if err != nil {
+			continue
+		}
+		var cfg struct {
+			Build struct {
+				Rustflags any `toml:"rustflags"`
+			} `toml:"build"`
+			Target map[string]struct {
+				Rustflags any `toml:"rustflags"`
+			} `toml:"target"`
+		}
+		if toml.Unmarshal(data, &cfg) != nil {
+			continue
+		}
+		if t, ok := cfg.Target[target]; ok {
+			if s := parseCargoRustflags(t.Rustflags); s != "" {
+				return s
+			}
+		}
+		if buildFlags == "" {
+			buildFlags = parseCargoRustflags(cfg.Build.Rustflags)
+		}
+	}
+	return buildFlags
+}
+
+// rustLinkerConfigured reports whether the user already configured a linker
+// for target via environment variables or Cargo config files.
+func rustLinkerConfigured(dir, target, envPrefix string, extraEnv []string) bool {
+	if v, ok := envLookupLast(extraEnv, envPrefix+"_LINKER"); ok && strings.TrimSpace(v) != "" {
+		return true
+	}
+	for _, p := range cargoConfigPaths(dir) {
 		data, err := os.ReadFile(p) //nolint:gosec // project or user Cargo config
 		if err != nil {
 			continue
@@ -1119,10 +1209,7 @@ func rustCrossEnv(ctx context.Context, dir string, sb Sandbox, platform Platform
 		lldPath := filepath.Join(sysroot, "lib", "rustlib", hostTriple, "bin", lldName)
 		if fileExists(lldPath) {
 			rfKey := prefix + "_RUSTFLAGS"
-			baseFlags := strings.TrimSpace(os.Getenv(rfKey))
-			if baseFlags == "" {
-				baseFlags = strings.TrimSpace(os.Getenv("RUSTFLAGS"))
-			}
+			baseFlags := rustEffectiveFlags(dir, target, rfKey, extraEnv)
 			var parts []string
 			if baseFlags != "" {
 				parts = append(parts, baseFlags)

@@ -274,7 +274,21 @@ func TestFaults_NodeDependencies(t *testing.T) {
 				wantArgs: "install --production --frozen-lockfile --ignore-scripts",
 			},
 			{
-				name:     "yarn berry via --version",
+				name:     "yarn berry v3 without workspace-tools plugin",
+				pm:       "yarn",
+				lockfile: "yarn.lock",
+				script:   "if [ \"$1\" = --version ]; then echo 3.6.4; exit 0; fi\nmkdir -p node_modules && printf '%s\n' \"$*\" > .pm-args && printf '%s|%s|%s|%s' \"$YARN_NODE_LINKER\" \"$YARN_ENABLE_IMMUTABLE_INSTALLS\" \"$YARN_ENABLE_SCRIPTS\" \"$NODE_ENV\" > .pm-env",
+				wantArgs: "install",
+			},
+			{
+				name:     "yarn berry v3 with workspace-tools plugin",
+				pm:       "yarn",
+				lockfile: "yarn.lock",
+				script:   "if [ \"$1\" = --version ]; then echo 3.6.4; exit 0; fi\nmkdir -p node_modules && printf '%s\n' \"$*\" > .pm-args && printf '%s|%s|%s' \"$YARN_NODE_LINKER\" \"$YARN_ENABLE_IMMUTABLE_INSTALLS\" \"$YARN_ENABLE_SCRIPTS\" > .pm-env",
+				wantArgs: "workspaces focus --production",
+			},
+			{
+				name:     "yarn berry v4 via --version",
 				pm:       "yarn",
 				lockfile: "yarn.lock",
 				script:   "if [ \"$1\" = --version ]; then echo 4.5.0; exit 0; fi\nmkdir -p node_modules && printf '%s\n' \"$*\" > .pm-args && printf '%s|%s|%s' \"$YARN_NODE_LINKER\" \"$YARN_ENABLE_IMMUTABLE_INSTALLS\" \"$YARN_ENABLE_SCRIPTS\" > .pm-env",
@@ -291,10 +305,14 @@ func TestFaults_NodeDependencies(t *testing.T) {
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				fakeTool(t, tc.pm, tc.script)
-				dir := project(t, map[string]string{
+				files := map[string]string{
 					"package.json": pkgJSON,
 					tc.lockfile:    "lock",
-				})
+				}
+				if tc.name == "yarn berry v3 with workspace-tools plugin" {
+					files[".yarnrc.yml"] = "plugins:\n  - path: .yarn/plugins/@yarnpkg/plugin-workspace-tools.cjs\n"
+				}
+				dir := project(t, files)
 				res, err := (&NodeDriver{}).Build(context.Background(), dir, direct(&bytes.Buffer{}))
 				require.NoError(t, err)
 				assert.Equal(t, dir, res.SourceDir)
@@ -307,13 +325,24 @@ func TestFaults_NodeDependencies(t *testing.T) {
 					require.NoError(t, err)
 					assert.Equal(t, "false", string(gotEnv))
 				}
-				if tc.name == "yarn berry via --version" {
+				if tc.name == "yarn berry v3 without workspace-tools plugin" {
+					gotEnv, err := os.ReadFile(filepath.Join(dir, ".pm-env"))
+					require.NoError(t, err)
+					assert.Equal(t, "node-modules|true|false|production", string(gotEnv))
+				}
+				if tc.name == "yarn berry v4 via --version" || tc.name == "yarn berry v3 with workspace-tools plugin" {
 					gotEnv, err := os.ReadFile(filepath.Join(dir, ".pm-env"))
 					require.NoError(t, err)
 					assert.Equal(t, "node-modules|true|false", string(gotEnv))
 				}
 			})
 		}
+	})
+	t.Run("yarn --version failure returns error", func(t *testing.T) {
+		fakeTool(t, "yarn", "echo broken >&2; exit 1")
+		dir := project(t, map[string]string{"package.json": pkgJSON, "yarn.lock": "lock"})
+		_, err := (&NodeDriver{}).Build(context.Background(), dir, direct(&bytes.Buffer{}))
+		require.ErrorContains(t, err, "detect yarn version")
 	})
 	t.Run("queryRustcToolchainInfo runs in project dir", func(t *testing.T) {
 		dir := project(t, map[string]string{"rust-toolchain.toml": "[toolchain]\nchannel = \"stable\"\n"})

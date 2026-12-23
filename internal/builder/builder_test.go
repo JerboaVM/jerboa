@@ -577,28 +577,18 @@ func TestNodeInstallCommand(t *testing.T) {
 	t.Run("pnpm hoisted with lockfile and ignore-scripts", func(t *testing.T) {
 		dir := t.TempDir()
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "pnpm-lock.yaml"), []byte(""), 0o644))
-		bin, args, extra := nodeInstallCommand(ctx, dir, "pnpm", false, Sandbox{Off: true})
+		bin, args, extra, err := nodeInstallCommand(ctx, dir, "pnpm", false, Sandbox{Off: true})
+		require.NoError(t, err)
 		require.Equal(t, "pnpm", bin)
 		require.Equal(t, []string{"install", "--prod", "--config.node-linker=hoisted", "--frozen-lockfile", "--ignore-scripts"}, args)
 		require.Contains(t, extra, "pnpm_config_update_notifier=false")
 	})
 
-	t.Run("yarn berry via .yarnrc.yml skips devDependencies", func(t *testing.T) {
-		dir := t.TempDir()
-		require.NoError(t, os.WriteFile(filepath.Join(dir, ".yarnrc.yml"), []byte("nodeLinker: node-modules\n"), 0o644))
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "yarn.lock"), []byte(""), 0o644))
-		bin, args, extra := nodeInstallCommand(ctx, dir, "yarn", false, Sandbox{Off: true})
-		require.Equal(t, "yarn", bin)
-		require.Equal(t, []string{"workspaces", "focus", "--production"}, args)
-		require.Contains(t, extra, "YARN_NODE_LINKER=node-modules")
-		require.Contains(t, extra, "YARN_ENABLE_IMMUTABLE_INSTALLS=true")
-		require.Contains(t, extra, "YARN_ENABLE_SCRIPTS=false")
-	})
-
 	t.Run("bun with install_scripts enabled", func(t *testing.T) {
 		dir := t.TempDir()
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "bun.lock"), []byte(""), 0o644))
-		bin, args, extra := nodeInstallCommand(ctx, dir, "bun", true, Sandbox{Off: true})
+		bin, args, extra, err := nodeInstallCommand(ctx, dir, "bun", true, Sandbox{Off: true})
+		require.NoError(t, err)
 		require.Equal(t, "bun", bin)
 		require.Equal(t, []string{"install", "--production", "--frozen-lockfile"}, args)
 		require.Empty(t, extra)
@@ -674,6 +664,45 @@ func TestRustCrossEnv(t *testing.T) {
 			"CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=" + lldPath,
 			"CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS=-C opt-level=3 -C linker-flavor=ld.lld -C target-feature=+crt-static",
 		}, env)
+	})
+
+	t.Run("rust-lld fallback preserves .cargo/config.toml rustflags", func(t *testing.T) {
+		sysroot := t.TempDir()
+		lldDir := filepath.Join(sysroot, "lib", "rustlib", "aarch64-apple-darwin", "bin")
+		require.NoError(t, os.MkdirAll(lldDir, 0o755))
+		require.NoError(t, os.MkdirAll(filepath.Join(sysroot, "lib", "rustlib", "aarch64-unknown-linux-musl"), 0o755))
+		lldPath := filepath.Join(lldDir, "rust-lld")
+		require.NoError(t, os.WriteFile(lldPath, []byte(""), 0o755))
+
+		dir := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, ".cargo"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, ".cargo", "config.toml"),
+			[]byte("[build]\nrustflags = [\"--cfg\", \"custom_flag\"]\n"), 0o644))
+
+		rustHostGOOS, rustHostGOARCH = "darwin", "arm64"
+		rustcToolchainInfo = func(context.Context, string, Sandbox) (string, string, bool) {
+			return sysroot, "aarch64-apple-darwin", true
+		}
+		builderLookPath = func(string) (string, error) { return "", os.ErrNotExist }
+		t.Setenv("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER", "")
+		t.Setenv("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS", "")
+		t.Setenv("RUSTFLAGS", "")
+		t.Setenv("CARGO_HOME", t.TempDir())
+
+		env, err := rustCrossEnv(context.Background(), dir, Sandbox{Off: true}, Platform{OS: "linux", Arch: "arm64"}, "aarch64-unknown-linux-musl", nil)
+		require.NoError(t, err)
+		require.Equal(t, []string{
+			"CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=" + lldPath,
+			"CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS=--cfg custom_flag -C linker-flavor=ld.lld -C target-feature=+crt-static",
+		}, env)
+
+		// opts.Env RUSTFLAGS takes precedence over .cargo/config.toml.
+		env2, err := rustCrossEnv(context.Background(), dir, Sandbox{Off: true}, Platform{OS: "linux", Arch: "arm64"}, "aarch64-unknown-linux-musl", []string{"RUSTFLAGS=--cfg from_opts"})
+		require.NoError(t, err)
+		require.Equal(t, []string{
+			"CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=" + lldPath,
+			"CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS=--cfg from_opts -C linker-flavor=ld.lld -C target-feature=+crt-static",
+		}, env2)
 	})
 
 	t.Run("respects explicit user linker in .cargo/config.toml", func(t *testing.T) {
