@@ -190,8 +190,8 @@ with tempfile.TemporaryDirectory(prefix='jerboa-install-test-') as tmp:
     packages=[line.split() for line in calls.splitlines() if line.startswith('apt-get ') and ' install ' in line]
     assert packages and not any(name.startswith(('qemu','nftables','iptables')) for p in packages for name in p),packages
     for url in ['/JerboaVM/Spark/releases/download/v0.3.2/spark-x86_64-unknown-linux-musl.tar.gz',
-                '/releases/download/v0.2.1/jerboa-kernel-0.2.1-x86_64.boot',
-                '/releases/download/v0.2.1/burrow-0.2.1-linux-x86_64']:
+                '/releases/download/v0.2.2/jerboa-kernel-0.2.2-x86_64.boot',
+                '/releases/download/v0.2.2/burrow-0.2.2-linux-x86_64']:
         assert url in calls,url
     assert '/cli/v0.51.2/jerboa-linux-amd64.zst' in calls and '/daemon/v0.51.2/jerboad-linux-amd64.zst' in calls
     assert not any(line.split()[-3].endswith('-linux-amd64') for line in calls.splitlines() if line.startswith('curl'))

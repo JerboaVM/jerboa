@@ -11,7 +11,7 @@ The native macOS port is a **development preview**. The CLI, daemon, Desktop and
 
 The port covers the VM, image, volume, shared-network, DNS, health-check, restart, Compose, snapshot and observability workflows. Linux-specific mechanisms have explicit native alternatives below; scheduler priority and a sampled memory watchdog are **not equivalent to cgroup isolation**.
 
-Guests run the Rust kernel that `rust-kernel.lock` pins (0.2.1) on the Spark that `spark.lock` pins (0.2.1). `scripts/rust-kernel.sh DIR` fetches the kernel and `burrow`, and `scripts/spark.sh DIR` fetches Spark's release binary; each refuses a file whose SHA-256 is not the pinned one.
+Guests run the Rust kernel that `rust-kernel.lock` pins (0.2.2) on the Spark that `spark.lock` pins (0.2.1). `scripts/rust-kernel.sh DIR` fetches the kernel and `burrow`, and `scripts/spark.sh DIR` fetches Spark's release binary; each refuses a file whose SHA-256 is not the pinned one.
 
 ## Build
 

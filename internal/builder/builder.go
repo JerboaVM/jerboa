@@ -228,49 +228,55 @@ func (n *NodeDriver) Build(ctx context.Context, dir string, opts Options) (Build
 		return BuildResult{}, fmt.Errorf("build dependencies: %w", err)
 	}
 
-	nodeHash := sha256.New()
-	_, _ = nodeHash.Write([]byte(nodeVersion + "\n" + runtime.GOOS + "/" + runtime.GOARCH + "\n" + strconv.FormatBool(opts.InstallScripts)))
-	for _, name := range []string{"package.json", "package-lock.json", "npm-shrinkwrap.json", ".npmrc"} {
-		data, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil && !os.IsNotExist(err) {
-			return BuildResult{}, fmt.Errorf("build dependencies: %w", err)
-		}
-		_, _ = nodeHash.Write([]byte(name))
-		_, _ = nodeHash.Write(data)
+	_, pkgJSONErr := os.Stat(filepath.Join(dir, "package.json"))
+	if pkgJSONErr != nil && !os.IsNotExist(pkgJSONErr) {
+		return BuildResult{}, fmt.Errorf("build dependencies: %w", pkgJSONErr)
 	}
-	stampPath := filepath.Join(dir, "node_modules", ".jerboa-deps-stamp")
-	stamp := hex.EncodeToString(nodeHash.Sum(nil))
-	if readStamp(stampPath) != stamp {
-		// npm ci is faster and reproducible when a lockfile exists; --omit=dev
-		// replaces the deprecated --production. --no-audit/--no-fund skip
-		// network round-trips that only produce advisory output.
-		sub := "install"
-		if _, err := os.Stat(filepath.Join(dir, "package-lock.json")); err == nil {
-			sub = "ci"
+	if pkgJSONErr == nil {
+		nodeHash := sha256.New()
+		_, _ = nodeHash.Write([]byte(nodeVersion + "\n" + runtime.GOOS + "/" + runtime.GOARCH + "\n" + strconv.FormatBool(opts.InstallScripts)))
+		for _, name := range []string{"package.json", "package-lock.json", "npm-shrinkwrap.json", ".npmrc"} {
+			data, err := os.ReadFile(filepath.Join(dir, name))
+			if err != nil && !os.IsNotExist(err) {
+				return BuildResult{}, fmt.Errorf("build dependencies: %w", err)
+			}
+			_, _ = nodeHash.Write([]byte(name))
+			_, _ = nodeHash.Write(data)
 		}
-		args := []string{sub, "--omit=dev", "--no-audit", "--no-fund"}
-		if !opts.InstallScripts {
-			// Dependencies' install scripts run arbitrary code on the build
-			// machine; [build] install_scripts = true opts back in.
-			args = append(args, "--ignore-scripts")
-		}
-		installCmd, done, err := opts.Sandbox.Command(ctx, Step{Dir: dir, Network: true}, "npm", args...)
-		if err != nil {
-			return BuildResult{}, fmt.Errorf("node driver: %w", err)
-		}
-		w := opts.buildOutput()
-		installCmd.Stdout = w
-		installCmd.Stderr = w
-		err = installCmd.Run()
-		done()
-		if err != nil {
-			return BuildResult{}, fmt.Errorf("node driver: npm install: %w", err)
-		}
-		if err := os.MkdirAll(filepath.Dir(stampPath), 0o755); err != nil {
-			return BuildResult{}, fmt.Errorf("build dependencies: %w", err)
-		}
-		if err := writeStamp(stampPath, stamp); err != nil {
-			return BuildResult{}, fmt.Errorf("build dependencies: %w", err)
+		stampPath := filepath.Join(dir, "node_modules", ".jerboa-deps-stamp")
+		stamp := hex.EncodeToString(nodeHash.Sum(nil))
+		if readStamp(stampPath) != stamp {
+			// npm ci is faster and reproducible when a lockfile exists; --omit=dev
+			// replaces the deprecated --production. --no-audit/--no-fund skip
+			// network round-trips that only produce advisory output.
+			sub := "install"
+			if _, err := os.Stat(filepath.Join(dir, "package-lock.json")); err == nil {
+				sub = "ci"
+			}
+			args := []string{sub, "--omit=dev", "--no-audit", "--no-fund"}
+			if !opts.InstallScripts {
+				// Dependencies' install scripts run arbitrary code on the build
+				// machine; [build] install_scripts = true opts back in.
+				args = append(args, "--ignore-scripts")
+			}
+			installCmd, done, err := opts.Sandbox.Command(ctx, Step{Dir: dir, Network: true}, "npm", args...)
+			if err != nil {
+				return BuildResult{}, fmt.Errorf("node driver: %w", err)
+			}
+			w := opts.buildOutput()
+			installCmd.Stdout = w
+			installCmd.Stderr = w
+			err = installCmd.Run()
+			done()
+			if err != nil {
+				return BuildResult{}, fmt.Errorf("node driver: npm install: %w", err)
+			}
+			if err := os.MkdirAll(filepath.Dir(stampPath), 0o755); err != nil {
+				return BuildResult{}, fmt.Errorf("build dependencies: %w", err)
+			}
+			if err := writeStamp(stampPath, stamp); err != nil {
+				return BuildResult{}, fmt.Errorf("build dependencies: %w", err)
+			}
 		}
 	}
 

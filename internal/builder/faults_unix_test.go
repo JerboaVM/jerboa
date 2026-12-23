@@ -243,6 +243,14 @@ func TestFaults_NodeDependencies(t *testing.T) {
 		require.ErrorContains(t, err, "node driver")
 		assert.Contains(t, err.Error(), "executable file not found")
 	})
+	t.Run("no package.json skips npm", func(t *testing.T) {
+		noTools(t)
+		dir := project(t, map[string]string{"index.js": "console.log('hi')\n"})
+		res, err := (&NodeDriver{}).Build(context.Background(), dir, direct(&bytes.Buffer{}))
+		require.NoError(t, err)
+		assert.Equal(t, dir, res.SourceDir)
+		assert.Equal(t, "index.js", res.Entrypoint)
+	})
 	t.Run("npm fails and the next build tries again", func(t *testing.T) {
 		tool := fakeTool(t, "npm", "echo 'npm ERR! code E404' >&2\nexit 1")
 		dir := project(t, map[string]string{"package.json": pkgJSON})

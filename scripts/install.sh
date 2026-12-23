@@ -47,10 +47,10 @@ LIBEXEC=/usr/local/libexec/jerboa
 # keeps these lines equal to the lock files.
 SPARK_URL=https://github.com/JerboaVM/Spark/releases/download/v0.3.2/spark-x86_64-unknown-linux-musl.tar.gz
 SPARK_SHA256=26fbf3218a837aa2b8bd51fb93cd6cb49afc1b2485b07459d72489147b32fa5a
-KERNEL_URL=https://github.com/JerboaVM/jerboa-kernel/releases/download/v0.2.1/jerboa-kernel-0.2.1-x86_64.boot
-KERNEL_SHA256=ecea80e55097ef70c07bca6e3f8a651315db899e7e652c217365ea60cb06fcac
-BURROW_URL=https://github.com/JerboaVM/jerboa-kernel/releases/download/v0.2.1/burrow-0.2.1-linux-x86_64
-BURROW_SHA256=2978e1a86d6069a37f78a6d4e817ac43cb4fdc21ba5866f277fada2e962da144
+KERNEL_URL=https://github.com/JerboaVM/jerboa-kernel/releases/download/v0.2.2/jerboa-kernel-0.2.2-x86_64.boot
+KERNEL_SHA256=9693896d60d480503c6656baa9926e660813e73b93cdeba0aac82fd1933a0b93
+BURROW_URL=https://github.com/JerboaVM/jerboa-kernel/releases/download/v0.2.2/burrow-0.2.2-linux-x86_64
+BURROW_SHA256=72fb2f36b8c0a4258412e2e54e3f66101eb56a96e2ba48d5e4e16551390a33a6
 # jerboa's license and notice and the license texts of the Go modules linked
 # into jerboa and jerboad, published beside each release since 2026-12 and
 # checked against its signed inventory.
