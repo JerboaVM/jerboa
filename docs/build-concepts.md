@@ -164,7 +164,7 @@ force it with `--lang` / `[build] lang`:
 | `go` | `go.mod` | `go build` with `CGO_ENABLED=0`, `GOOS=linux`, `-trimpath`, stripped symbols → static ELF |
 | `rust` | `Cargo.toml` | `cargo build --release --target <arch>-unknown-linux-musl` (`x86_64` or `aarch64`, the host's architecture) → static ELF (install the target once, e.g. `rustup target add x86_64-unknown-linux-musl`) |
 | `node` | `package.json` | Install production dependencies when manifests, lockfiles, runtime or platform change, or `node_modules/` is absent; builds on top of `jerboa/node:<ver>` (from `engines.node`, default `22`, or your `from` base image) and ships your sources and `node_modules` (without its `.bin` launchers). Symlinks to files inside the project are packaged with their target's content |
-| `python` | `pyproject.toml` or `requirements.txt` | `pip install` into `packages/` as **Linux wheels** (`manylinux` for x86_64 or aarch64, whatever your host OS is); builds on top of `jerboa/python:<ver>` (from `requires-python`, default `3.12`, or your `from` base image) and sets `PYTHONPATH=/packages` |
+| `python` | `pyproject.toml` or `requirements.txt` | `pip install` (resolved from `pip`, `pip3`, `python3 -m pip`, or `python -m pip`) into `packages/` as **Linux wheels** (`manylinux` for x86_64 or aarch64, whatever your host OS is); builds on top of `jerboa/python:<ver>` (from `requires-python`, default `3.12`, or your `from` base image) and sets `PYTHONPATH=/packages` |
 | `raw` | never auto-detected | no compilation; packages files copied with `[[copy]]` (or `[build] include`), optionally layered on top of a `from` base image |
 
 For interpreted languages the *program* is the runtime binary from the base

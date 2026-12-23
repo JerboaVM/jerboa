@@ -215,14 +215,17 @@ check is wrong, `--no-preflight` skips it.
 
 ### `pip install` fails or wheels are missing (python builds)
 
-Python builds install dependencies as **manylinux wheels** for the image's
-architecture (`x86_64` or `aarch64`), regardless of your host OS (the guest is
-Linux even when you build from Windows or macOS).
+Python builds resolve `pip` in order — `pip`, `pip3`, `python3 -m pip`, then
+`python -m pip` (failing with `no pip found in PATH` if none is available) —
+and install dependencies as **manylinux wheels** for the image's architecture
+(`x86_64` or `aarch64`), regardless of your host OS (the guest is Linux even
+when you build from Windows or macOS).
 Packages that only ship source distributions (no manylinux wheel) cannot be
 compiled for the guest.
 
-**Fix**: pin a version of the dependency that publishes manylinux wheels, or
-vendor a pure-Python alternative. Delete `packages/` (or
+**Fix**: install `pip` (or `python3-pip`) if `no pip found in PATH` is
+reported; for missing wheels, pin a version of the dependency that publishes
+manylinux wheels, or vendor a pure-Python alternative. Delete `packages/` (or
 `packages/.jerboa-deps-stamp`) to force a clean dependency reinstall.
 
 ### `can't find crate` / linker errors mentioning `musl` (rust builds)
