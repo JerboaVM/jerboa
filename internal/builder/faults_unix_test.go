@@ -274,13 +274,6 @@ func TestFaults_NodeDependencies(t *testing.T) {
 				wantArgs: "install --production --frozen-lockfile --ignore-scripts",
 			},
 			{
-				name:     "yarn berry v3 without workspace-tools plugin",
-				pm:       "yarn",
-				lockfile: "yarn.lock",
-				script:   "if [ \"$1\" = --version ]; then echo 3.6.4; exit 0; fi\nmkdir -p node_modules && printf '%s\n' \"$*\" > .pm-args && printf '%s|%s|%s|%s' \"$YARN_NODE_LINKER\" \"$YARN_ENABLE_IMMUTABLE_INSTALLS\" \"$YARN_ENABLE_SCRIPTS\" \"$NODE_ENV\" > .pm-env",
-				wantArgs: "install",
-			},
-			{
 				name:     "yarn berry v3 with workspace-tools plugin",
 				pm:       "yarn",
 				lockfile: "yarn.lock",
@@ -325,11 +318,6 @@ func TestFaults_NodeDependencies(t *testing.T) {
 					require.NoError(t, err)
 					assert.Equal(t, "false", string(gotEnv))
 				}
-				if tc.name == "yarn berry v3 without workspace-tools plugin" {
-					gotEnv, err := os.ReadFile(filepath.Join(dir, ".pm-env"))
-					require.NoError(t, err)
-					assert.Equal(t, "node-modules|true|false|production", string(gotEnv))
-				}
 				if tc.name == "yarn berry v4 via --version" || tc.name == "yarn berry v3 with workspace-tools plugin" {
 					gotEnv, err := os.ReadFile(filepath.Join(dir, ".pm-env"))
 					require.NoError(t, err)
@@ -337,6 +325,12 @@ func TestFaults_NodeDependencies(t *testing.T) {
 				}
 			})
 		}
+	})
+	t.Run("yarn v3 without workspace-tools fails clearly", func(t *testing.T) {
+		fakeTool(t, "yarn", "if [ \"$1\" = --version ]; then echo 3.6.4; exit 0; fi\nexit 0")
+		dir := project(t, map[string]string{"package.json": pkgJSON, "yarn.lock": "lock"})
+		_, err := (&NodeDriver{}).Build(context.Background(), dir, direct(&bytes.Buffer{}))
+		require.ErrorContains(t, err, "yarn plugin import workspace-tools")
 	})
 	t.Run("yarn --version failure returns error", func(t *testing.T) {
 		fakeTool(t, "yarn", "echo broken >&2; exit 1")

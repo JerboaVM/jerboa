@@ -347,12 +347,13 @@ func nodeInstallCommand(ctx context.Context, dir, pm string, installScripts bool
 				extra = append(extra, "YARN_ENABLE_SCRIPTS=false")
 			}
 			// `yarn workspaces focus --production` is built in from Yarn 4
-			// and provided by the workspace-tools plugin in Yarn 2/3.
+			// and provided by the workspace-tools plugin in Yarn 2/3. Plain
+			// `yarn install` in Berry installs devDependencies too, so fail
+			// with an actionable message rather than shipping them in the image.
 			if major >= 4 || yarnHasWorkspaceTools(dir) {
 				return "yarn", []string{"workspaces", "focus", "--production"}, extra, nil
 			}
-			extra = append(extra, "NODE_ENV=production")
-			return "yarn", []string{"install"}, extra, nil
+			return "", nil, nil, fmt.Errorf("yarn v%d requires the workspace-tools plugin to install production-only dependencies (run 'yarn plugin import workspace-tools' or upgrade to Yarn 4)", major)
 		}
 		args := []string{"install", "--production"}
 		if fileExists(filepath.Join(dir, "yarn.lock")) {
