@@ -371,7 +371,7 @@ func TestImageBuild_Disabled(t *testing.T) {
 func TestVolumeSeed_RoundTrip(t *testing.T) {
 	volStore, err := volume.NewStore(t.TempDir())
 	require.NoError(t, err)
-	vol, err := volStore.Create("pgdata", 128)
+	vol, err := volStore.Create("pgdata", volume.MinSizeBytes)
 	require.NoError(t, err)
 	client := startSeedServer(t, volStore)
 
@@ -397,7 +397,7 @@ func TestVolumeSeed_RoundTrip(t *testing.T) {
 func TestVolumeSeed_RejectsMismatchedDiskPath(t *testing.T) {
 	volStore, err := volume.NewStore(t.TempDir())
 	require.NoError(t, err)
-	vol, err := volStore.Create("pgdata", 128)
+	vol, err := volStore.Create("pgdata", volume.MinSizeBytes)
 	require.NoError(t, err)
 	client := startSeedServer(t, volStore)
 
