@@ -19,7 +19,7 @@ func TestAuditVolumeRemoveRejectsReferencedDisk(t *testing.T) {
 	s, mgr, _ := newBugServer(t)
 	store, err := volume.NewStore(t.TempDir())
 	require.NoError(t, err)
-	vol, err := store.Create("data", 4096)
+	vol, err := store.Create("data", 4<<20)
 	require.NoError(t, err)
 	s.volStore = store
 	v, err := mgr.Create(context.Background(), vm.Config{ImagePath: "test.img", Memory: "256M", Volumes: []vm.VolumeMount{{DiskPath: vol.DiskPath}}})
@@ -45,7 +45,7 @@ func TestVolumeRemoveStaysInStore(t *testing.T) {
 	s.volStore = store
 	other, err := volume.NewStore(t.TempDir())
 	require.NoError(t, err)
-	vol, err := other.Create("data", 4096)
+	vol, err := other.Create("data", 4<<20)
 	require.NoError(t, err)
 	raw, err := json.Marshal(api.VolumeRemoveParams{Name: "data", DiskPath: vol.DiskPath})
 	require.NoError(t, err)
@@ -60,7 +60,7 @@ func TestVolumeRemoveWithoutDisk(t *testing.T) {
 	s, mgr, _ := newBugServer(t)
 	store, err := volume.NewStore(t.TempDir())
 	require.NoError(t, err)
-	vol, err := store.Create("data", 4096)
+	vol, err := store.Create("data", 4<<20)
 	require.NoError(t, err)
 	s.volStore = store
 	v, err := mgr.Create(context.Background(), vm.Config{ImagePath: "test.img", Memory: "256M", Volumes: []vm.VolumeMount{{DiskPath: vol.DiskPath}}})

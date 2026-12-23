@@ -496,7 +496,7 @@ func TestVolume_CreateAndList(t *testing.T) {
 	_, socketPath := startDaemon(t)
 	storePath := t.TempDir()
 
-	out := execRoot(t, socketPath, storePath, "volume", "create", "--size", "1M", "myvol")
+	out := execRoot(t, socketPath, storePath, "volume", "create", "--size", "4M", "myvol")
 	require.Contains(t, out, "myvol")
 
 	out = execRoot(t, socketPath, storePath, "volume", "ls")
@@ -507,7 +507,7 @@ func TestVolume_Inspect(t *testing.T) {
 	_, socketPath := startDaemon(t)
 	storePath := t.TempDir()
 
-	execRoot(t, socketPath, storePath, "volume", "create", "--size", "1M", "inspect-vol")
+	execRoot(t, socketPath, storePath, "volume", "create", "--size", "4M", "inspect-vol")
 	out := execRoot(t, socketPath, storePath, "volume", "inspect", "inspect-vol")
 	require.Contains(t, out, "inspect-vol")
 }
@@ -516,7 +516,7 @@ func TestVolume_Remove(t *testing.T) {
 	_, socketPath := startDaemon(t)
 	storePath := t.TempDir()
 
-	execRoot(t, socketPath, storePath, "volume", "create", "--size", "1M", "todel")
+	execRoot(t, socketPath, storePath, "volume", "create", "--size", "4M", "todel")
 	execRoot(t, socketPath, storePath, "volume", "rm", "todel")
 
 	out := execRoot(t, socketPath, storePath, "volume", "ls")

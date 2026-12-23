@@ -57,6 +57,7 @@ func newBuildCmd(endpoint *string, verbose *bool) *cobra.Command {
 		pkgs        []string
 		pkgSource   string
 		lang        string
+		pkgManager  string
 		platform    string
 		entrypoint  string
 		configFile  string
@@ -103,6 +104,14 @@ project markers (go.mod, package.json, etc.).`,
 				if _, err := builder.ParseLang(lang); err != nil {
 					return fmt.Errorf("build: --lang: %w", err)
 				}
+			}
+			if pkgManager != "" {
+				if _, err := builder.ParseNodePackageManager(pkgManager); err != nil {
+					return fmt.Errorf("build: --package-manager: %w", err)
+				}
+			}
+			if cmd.Flags().Changed("port") && (port < 1 || port > 65535) {
+				return fmt.Errorf("build: --port must be between 1 and 65535, got %d", port)
 			}
 
 			srcPath := absPath(args[0])
@@ -275,7 +284,7 @@ project markers (go.mod, package.json, etc.).`,
 					var cleanupKept func()
 					var stageEntrypoint string
 					var stageEnv map[string]string
-					binaryPath, programPath, stageEntrypoint, stageEnv, pkgFiles, cleanupBinary, cleanupKept, err = buildStages(cmd, cfg, sandbox, srcPath, pkgFiles, platform, fromRef, infoW, subW)
+					binaryPath, programPath, stageEntrypoint, stageEnv, pkgFiles, cleanupBinary, cleanupKept, err = buildStages(cmd, cfg, sandbox, srcPath, pkgFiles, platform, fromRef, pkgManager, infoW, subW)
 					if cleanupKept != nil {
 						defer cleanupKept()
 					}
@@ -303,7 +312,7 @@ project markers (go.mod, package.json, etc.).`,
 					var buildEntrypoint string
 					var driverEnv map[string]string
 					var cleanupBinary bool
-					binaryPath, programPath, buildEntrypoint, programArgs, driverEnv, cleanupBinary, err = buildSingle(cmd, srcPath, cfg, sandbox, lang, platform, fromRef, &pkgFiles, infoW, subW)
+					binaryPath, programPath, buildEntrypoint, programArgs, driverEnv, cleanupBinary, err = buildSingle(cmd, srcPath, cfg, sandbox, lang, pkgManager, platform, fromRef, &pkgFiles, infoW, subW)
 					builtBinary = cleanupBinary
 					if cleanupBinary && binaryPath != "" {
 						defer func() { _ = os.Remove(binaryPath) }()
@@ -340,6 +349,7 @@ project markers (go.mod, package.json, etc.).`,
 
 			var diskSize string
 			var runPorts []string
+			portsOverride := false
 			templates := cfg.ImageSpec()
 			var programCfg builder.ProgramConfig
 			if cfg != nil {
@@ -361,6 +371,13 @@ project markers (go.mod, package.json, etc.).`,
 
 				// [run] ports: default publish maps recorded in the manifest.
 				runPorts = cfg.Run.Ports
+				portsOverride = cfg.PortsDefined
+			}
+			// CLI --port overrides [run] ports from unikernel.toml and any
+			// inherited base-image ports, matching --memory and --cpus.
+			if cmd.Flags().Changed("port") {
+				runPorts = []string{fmt.Sprintf("%d:%d", port, port)}
+				portsOverride = true
 			}
 
 			// Build-context precedence: the project's own files shadow package
@@ -511,7 +528,7 @@ project markers (go.mod, package.json, etc.).`,
 				Templates:     templates,
 				Port:          port,
 				Ports:         runPorts,
-				PortsOverride: cfg != nil && cfg.PortsDefined,
+				PortsOverride: portsOverride,
 				DiskSize:      diskSize,
 				Kernel:        image.KernelJerboa,
 				Created:       sourceDateEpoch(),
@@ -565,11 +582,12 @@ project markers (go.mod, package.json, etc.).`,
 	_ = cmd.Flags().MarkHidden("pkg")
 	_ = cmd.Flags().MarkHidden("pkg-source")
 	cmd.Flags().StringVar(&lang, "lang", "", "build from source directory with language driver (go, node, python, rust, raw)")
+	cmd.Flags().StringVar(&pkgManager, "package-manager", "", "Node.js package manager (npm, pnpm, yarn, bun; overrides [build] package_manager)")
 	cmd.Flags().StringVar(&platform, "platform", "", "target platform for cross-compilation (e.g. linux/amd64, linux/arm64)")
 	cmd.Flags().StringVar(&sizeReportF, "size-report", "", "print what the image contains, grouped by program, npm module, Python distribution and top-level path: text or json")
 	cmd.Flags().Lookup("size-report").NoOptDefVal = "text"
 	cmd.Flags().StringVar(&sbomOut, "sbom", "", "also write the image's CycloneDX SBOM to this file (it is always stored with the image: see jerboa images sbom)")
-	cmd.Flags().IntVar(&port, "port", 0, "declared service port; enables network in the image manifest (required for HTTP servers)")
+	cmd.Flags().IntVar(&port, "port", 0, "default service port to publish (PORT:PORT; overrides [run] ports)")
 	cmd.Flags().StringVarP(&configFile, "file", "f", "", "path to the unikernel.toml to use (default: <path>/unikernel.toml)")
 	cmd.Flags().BoolVar(&noPreflight, "no-preflight", false, "skip optional CLI preflight diagnostics (ELF/platform and final guest validation remain mandatory)")
 	cmd.Flags().BoolVar(&smoke, "smoke", false, "boot the image once after building to verify it starts (stops and removes the test VM afterwards)")
@@ -623,7 +641,7 @@ func runBuildCommand(ctx context.Context, sb builder.Sandbox, network bool, dir,
 // cleanupBinary is true only when binaryPath is a temporary build artifact the
 // caller owns and must delete; it is false when binaryPath points into the
 // package store (raw/interpreted runtimes), which must never be removed.
-func buildSingle(cmd *cobra.Command, srcPath string, cfg *builder.Config, sandbox builder.Sandbox, langFlag string, platformFlag string, fromRef string, pkgFiles *[]pkg.File, infoW io.Writer, subW io.Writer) (string, string, string, []string, map[string]string, bool, error) {
+func buildSingle(cmd *cobra.Command, srcPath string, cfg *builder.Config, sandbox builder.Sandbox, langFlag string, pkgManagerFlag string, platformFlag string, fromRef string, pkgFiles *[]pkg.File, infoW io.Writer, subW io.Writer) (string, string, string, []string, map[string]string, bool, error) {
 	var langHint builder.Lang
 	var err error
 	switch {
@@ -667,8 +685,12 @@ func buildSingle(cmd *cobra.Command, srcPath string, cfg *builder.Config, sandbo
 	var buildRun []string
 	var includePatterns []string
 	var installScripts bool
+	packageManager := pkgManagerFlag
 	if cfg != nil {
 		installScripts = cfg.Build.InstallScripts
+		if packageManager == "" {
+			packageManager = cfg.Build.PackageManager
+		}
 		cfgEntrypoint = cfg.Build.Entrypoint
 		buildArgs = cfg.Build.Args
 		buildRun = cfg.Build.Run
@@ -709,6 +731,7 @@ func buildSingle(cmd *cobra.Command, srcPath string, cfg *builder.Config, sandbo
 		Platform:       buildPlatform,
 		Output:         subW,
 		InstallScripts: installScripts,
+		PackageManager: packageManager,
 		Sandbox:        sandbox,
 	})
 	if err != nil {
@@ -952,7 +975,7 @@ func describeBuildSandbox(cfg *builder.Config, sandbox builder.Sandbox) string {
 // final stage and empty for a compiled one, and cleanupKept removes the
 // private copies of stage outputs that pkgFiles may refer to, once the image
 // is assembled.
-func buildStages(cmd *cobra.Command, cfg *builder.Config, sandbox builder.Sandbox, srcPath string, pkgFiles []pkg.File, platformFlag, fromRef string, infoW io.Writer, subW io.Writer) (_ string, _ string, _ string, _ map[string]string, _ []pkg.File, _ bool, _ func(), err error) {
+func buildStages(cmd *cobra.Command, cfg *builder.Config, sandbox builder.Sandbox, srcPath string, pkgFiles []pkg.File, platformFlag, fromRef, pkgManagerFlag string, infoW io.Writer, subW io.Writer) (_ string, _ string, _ string, _ map[string]string, _ []pkg.File, _ bool, _ func(), err error) {
 	stageOutputs := make(map[string]*stageResult)
 
 	// The stages whose output a later stage copies from, and the private
@@ -1040,6 +1063,10 @@ func buildStages(cmd *cobra.Command, cfg *builder.Config, sandbox builder.Sandbo
 			driverPkgPaths = append(driverPkgPaths, pf.HostPath)
 		}
 
+		stagePkgManager := pkgManagerFlag
+		if stagePkgManager == "" {
+			stagePkgManager = cfg.Build.PackageManager
+		}
 		result, err := driver.Build(cmd.Context(), srcPath, builder.Options{
 			Entrypoint:     stage.Entrypoint,
 			BuildArgs:      stage.Args,
@@ -1047,6 +1074,7 @@ func buildStages(cmd *cobra.Command, cfg *builder.Config, sandbox builder.Sandbo
 			Platform:       buildPlatform,
 			Output:         subW,
 			InstallScripts: cfg.Build.InstallScripts,
+			PackageManager: stagePkgManager,
 			Sandbox:        sandbox,
 		})
 		if err != nil {

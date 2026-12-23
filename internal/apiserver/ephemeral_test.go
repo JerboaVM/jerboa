@@ -37,9 +37,9 @@ func volumeExists(t *testing.T, e *faultEnv, name string) bool {
 // volume never does.
 func TestEphemeralVolumes_GoWithTheirVM(t *testing.T) {
 	e := ephemeralEnv(t)
-	_, err := e.vols.CreateEphemeral("copy-1", 1<<20)
+	_, err := e.vols.CreateEphemeral("copy-1", 4<<20)
 	require.NoError(t, err)
-	_, err = e.vols.Create("data", 1<<20)
+	_, err = e.vols.Create("data", 4<<20)
 	require.NoError(t, err)
 
 	mounts := []api.VolumeMountSpec{{Name: "copy-1", GuestPath: "/srv"}, {Name: "data", GuestPath: "/data"}}
@@ -63,11 +63,11 @@ func TestEphemeralVolumes_GoWithTheirVM(t *testing.T) {
 // starts; one a VM mounts stays.
 func TestEphemeralVolumes_SweptWhenUnmounted(t *testing.T) {
 	e := ephemeralEnv(t)
-	_, err := e.vols.CreateEphemeral("copy-stray", 1<<20)
+	_, err := e.vols.CreateEphemeral("copy-stray", 4<<20)
 	require.NoError(t, err)
-	_, err = e.vols.CreateEphemeral("copy-used", 1<<20)
+	_, err = e.vols.CreateEphemeral("copy-used", 4<<20)
 	require.NoError(t, err)
-	_, err = e.vols.Create("data", 1<<20)
+	_, err = e.vols.Create("data", 4<<20)
 	require.NoError(t, err)
 	_, rpcErr := e.run(api.RunParams{Volumes: []api.VolumeMountSpec{{Name: "copy-used", GuestPath: "/srv"}}})
 	require.Nil(t, rpcErr)

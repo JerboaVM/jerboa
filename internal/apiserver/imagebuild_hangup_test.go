@@ -85,7 +85,7 @@ func TestImageBuild_ClientHangupEndsBurrow(t *testing.T) {
 func TestVolumeSeed_ClientHangupEndsBurrow(t *testing.T) {
 	volStore, err := volume.NewStore(t.TempDir())
 	require.NoError(t, err)
-	vol, err := volStore.Create("pgdata", 128)
+	vol, err := volStore.Create("pgdata", 4<<20)
 	require.NoError(t, err)
 	pidFile := filepath.Join(t.TempDir(), "burrow.pid")
 	client := startSeedServerWith(t, volStore, stuckBurrow(pidFile))

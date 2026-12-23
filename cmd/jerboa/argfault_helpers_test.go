@@ -201,7 +201,7 @@ func afLegacyVolume(t *testing.T, root, name string) string {
 	t.Helper()
 	store, err := volume.NewStore(root)
 	require.NoError(t, err)
-	v, err := store.Create(name, 1<<20)
+	v, err := store.Create(name, volume.MinSizeBytes)
 	require.NoError(t, err)
 	return v.DiskPath
 }

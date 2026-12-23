@@ -390,6 +390,9 @@ files a program reads (configuration, routes, a site):
 			if sizeBytes <= 0 {
 				return fmt.Errorf("volume create: --size must be greater than 0, got %q", size)
 			}
+			if err := volume.ValidateSize(sizeBytes); err != nil {
+				return fmt.Errorf("volume create: --size: %w", err)
+			}
 			// The directory is checked before the volume is made: a typo
 			// must not leave an empty volume that the retry collides with.
 			var dirFiles []pkg.File
@@ -427,7 +430,7 @@ files a program reads (configuration, routes, a site):
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&size, "size", "1G", "volume size (e.g. 512M, 1G, 2G)")
+	cmd.Flags().StringVar(&size, "size", "1G", "volume size, at least 4M and a multiple of 4096 bytes (e.g. 512M, 1G, 2G)")
 	cmd.Flags().StringVar(&seedImage, "seed-image", "", "seed the new volume with data from this image (local or registry reference)")
 	cmd.Flags().BoolVar(&verify, "verify", false, "require a valid signature when pulling --seed-image")
 	cmd.Flags().StringVar(&identity, "identity", "", "require a signature from this publisher identity when pulling --seed-image")

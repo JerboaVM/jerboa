@@ -153,7 +153,7 @@ func TestInterruptedStageIsRemovedOnStart(t *testing.T) {
 	root := t.TempDir()
 	s, err := NewStore(root)
 	require.NoError(t, err)
-	v, err := s.Create("data", 1<<20)
+	v, err := s.Create("data", MinSizeBytes)
 	require.NoError(t, err)
 	before, err := os.ReadFile(v.DiskPath)
 	require.NoError(t, err)

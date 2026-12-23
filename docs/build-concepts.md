@@ -665,7 +665,8 @@ disk_size = "1G"         # minimum file system and boot disk size (free space fo
 include = ["server.js", "lib", "node_modules"]  # optional allowlist of project paths
                          # (node/python/raw); `jerboa build --size-report` shows what is left
 dirs = ["/data"]         # empty directories to create (scratch paths)
-install_scripts = false  # let npm run dependencies' install scripts (off by default)
+install_scripts = false  # let the Node package manager run dependencies' install scripts (off by default)
+package_manager = ""     # npm | pnpm | yarn | bun (auto-detected from package.json, lockfiles or PATH when omitted)
 sandbox = true           # confine build steps on the build machine (default true;
                          # false needs `jerboa build --allow-unsandboxed`)
 network = false          # let `run` commands reach the network (off by default;

@@ -15,7 +15,7 @@ func TestStore_Create_rejects_traversal(t *testing.T) {
 	require.NoError(t, err)
 
 	sentinel := filepath.Join(root, "escape")
-	_, err = store.Create("../escape", 1<<20)
+	_, err = store.Create("../escape", MinSizeBytes)
 	require.Error(t, err)
 	_, statErr := os.Stat(sentinel)
 	require.True(t, os.IsNotExist(statErr), "traversal name created a file outside the store")
@@ -31,10 +31,10 @@ func TestStore_CreateAndGet(t *testing.T) {
 	store, err := NewStore(dir)
 	require.NoError(t, err)
 
-	v, err := store.Create("data", 1<<20) // 1 MiB
+	v, err := store.Create("data", MinSizeBytes)
 	require.NoError(t, err)
 	require.Equal(t, "data", v.ID)
-	require.Equal(t, int64(1<<20), v.SizeBytes)
+	require.Equal(t, int64(MinSizeBytes), v.SizeBytes)
 	require.FileExists(t, v.DiskPath)
 
 	got, err := store.Get("data")
@@ -73,9 +73,9 @@ func TestStore_List(t *testing.T) {
 	store, err := NewStore(t.TempDir())
 	require.NoError(t, err)
 
-	_, err = store.Create("vol1", 1<<20)
+	_, err = store.Create("vol1", MinSizeBytes)
 	require.NoError(t, err)
-	_, err = store.Create("vol2", 1<<20)
+	_, err = store.Create("vol2", MinSizeBytes)
 	require.NoError(t, err)
 
 	vols, err := store.List()
@@ -87,7 +87,7 @@ func TestStore_Remove(t *testing.T) {
 	store, err := NewStore(t.TempDir())
 	require.NoError(t, err)
 
-	v, err := store.Create("todel", 1<<20)
+	v, err := store.Create("todel", MinSizeBytes)
 	require.NoError(t, err)
 	diskPath := v.DiskPath
 
@@ -152,7 +152,7 @@ func TestRemoveGoesThroughStaging(t *testing.T) {
 	root := t.TempDir()
 	s, err := NewStore(root)
 	require.NoError(t, err)
-	_, err = s.Create("data", 4096)
+	_, err = s.Create("data", MinSizeBytes)
 	require.NoError(t, err)
 
 	// What the rename leaves if the delete never runs.
@@ -167,7 +167,7 @@ func TestRemoveGoesThroughStaging(t *testing.T) {
 	require.NoDirExists(t, staged)
 
 	// And a whole removal leaves nothing behind.
-	_, err = s.Create("data", 4096)
+	_, err = s.Create("data", MinSizeBytes)
 	require.NoError(t, err)
 	require.NoError(t, s.Remove("data"))
 	entries, err := os.ReadDir(root)
@@ -192,9 +192,52 @@ func TestStore_Create_disk_is_private(t *testing.T) {
 	}
 	store, err := NewStore(t.TempDir())
 	require.NoError(t, err)
-	v, err := store.Create("data", 1<<20)
+	v, err := store.Create("data", MinSizeBytes)
 	require.NoError(t, err)
 	info, err := os.Stat(v.DiskPath)
 	require.NoError(t, err)
 	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+}
+
+func TestValidateSize(t *testing.T) {
+	cases := []struct {
+		name  string
+		size  int64
+		isErr bool
+	}{
+		{"zero_default", 0, false},
+		{"exact_min", MinSizeBytes, false},
+		{"larger_aligned", 16 << 20, false},
+		{"negative", -4096, true},
+		{"1K_too_small", 1024, true},
+		{"1M_too_small", 1 << 20, true},
+		{"below_min_aligned", MinSizeBytes - BlockSize, true},
+		{"unaligned_above_min", MinSizeBytes + 1, true},
+		{"unaligned_512", MinSizeBytes + 512, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateSize(tc.size)
+			if tc.isErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestStore_Create_rejects_invalid_size(t *testing.T) {
+	root := t.TempDir()
+	store, err := NewStore(root)
+	require.NoError(t, err)
+
+	_, err = store.Create("tiny", 1024)
+	require.ErrorContains(t, err, "too small")
+	_, err = store.Create("misaligned", MinSizeBytes+1)
+	require.ErrorContains(t, err, "multiple of 4096")
+
+	entries, err := os.ReadDir(root)
+	require.NoError(t, err)
+	require.Empty(t, entries, "rejected sizes must leave no directory behind")
 }

@@ -389,8 +389,9 @@ Key flags:
 | `--verify` | Verify the base image's Cosign signature when pulling (requires a remote image reference) |
 | `--identity` | Expected Cosign signer identity for `--verify` |
 | `--lang` | `go`, `node`, `python`, `rust`, `raw` |
+| `--package-manager` | Node.js package manager (`npm`, `pnpm`, `yarn`, `bun`; overrides `[build] package_manager`) |
 | `--platform` | Cross-build target |
-| `--port` | Declared service port; emits the guest network section in the build manifest |
+| `--port` | Default service port to publish (`PORT:PORT`; overrides `[run] ports`) |
 | `-f, --file` | Path to the `unikernel.toml` to use (default: `<path>/unikernel.toml`) |
 | `--no-preflight` | Skip the optional pre-build diagnostics of the CLI. The ELF/platform check and the final validation of the guest still run |
 | `--size-report[=text\|json]` | Before assembling, print what the image will contain grouped by program, runtime package, npm module, Python distribution and top-level project path. `json` prints every group to stdout (the build summary then goes to stderr) |
@@ -418,7 +419,8 @@ Relevant `[build]` keys:
 | `layout` | Ignored: it chose the layout of the C kernel's images, which Jerboa no longer builds |
 | `include` | Allowlist of project paths to package for `node`, `python` and `raw` builds (e.g. `["server.js", "lib", "node_modules", "**/*.json"]`). Paths are relative to the project root; `*` matches within a path segment, `**` across segments, and a directory matches everything below it. It only narrows what `.unignore` lets through. Node builds package `node_modules` (the production dependencies the driver installs); other languages ignore it by default, and `.unignore` can exclude it explicitly. Python builds must list `packages` (pip dependencies). The build fails if the entrypoint is not included |
 | `dirs` | Absolute directories to create empty in the image, such as runtime scratch paths (a volume's mount point need not be listed: the kernel makes it at boot) |
-| `install_scripts` | `true` lets `npm` run dependencies' install scripts (`preinstall`, `install`, `postinstall`) on the build machine. Off by default: `npm` runs with `--ignore-scripts` |
+| `install_scripts` | `true` lets the Node.js package manager run dependencies' install scripts (`preinstall`, `install`, `postinstall`) on the build machine. Off by default: runs with `--ignore-scripts` (`YARN_ENABLE_SCRIPTS=false` on Yarn Berry) |
+| `package_manager` | Node.js package manager for `lang = "node"` builds: `npm`, `pnpm`, `yarn`, or `bun`. When omitted, Jerboa detects it from `package.json`'s `packageManager` field, lockfiles (`pnpm-lock.yaml`, `yarn.lock`, `bun.lock`/`bun.lockb`, `package-lock.json`), or the first available manager in `PATH` |
 | `sandbox` | `false` asks to run build steps directly on the build machine instead of confined (see below). Default `true`. Takes effect only with `--allow-unsandboxed` |
 | `network` | `true` asks to let `[build] run` commands reach the network. Off by default; `npm`, `pip`, `cargo` and `go build` always may, to fetch dependencies. Takes effect only with `--allow-build-network` |
 
@@ -832,7 +834,7 @@ Flags:
 
 | Flag | Description |
 |---|---|
-| `--size` | Volume size, default `1G` |
+| `--size` | Volume size, default `1G` (minimum `4M`, must be a multiple of `4096` bytes) |
 | `--seed-image` | Seed the new volume from a Jerboa image (local or pulled from registry) |
 | `--verify` | Verify the seed image's Cosign signature when pulling |
 | `--identity` | Expected Cosign signer identity for `--verify` |

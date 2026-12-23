@@ -58,6 +58,13 @@ this 0.1.0 release and must reinstall.
   clock IDs and `/sys/devices/system/cpu/*`, `/proc/cpuinfo`, `/proc/stat`,
   and `/proc/meminfo` topology files (required by MongoDB 8.x/9.x and
   tcmalloc).
+- **Node.js package manager selection and Rust automatic cross-linker (#536).**
+  `jerboa build` supports `npm`, `pnpm`, `yarn` (Classic and Berry), and `bun`
+  for `lang = "node"` via `--package-manager`, `[build] package_manager`,
+  `package.json`'s `packageManager` field, lockfiles, or the first available
+  manager in `PATH`, with per-project sandboxed caches. `lang = "rust"`
+  cross-builds automatically pick `<arch>-linux-musl-gcc` or fall back to
+  Rust's bundled `rust-lld` when no linker is configured.
 
 ### Changed
 
@@ -71,6 +78,15 @@ this 0.1.0 release and must reinstall.
   0.1.1–0.1.5 installations treat `v0.1.0` as not newer and do not prompt for
   or apply an upgrade automatically; reinstall 0.1.0 directly. Existing VMs,
   images and volumes on disk remain readable.
+- **Volume creation validates Burrow size limits upfront (#536).**
+  `jerboa volume create --size`, `Volume.Create`, and Compose volume `size`
+  now reject negative sizes (previously defaulted to `1 GiB` in the store),
+  sizes smaller than `4 MiB`, or sizes not a multiple of `4096` bytes
+  immediately instead of creating an unusable disk that fails at VM start.
+- **`jerboa build --port` overrides `[run] ports` (#536).**
+  Passing `--port <n>` on `jerboa build` validates `1–65535` and records
+  `<n>:<n>` in the image manifest, overriding `[run] ports` from
+  `unikernel.toml` and any inherited base-image ports.
 
 ### Removed
 

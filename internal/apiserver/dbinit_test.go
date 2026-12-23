@@ -37,7 +37,7 @@ func dbEnv(t *testing.T, engine string) (*faultEnv, string) {
 		vars[n] = imageconfig.Var{Secret: strings.Contains(n, "PASSWORD")}
 	}
 	disk := templatedImage(t, &imageconfig.Spec{Version: imageconfig.SpecVersion, Vars: vars, Init: init}, nil)
-	_, err := e.vols.Create("data", 1<<20)
+	_, err := e.vols.Create("data", 4<<20)
 	require.NoError(t, err)
 	return e, disk
 }

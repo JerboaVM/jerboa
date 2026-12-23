@@ -210,7 +210,7 @@ func fakeBurrow(ctx context.Context, args ...string) *exec.Cmd {
 		script := `img=$1; shift; { printf 'BURROWFS\n'; printf '%s\n' "$@"; } > "$img"; size=0; ` +
 			`while [ $# -gt 0 ]; do if [ "$1" = --from ]; then find "$2" -type f -print -exec cat {} \; >> "$img"; fi; ` +
 			`if [ "$1" = --size ]; then size=$2; fi; shift; done; ` +
-			`dd if=/dev/zero of="$img" bs=1 count=0 seek="$size" conv=notrunc 2>/dev/null`
+			`cur=$(wc -c < "$img"); if [ "$size" -gt "$cur" ]; then dd if=/dev/zero of="$img" bs=1 count=1 seek=$((size - 1)) conv=notrunc 2>/dev/null; fi`
 		return exec.CommandContext(ctx, "sh", append([]string{"-c", script, "burrow"}, args[1:]...)...)
 	}
 	return exec.CommandContext(ctx, "true")
@@ -371,7 +371,7 @@ func TestImageBuild_Disabled(t *testing.T) {
 func TestVolumeSeed_RoundTrip(t *testing.T) {
 	volStore, err := volume.NewStore(t.TempDir())
 	require.NoError(t, err)
-	vol, err := volStore.Create("pgdata", 128)
+	vol, err := volStore.Create("pgdata", volume.MinSizeBytes)
 	require.NoError(t, err)
 	client := startSeedServer(t, volStore)
 
@@ -397,7 +397,7 @@ func TestVolumeSeed_RoundTrip(t *testing.T) {
 func TestVolumeSeed_RejectsMismatchedDiskPath(t *testing.T) {
 	volStore, err := volume.NewStore(t.TempDir())
 	require.NoError(t, err)
-	vol, err := volStore.Create("pgdata", 128)
+	vol, err := volStore.Create("pgdata", volume.MinSizeBytes)
 	require.NoError(t, err)
 	client := startSeedServer(t, volStore)
 

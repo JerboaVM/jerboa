@@ -138,7 +138,7 @@ func TestTemplates_Refusals(t *testing.T) {
 	require.Contains(t, rpcErr.Message, "PASSWORD")
 	require.NotContains(t, rpcErr.Message, "two")
 
-	_, err := e.vols.Create("v", 1<<20)
+	_, err := e.vols.Create("v", 4<<20)
 	require.NoError(t, err)
 	_, rpcErr = e.run(api.RunParams{Name: "app", ImagePath: disk, Env: []string{"PASSWORD=x"}, Volumes: []api.VolumeMountSpec{{Name: "v", GuestPath: "/.jerboa/config"}}})
 	requireRPCError(t, rpcErr, -32602, "Jerboa keeps /.jerboa")

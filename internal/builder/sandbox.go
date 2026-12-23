@@ -315,11 +315,20 @@ func toolCaches(project string) ([]string, []string, error) {
 	vars := []struct{ name, dir string }{
 		{"npm_config_cache", "npm"},
 		{"npm_config_devdir", "node-gyp"},
+		{"npm_config_store_dir", "pnpm-store"},
+		{"PNPM_HOME", "pnpm-home"},
+		{"pnpm_config_store_dir", "pnpm-store"},
+		{"pnpm_config_cache_dir", "pnpm-cache"},
+		{"pnpm_config_state_dir", "pnpm-state"},
+		{"YARN_CACHE_FOLDER", "yarn"},
+		{"BUN_INSTALL_CACHE_DIR", "bun"},
 		{"PIP_CACHE_DIR", "pip"},
 		{"GOCACHE", "go-build"},
 		{"GOMODCACHE", "go-mod"},
 		{"CARGO_HOME", "cargo"},
 		{"XDG_CACHE_HOME", "xdg"},
+		{"XDG_DATA_HOME", "xdg-data"},
+		{"XDG_STATE_HOME", "xdg-state"},
 		// Clang's and Swift's module cache, which would otherwise be the
 		// per-user DARWIN_USER_CACHE_DIR every project and the user's own
 		// builds share.
@@ -330,12 +339,16 @@ func toolCaches(project string) ([]string, []string, error) {
 		return nil, nil, err
 	}
 	var dirs, env []string
+	seen := make(map[string]bool, len(vars))
 	for _, v := range vars {
 		d, err := mkdirUnder(root, append(rel, v.dir)...)
 		if err != nil {
 			return nil, nil, fmt.Errorf("cache directory: %w", err)
 		}
-		dirs = append(dirs, d)
+		if !seen[d] {
+			seen[d] = true
+			dirs = append(dirs, d)
+		}
 		env = append(env, v.name+"="+d)
 	}
 	copyCargoConfig(filepath.Join(base, "cargo"))

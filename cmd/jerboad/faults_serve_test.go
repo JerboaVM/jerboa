@@ -340,7 +340,7 @@ func TestFaults_ServeWithUnusableVolumeStore(t *testing.T) {
 
 	_, err := c.VolumeList(ctx)
 	require.Error(t, err)
-	_, err = c.VolumeCreate(ctx, "data", 1<<20)
+	_, err = c.VolumeCreate(ctx, "data", 4<<20)
 	require.Error(t, err)
 
 	// Images and VMs are unaffected.
@@ -367,7 +367,7 @@ func TestFaults_ServeWithUnusableDiskDir(t *testing.T) {
 
 	// A volume is formatted when it is first attached, not when it is
 	// created, so creating one still works.
-	v, err := c.VolumeCreate(ctx, "data", 1<<20)
+	v, err := c.VolumeCreate(ctx, "data", 4<<20)
 	require.NoError(t, err)
 	assert.Equal(t, "data", v.ID)
 }

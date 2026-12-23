@@ -296,4 +296,23 @@ ports = []
 	require.Empty(t, clearedImg.Args)
 	require.Empty(t, clearedImg.Ports)
 	require.Equal(t, 0, clearedImg.Fork)
+
+	// 6. CLI --port overrides [run] ports from unikernel.toml and inherited base ports.
+	portProj := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(portProj, "unikernel.toml"), []byte(`
+from = "rawbase:v1"
+
+[run]
+ports = ["8080:8080"]
+`), 0o644))
+	out, err = runBuild(portProj, "--name", "portov", "--tag", "v1", "--port", "9090")
+	require.NoError(t, err, "port override build output: %s", out)
+	portImg, err := client.ImageGetWithKernel(ctx, "portov:v1")
+	require.NoError(t, err)
+	require.Equal(t, []string{"9090:9090"}, portImg.Ports)
+
+	_, err = runBuild(portProj, "--name", "badport", "--port", "0")
+	require.ErrorContains(t, err, "--port must be between 1 and 65535")
+	_, err = runBuild(portProj, "--name", "badpm", "--package-manager", "deno")
+	require.ErrorContains(t, err, "unsupported Node package manager")
 }

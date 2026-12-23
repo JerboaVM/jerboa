@@ -602,3 +602,20 @@ description = "The superuser."
 		})
 	}
 }
+
+func TestLoadConfigPackageManager(t *testing.T) {
+	for _, pm := range []string{"npm", "pnpm", "yarn", "bun"} {
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, ConfigFileName),
+			[]byte("[build]\nlang = \"node\"\npackage_manager = \""+pm+"\"\n"), 0o644))
+		cfg, err := LoadConfig(dir)
+		require.NoError(t, err, pm)
+		require.Equal(t, pm, cfg.Build.PackageManager)
+	}
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ConfigFileName),
+		[]byte("[build]\nlang = \"node\"\npackage_manager = \"deno\"\n"), 0o644))
+	_, err := LoadConfig(dir)
+	require.ErrorContains(t, err, "build.package_manager")
+}
