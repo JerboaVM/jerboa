@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Run the reported workloads against an isolated daemon and local packages.
+"""Run the reported workloads against an isolated daemon and local package archives.
 
-Requires sysbench:1.0.20, iperf3:3.18 and fio-noshm:3.39 packages for the
-native guest architecture.
+Expects <packages>/<name>/<version>/linux-<arch>/files.tar.gz for
+sysbench:1.0.20, iperf3:3.18 and fio-noshm:3.39 (plus redis:8.0.2 when the
+redis case is requested), unpacked into raw [[copy]] build contexts.
 Each case must finish and satisfy its result checks; partial results fail.
 """
 import argparse
@@ -18,7 +19,24 @@ import platform
 import shutil
 import socket
 import subprocess
+import tarfile
 import time
+
+
+def extract_package_archive(archive: Path, rootfs: Path) -> None:
+    """Safely unpack a local package rootfs tar.gz into rootfs."""
+    root_resolved = rootfs.resolve()
+    with tarfile.open(archive, "r:gz") as tf:
+        for m in tf.getmembers():
+            if m.issym() or m.islnk() or not (m.isfile() or m.isdir()):
+                raise RuntimeError(f"unsupported tar member in {archive}: {m.name}")
+            target = (rootfs / m.name).resolve()
+            if target != root_resolved and root_resolved not in target.parents:
+                raise RuntimeError(f"tar member escapes rootfs in {archive}: {m.name}")
+        if hasattr(tarfile, "data_filter"):
+            tf.extractall(rootfs, filter="data")
+        else:
+            tf.extractall(rootfs)
 
 
 def main():
@@ -54,8 +72,7 @@ def main():
     a.work.mkdir(parents=True, exist_ok=False)
     kernel = a.jerboa_kernel
     home = a.work / "home"
-    for name in ("sysbench", "iperf3", "fio-noshm") + (("redis",) if "redis" in cases else ()):
-        shutil.copytree(a.packages / name, home / ".jerboa/packages" / name)
+    home.mkdir(parents=True, exist_ok=True)
     arch = "arm64" if platform.machine() in ("arm64", "aarch64") else "amd64"
     endpoint = "unix://" + str(a.work / "api.sock")
     env = dict(os.environ, HOME=str(home), JERBOA_HOST=endpoint, JERBOA_AUTH_TOKEN="isolated-regression")
@@ -105,9 +122,14 @@ def main():
 
     def build(name, package, program, args):
         project = a.work / name
-        project.mkdir()
-        config = (f'[build]\nlang="raw"\npkgs=["{package}"]\npkg_source="jerboa"\n'
+        rootfs = project / "rootfs"
+        rootfs.mkdir(parents=True)
+        pkg_name, pkg_ver = package.split(":", 1)
+        archive = a.packages / pkg_name / pkg_ver / ("linux-" + arch) / "files.tar.gz"
+        extract_package_archive(archive, rootfs)
+        config = ('[build]\nlang="raw"\n'
                   'disk_size="64M"\ndirs=["/data", "/tmp"]\n'
+                  '[[copy]]\nsrc="rootfs"\ndst="/"\n'
                   f'[program]\npath={json.dumps(program)}\nargs={json.dumps(args)}\n')
         (project / "unikernel.toml").write_text(config)
         cli("build", str(project), "--platform", "linux/" + arch, "--name", name)

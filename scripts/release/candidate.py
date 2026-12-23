@@ -78,11 +78,11 @@ RUNTIME = {
         'windows-amd64': 'burrow-{version}-windows-x86_64.exe'}),
 }
 
-# The release line restarted at 0.1.0 (Spark and the Rust kernel only, no
-# upgrade from what came before). The last release of the old line is the one
-# stable manifest a lower version may replace: once a release of the new line
-# is live, promotion refuses any downgrade again.
-RESTARTED_AFTER = 'v0.64.0'
+# The release line restarted at 0.1.0 (images-only on Spark and the Rust
+# kernel). The last release of the previous line is the one stable manifest a
+# lower version may replace: once the new 0.1.0 is live, promotion refuses any
+# downgrade again.
+RESTARTED_AFTER = 'v0.1.5'
 
 REQUIRED = {'cli': {'windows-amd64', 'linux-amd64', 'linux-arm64', 'darwin-arm64'},
             'daemon': {'windows-amd64', 'linux-amd64', 'darwin-arm64'},
@@ -684,8 +684,8 @@ def macos_evidence(inv, root='.'):
 
 def check_downgrade(old_v, v):
     """Stable never moves to a lower version, except once: off the last
-    release of the line before the restart at 0.1.0, to a release of 0.1."""
-    restart = old_v == RESTARTED_AFTER and version_tuple(v)[:2] == (0, 1)
+    release of the previous line before the restart, to v0.1.0 alone."""
+    restart = old_v == RESTARTED_AFTER and v == 'v0.1.0'
     if version_tuple(old_v) > version_tuple(v) and not restart:
         raise ValueError(f'Refusing an accidental downgrade from {old_v} to {v}')
 

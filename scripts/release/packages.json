@@ -1,41 +1,5 @@
 [
   {
-    "package": "node",
-    "version": "20.11.0",
-    "source_url": "https://nodejs.org/dist/v20.11.0/node-v20.11.0-linux-x64.tar.xz",
-    "sha256": "822780369d0ea309e7d218e41debbd1a03f8cdf354ebf8a4420e89f39cc2e612",
-    "build_script": "scripts/build-node.sh",
-    "arm64": {
-      "source_url": "https://nodejs.org/dist/v20.11.0/node-v20.11.0-linux-arm64.tar.xz",
-      "sha256": "f6df68c6793244071f69023a9b43a0cf0b13d65cbe86d55925c28e4134d9aafb"
-    }
-  },
-  {
-    "package": "node",
-    "version": "22.0.0",
-    "source_url": "https://nodejs.org/dist/v22.0.0/node-v22.0.0-linux-x64.tar.xz",
-    "sha256": "9122e50f2642afd5f6078cafd1f52ede60fc464284384f05c18a04d13d07ae5a",
-    "build_script": "scripts/build-node.sh",
-    "arm64": {
-      "source_url": "https://nodejs.org/dist/v22.0.0/node-v22.0.0-linux-arm64.tar.xz",
-      "sha256": "83711d29cbe46375bdffab5419f3d831892e24294169272f6c39edc364556241"
-    }
-  },
-  {
-    "package": "python",
-    "version": "3.12.0",
-    "source_url": "https://www.python.org/ftp/python/3.12.0/Python-3.12.0.tar.xz",
-    "sha256": "795c34f44df45a0e9b9710c8c71c15c671871524cd412ca14def212e8ccb155d",
-    "build_script": "scripts/build-python.sh"
-  },
-  {
-    "package": "python",
-    "version": "3.11.0",
-    "source_url": "https://www.python.org/ftp/python/3.11.0/Python-3.11.0.tar.xz",
-    "sha256": "a57dc82d77358617ba65b9841cee1e3b441f386c3789ddc0676eca077f2951c3",
-    "build_script": "scripts/build-python.sh"
-  },
-  {
     "package": "lua",
     "version": "5.4.6",
     "source_url": "https://www.lua.org/ftp/lua-5.4.6.tar.gz",

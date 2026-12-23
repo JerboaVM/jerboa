@@ -156,13 +156,12 @@ class ProtocolTests(unittest.TestCase):
             finally:os.chdir(old)
 
     def test_promotion_downgrades_only_off_the_restarted_line(self):
-        c.check_downgrade('v0.64.0','v0.1.0')
+        c.check_downgrade('v0.1.5','v0.1.0')
         c.check_downgrade('v0.1.0','v0.1.0')
         c.check_downgrade('v0.1.0','v0.1.1')
-        c.check_downgrade('v0.64.0','v0.1.3')
-        # Off the old line, only to the restarted one: not to an older 0.x.
-        for old,new in [('v0.1.1','v0.1.0'),('v0.63.0','v0.1.0'),('v0.65.0','v0.1.0'),('v0.64.0','v0.63.0'),('v0.64.0','v0.9.0'),('v0.64.0','v0.0.1')]:
-            with self.subTest(old=old),self.assertRaisesRegex(ValueError,'downgrade'):c.check_downgrade(old,new)
+        # Off the old line, only to v0.1.0 itself — not to another 0.1.x or older.
+        for old,new in [('v0.1.5','v0.1.3'),('v0.1.1','v0.1.0'),('v0.1.4','v0.1.0'),('v0.1.6','v0.1.0'),('v0.64.0','v0.1.0'),('v0.1.5','v0.0.9'),('v0.1.5','v0.0.1')]:
+            with self.subTest(old=old,new=new),self.assertRaisesRegex(ValueError,'downgrade'):c.check_downgrade(old,new)
 
     def test_installer_is_pinned_to_its_release_manifest(self):
         with tempfile.TemporaryDirectory() as td:
@@ -311,7 +310,7 @@ class ProtocolTests(unittest.TestCase):
                 return json.loads(Path('release-lock.json').read_text()),Path('out').read_text()
             finally:os.chdir(old)
 
-    def stable(self,generated='2026-12-11T09:00:00Z',channel='stable'):
+    def stable(self,generated='2026-12-22T09:00:00Z',channel='stable'):
         # The live manifest is of a release before the Rust kernel: it still
         # names the C kernel's toolset, which lock no longer reads.
         file={'url':'u','sha256':'a'*64,'size':3}
@@ -328,8 +327,8 @@ class ProtocolTests(unittest.TestCase):
         # tag object, or any other commit, is refused before anything is built.
         with self.assertRaisesRegex(ValueError,'tag v0.1.0 of JerboaVM/Spark is commit '+'e'*40):
             self.lock(self.stable(),tagged='e'*40)
-        self.assertEqual(lock['min_stable_generated'],'2026-12-11T09:00:00Z')
-        self.assertIn('min_stable_generated=2026-12-11T09:00:00Z\n',out)
+        self.assertEqual(lock['min_stable_generated'],'2026-12-22T09:00:00Z')
+        self.assertIn('min_stable_generated=2026-12-22T09:00:00Z\n',out)
         self.assertFalse([k for k in lock if 'kernel' in k])
         self.assertNotIn('kernel',out)
         # Only the signed stable manifest sets the floor, and it must be dated.

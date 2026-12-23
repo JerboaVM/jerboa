@@ -128,8 +128,8 @@ toolchain:
 
 ```sh
 # The candidate, as `gh run download <run> -n release-candidate -D <dir>` wrote it:
-scripts/upgrade/make-fixture-docker.sh v0.1.5 <dir>  # Linux x86_64 with /dev/kvm, in a container
-python3 scripts/upgrade/make-fixture.py --version v0.1.5 --candidate <dir> \
+scripts/upgrade/make-fixture-docker.sh v0.1.0 <dir>  # Linux x86_64 with /dev/kvm, in a container
+python3 scripts/upgrade/make-fixture.py --version v0.1.0 --candidate <dir> \
     --out internal/upgradetest/testdata               # Linux x86_64 with /dev/kvm, or macOS 26 on Apple Silicon
 
 # A release already published:
@@ -265,8 +265,8 @@ Nothing below is entered or remembered by the operator; the `inputs` job
   is built from source at `spark.lock`'s commit, which `candidate.py lock`
   requires to be the commit of the Spark release tag.
 - **Restart.** Promotion refuses a version lower than the live one, except
-  once: the stable manifest of v0.64.0, the last release before the restart
-  at 0.1.0, may be replaced by a 0.1.x release.
+  once: the stable manifest of v0.1.5, the last release before the images-only
+  restart at 0.1.0, may be replaced by v0.1.0 alone.
 - **Runner guard.** See [Self-hosted KVM runner access](#self-hosted-kvm-runner-access).
 - A version that is not newer than the published one only gets a warning: such a
   candidate can be built to exercise the pipeline, and promotion refuses it.

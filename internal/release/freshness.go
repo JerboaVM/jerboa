@@ -29,11 +29,11 @@ const stateFile = "release-state.json"
 // docs/release-process.md). The value below is what a build from source
 // gets, and what the first release of the line restarted at 0.1.0 is built
 // with, since no stable manifest is live then: a time after every manifest the
-// line before it (up to v0.64.0) signed, so none of those can be replayed to
-// a client of the new line. It may be raised to the engine commit time of a
+// previous line (up to v0.1.5) signed, so none of those can be replayed to a
+// client of the new line. It may be raised to the engine commit time of a
 // newer promoted release, never beyond the live manifest's generation time
 // (the candidate workflow refuses that).
-var MinStableGenerated = "2026-12-10T00:00:00Z"
+var MinStableGenerated = "2026-12-21T07:09:33Z"
 
 // InstallerStateFile is where scripts/install.sh records the stable manifest
 // it installed from, in the same format as stateFile. Default reads it as a
