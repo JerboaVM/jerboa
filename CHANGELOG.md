@@ -21,7 +21,7 @@ this 0.1.0 release and must reinstall.
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-12-22
+## [0.1.0] - 2026-12-23
 
 ### Added
 
@@ -49,11 +49,15 @@ this 0.1.0 release and must reinstall.
   `3.12`), Ruby (`jerboa/ruby:3.4`, `3.3`), PHP (`jerboa/php:8.4`, `8.3`),
   and MongoDB Community Server (`jerboa/mongodb:9.0`, `8.3`, SSPL-1.0 with
   upstream license notices preserved).
-- **Spark hypervisor (0.3.2) and Rust kernel + `burrow` (0.2.1) (#533).**
+- **Spark hypervisor (0.3.2) and Rust kernel + `burrow` (0.2.2) (#533).**
   Every VM on Linux (KVM), macOS Apple Silicon (Hypervisor.framework), and
-  Windows (WHP) runs Jerboa's Rust kernel on Spark. `burrow 0.2.1` adds POSIX
-  PAX/USTAR `export` and `mkfs --from-tar`, preserving per-file ownership,
-  modes, symlinks and hard links identically across all three platforms.
+  Windows (WHP) runs Jerboa's Rust kernel on Spark. `burrow 0.2.2` includes
+  POSIX PAX/USTAR `export` and `mkfs --from-tar` (preserving per-file
+  ownership, modes, symlinks and hard links identically across all three
+  platforms), and the 0.2.2 kernel adds dynamic per-thread/per-process CPU
+  clock IDs and `/sys/devices/system/cpu/*`, `/proc/cpuinfo`, `/proc/stat`,
+  and `/proc/meminfo` topology files (required by MongoDB 8.x/9.x and
+  tcmalloc).
 
 ### Changed
 
@@ -84,6 +88,10 @@ this 0.1.0 release and must reinstall.
 - **Slow disk flush on exit no longer fails a VM run on Linux (#526).**
   `jerboad` now waits for Spark to finish flushing guest disks after the
   program exits instead of treating a slow flush as a crashed VMM.
+- **Node.js builds without `package.json` no longer require `npm` on the host.**
+  `NodeDriver.Build` now skips `npm install` when the project has no
+  `package.json`, letting zero-dependency Node scripts build cleanly on hosts
+  without `npm` installed.
 
 [Unreleased]: https://github.com/JerboaVM/jerboa/compare/main...HEAD
 [0.1.0]: https://github.com/JerboaVM/jerboa/tree/main/docs/releases/v0.1.0
