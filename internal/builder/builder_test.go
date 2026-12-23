@@ -584,6 +584,22 @@ func TestNodeInstallCommand(t *testing.T) {
 		require.Contains(t, extra, "pnpm_config_update_notifier=false")
 	})
 
+	t.Run("npm install vs ci and ignore-scripts", func(t *testing.T) {
+		dir := t.TempDir()
+		bin, args, extra, err := nodeInstallCommand(ctx, dir, "npm", false, Sandbox{Off: true})
+		require.NoError(t, err)
+		require.Equal(t, "npm", bin)
+		require.Equal(t, []string{"install", "--omit=dev", "--no-audit", "--no-fund", "--ignore-scripts"}, args)
+		require.Empty(t, extra)
+
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "package-lock.json"), []byte("{}"), 0o644))
+		bin, args, extra, err = nodeInstallCommand(ctx, dir, "npm", true, Sandbox{Off: true})
+		require.NoError(t, err)
+		require.Equal(t, "npm", bin)
+		require.Equal(t, []string{"ci", "--omit=dev", "--no-audit", "--no-fund"}, args)
+		require.Empty(t, extra)
+	})
+
 	t.Run("bun with install_scripts enabled", func(t *testing.T) {
 		dir := t.TempDir()
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "bun.lock"), []byte(""), 0o644))
@@ -664,7 +680,7 @@ func TestRustCrossEnv(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, []string{
 			"CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=" + lldPath,
-			"CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS=-C opt-level=3 -C linker-flavor=ld.lld -C target-feature=+crt-static",
+			"RUSTFLAGS=-C opt-level=3 -C linker-flavor=ld.lld -C target-feature=+crt-static",
 		}, env)
 	})
 
@@ -713,7 +729,7 @@ func TestRustCrossEnv(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, []string{
 			"CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=" + lldPath,
-			"CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS=--cfg from_encoded -C linker-flavor=ld.lld -C target-feature=+crt-static",
+			"CARGO_ENCODED_RUSTFLAGS=--cfg\x1ffrom_encoded\x1f-C\x1flinker-flavor=ld.lld\x1f-C\x1ftarget-feature=+crt-static",
 		}, env3)
 	})
 

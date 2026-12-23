@@ -1091,51 +1091,78 @@ func parseCargoRustflags(v any) string {
 	}
 }
 
-// rustEffectiveFlags resolves the existing rustflags Cargo would apply for
-// target (following Cargo's precedence: CARGO_TARGET_<T>_RUSTFLAGS >
-// CARGO_ENCODED_RUSTFLAGS > RUSTFLAGS > CARGO_BUILD_RUSTFLAGS >
-// target.<triple>.rustflags > build.rustflags) so the rust-lld fallback
-// preserves project and user flags instead of silently dropping them.
-func rustEffectiveFlags(dir, target, rfKey string) string {
-	if v, ok := os.LookupEnv(rfKey); ok && strings.TrimSpace(v) != "" {
-		return strings.TrimSpace(v)
-	}
+// rustLLDFlagsEnv returns the single Cargo rustflags environment assignment
+// that Cargo will actually read (matching Cargo's real precedence:
+// CARGO_ENCODED_RUSTFLAGS > RUSTFLAGS > CARGO_TARGET_<T>_RUSTFLAGS >
+// target.<triple>.rustflags > CARGO_BUILD_RUSTFLAGS > build.rustflags), with
+// the rust-lld linker flavor and crt-static flags appended.
+func rustLLDFlagsEnv(dir, target, rfKey string) string {
 	if v, ok := os.LookupEnv("CARGO_ENCODED_RUSTFLAGS"); ok && strings.TrimSpace(v) != "" {
-		return strings.TrimSpace(strings.ReplaceAll(v, "\x1f", " "))
+		elems := strings.Split(v, "\x1f")
+		if !strings.Contains(v, "linker-flavor=") {
+			elems = append(elems, "-C", "linker-flavor=ld.lld")
+		}
+		if !strings.Contains(v, "crt-static") {
+			elems = append(elems, "-C", "target-feature=+crt-static")
+		}
+		return "CARGO_ENCODED_RUSTFLAGS=" + strings.Join(elems, "\x1f")
+	}
+	appendSpaceFlags := func(base string) string {
+		var parts []string
+		if base = strings.TrimSpace(base); base != "" {
+			parts = append(parts, base)
+		}
+		if !strings.Contains(base, "linker-flavor=") {
+			parts = append(parts, "-C linker-flavor=ld.lld")
+		}
+		if !strings.Contains(base, "crt-static") {
+			parts = append(parts, "-C target-feature=+crt-static")
+		}
+		return strings.Join(parts, " ")
 	}
 	if v, ok := os.LookupEnv("RUSTFLAGS"); ok && strings.TrimSpace(v) != "" {
-		return strings.TrimSpace(v)
+		return "RUSTFLAGS=" + appendSpaceFlags(v)
 	}
-	if v, ok := os.LookupEnv("CARGO_BUILD_RUSTFLAGS"); ok && strings.TrimSpace(v) != "" {
-		return strings.TrimSpace(v)
-	}
-	var buildFlags string
-	for _, p := range cargoConfigPaths(dir) {
-		data, err := os.ReadFile(p) //nolint:gosec // project or user Cargo config
-		if err != nil {
-			continue
-		}
-		var cfg struct {
-			Build struct {
-				Rustflags any `toml:"rustflags"`
-			} `toml:"build"`
-			Target map[string]struct {
-				Rustflags any `toml:"rustflags"`
-			} `toml:"target"`
-		}
-		if toml.Unmarshal(data, &cfg) != nil {
-			continue
-		}
-		if t, ok := cfg.Target[target]; ok {
-			if s := parseCargoRustflags(t.Rustflags); s != "" {
-				return s
+	base := ""
+	if v, ok := os.LookupEnv(rfKey); ok && strings.TrimSpace(v) != "" {
+		base = strings.TrimSpace(v)
+	} else {
+		var buildFlags string
+		for _, p := range cargoConfigPaths(dir) {
+			data, err := os.ReadFile(p) //nolint:gosec // project or user Cargo config
+			if err != nil {
+				continue
+			}
+			var cfg struct {
+				Build struct {
+					Rustflags any `toml:"rustflags"`
+				} `toml:"build"`
+				Target map[string]struct {
+					Rustflags any `toml:"rustflags"`
+				} `toml:"target"`
+			}
+			if toml.Unmarshal(data, &cfg) != nil {
+				continue
+			}
+			if t, ok := cfg.Target[target]; ok {
+				if s := parseCargoRustflags(t.Rustflags); s != "" {
+					base = s
+					break
+				}
+			}
+			if buildFlags == "" {
+				buildFlags = parseCargoRustflags(cfg.Build.Rustflags)
 			}
 		}
-		if buildFlags == "" {
-			buildFlags = parseCargoRustflags(cfg.Build.Rustflags)
+		if base == "" {
+			if v, ok := os.LookupEnv("CARGO_BUILD_RUSTFLAGS"); ok && strings.TrimSpace(v) != "" {
+				base = strings.TrimSpace(v)
+			} else {
+				base = buildFlags
+			}
 		}
 	}
-	return buildFlags
+	return rfKey + "=" + appendSpaceFlags(base)
 }
 
 // rustLinkerConfigured reports whether the user already configured a linker
@@ -1202,21 +1229,9 @@ func rustCrossEnv(ctx context.Context, dir string, sb Sandbox, platform Platform
 		}
 		lldPath := filepath.Join(sysroot, "lib", "rustlib", hostTriple, "bin", lldName)
 		if fileExists(lldPath) {
-			rfKey := prefix + "_RUSTFLAGS"
-			baseFlags := rustEffectiveFlags(dir, target, rfKey)
-			var parts []string
-			if baseFlags != "" {
-				parts = append(parts, baseFlags)
-			}
-			if !strings.Contains(baseFlags, "linker-flavor=") {
-				parts = append(parts, "-C linker-flavor=ld.lld")
-			}
-			if !strings.Contains(baseFlags, "crt-static") {
-				parts = append(parts, "-C target-feature=+crt-static")
-			}
 			return []string{
 				prefix + "_LINKER=" + lldPath,
-				rfKey + "=" + strings.Join(parts, " "),
+				rustLLDFlagsEnv(dir, target, prefix+"_RUSTFLAGS"),
 			}, nil
 		}
 	}
