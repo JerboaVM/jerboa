@@ -2,6 +2,7 @@ package builder
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -745,5 +746,58 @@ func TestRustCrossEnv(t *testing.T) {
 		env, err := rustCrossEnv(context.Background(), dir, Sandbox{Off: true}, Platform{OS: "linux", Arch: "arm64"}, "aarch64-unknown-linux-musl")
 		require.NoError(t, err)
 		require.Nil(t, env)
+	})
+}
+
+func TestResolvePipCommand(t *testing.T) {
+	origLookPath := builderLookPath
+	t.Cleanup(func() { builderLookPath = origLookPath })
+
+	cases := []struct {
+		name       string
+		avail      map[string]bool
+		wantBin    string
+		wantPrefix []string
+		wantErr    bool
+	}{
+		{"prefers pip", map[string]bool{"pip": true, "pip3": true, "python3": true}, "pip", nil, false},
+		{"falls back to pip3", map[string]bool{"pip3": true, "python3": true}, "pip3", nil, false},
+		{"errors when none installed", map[string]bool{}, "", nil, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			builderLookPath = func(name string) (string, error) {
+				if tc.avail[name] {
+					return "/usr/bin/" + name, nil
+				}
+				return "", os.ErrNotExist
+			}
+			bin, prefix, err := resolvePipCommand(context.Background(), t.TempDir(), Sandbox{Off: true}, io.Discard)
+			if tc.wantErr {
+				require.ErrorContains(t, err, "no pip found in PATH")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.wantBin, bin)
+			require.Equal(t, tc.wantPrefix, prefix)
+		})
+	}
+
+	t.Run("surfaces sandbox error from probe", func(t *testing.T) {
+		builderLookPath = func(name string) (string, error) {
+			if name == "python3" {
+				return "/usr/bin/python3", nil
+			}
+			return "", os.ErrNotExist
+		}
+		project := filepath.Join(t.TempDir(), "proj")
+		require.NoError(t, os.MkdirAll(project, 0o755))
+		sb, err := Sandbox{}.PinProject(project)
+		require.NoError(t, err)
+		require.NoError(t, os.RemoveAll(project))
+
+		_, _, err = resolvePipCommand(context.Background(), project, sb, io.Discard)
+		require.ErrorContains(t, err, "probe python3 -m pip:")
+		require.ErrorContains(t, err, "sandbox:")
 	})
 }

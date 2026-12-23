@@ -58,13 +58,15 @@ this 0.1.0 release and must reinstall.
   clock IDs and `/sys/devices/system/cpu/*`, `/proc/cpuinfo`, `/proc/stat`,
   and `/proc/meminfo` topology files (required by MongoDB 8.x/9.x and
   tcmalloc).
-- **Node.js package manager selection and Rust automatic cross-linker (#536).**
+- **Node.js package manager selection, Python `pip3` fallback, and Rust automatic cross-linker (#536, #537).**
   `jerboa build` supports `npm`, `pnpm`, `yarn` (Classic and Berry), and `bun`
   for `lang = "node"` via `--package-manager`, `[build] package_manager`,
   `package.json`'s `packageManager` field, lockfiles, or the first available
-  manager in `PATH`, with per-project sandboxed caches. `lang = "rust"`
-  cross-builds automatically pick `<arch>-linux-musl-gcc` or fall back to
-  Rust's bundled `rust-lld` when no linker is configured.
+  manager in `PATH`, with per-project sandboxed caches. `lang = "python"`
+  falls back from `pip` to `pip3`, `python3 -m pip`, and `python -m pip` when
+  installing `requirements.txt`. `lang = "rust"` cross-builds automatically
+  pick `<arch>-linux-musl-gcc` or fall back to Rust's bundled `rust-lld` when
+  no linker is configured.
 
 ### Changed
 

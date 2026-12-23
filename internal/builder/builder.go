@@ -814,6 +814,40 @@ func (p *PythonDriver) Detect(dir string) bool {
 	return false
 }
 
+// resolvePipCommand locates a working pip executable in PATH, preferring pip,
+// then pip3 (standard on Homebrew macOS and Debian/Ubuntu), then `python3 -m pip`
+// or `python -m pip` (common on Windows) after probing `-m pip --version` inside
+// sb so a Python installation lacking the pip module still gets an actionable error.
+func resolvePipCommand(ctx context.Context, dir string, sb Sandbox, logOut io.Writer) (string, []string, error) {
+	if _, err := builderLookPath("pip"); err == nil {
+		return "pip", nil, nil
+	}
+	if _, err := builderLookPath("pip3"); err == nil {
+		return "pip3", nil, nil
+	}
+	for _, py := range []string{"python3", "python"} {
+		if _, err := builderLookPath(py); err != nil {
+			continue
+		}
+		probe, done, err := sb.Command(ctx, Step{Dir: dir, Network: false}, py, "-m", "pip", "--version")
+		if err != nil {
+			return "", nil, fmt.Errorf("probe %s -m pip: %w", py, err)
+		}
+		if logOut != nil {
+			probe.Stderr = logOut
+		}
+		err = probe.Run()
+		done()
+		if err == nil {
+			return py, []string{"-m", "pip"}, nil
+		}
+		if ctx.Err() != nil {
+			return "", nil, fmt.Errorf("probe %s -m pip: %w", py, ctx.Err())
+		}
+	}
+	return "", nil, fmt.Errorf("no pip found in PATH (tried pip, pip3, python3 -m pip, python -m pip); install pip to build requirements.txt")
+}
+
 // Build installs Python dependencies and returns the source directory with
 // the python runtime package. The result includes Packages=["python:3.12"]
 // so the caller can resolve the Python runtime.
@@ -846,6 +880,10 @@ func (p *PythonDriver) Build(ctx context.Context, dir string, opts Options) (Bui
 		sum := sha256.Sum256(append([]byte(pythonVersion+"\n"+wheelPlatform+"\n"), reqData...))
 		stamp := hex.EncodeToString(sum[:])
 		if strings.TrimSpace(readStamp(stampPath)) != stamp {
+			pipBin, pipPrefix, err := resolvePipCommand(ctx, dir, opts.Sandbox, opts.buildOutput())
+			if err != nil {
+				return BuildResult{}, fmt.Errorf("python driver: %w", err)
+			}
 			// Download wheels for the Linux guest architecture.
 			// The unikernel needs manylinux wheels, not
 			// Windows or macOS ones. --only-binary :all: prevents pip from falling
@@ -861,7 +899,9 @@ func (p *PythonDriver) Build(ctx context.Context, dir string, opts Options) (Bui
 			}
 			defer func() { _ = os.RemoveAll(staging) }()
 			abiTag := "cp" + strings.ReplaceAll(pythonVersion, ".", "")
-			pipCmd, done, err := opts.Sandbox.Command(ctx, Step{Dir: dir, Network: true}, "pip", "install",
+			pipArgs := append(make([]string, 0, len(pipPrefix)+13), pipPrefix...)
+			pipArgs = append(pipArgs,
+				"install",
 				"-r", "requirements.txt",
 				"--target", staging,
 				"--upgrade",
@@ -871,6 +911,7 @@ func (p *PythonDriver) Build(ctx context.Context, dir string, opts Options) (Bui
 				"--abi", abiTag,
 				"--only-binary", ":all:",
 			)
+			pipCmd, done, err := opts.Sandbox.Command(ctx, Step{Dir: dir, Network: true}, pipBin, pipArgs...)
 			if err != nil {
 				return BuildResult{}, fmt.Errorf("python driver: %w", err)
 			}
