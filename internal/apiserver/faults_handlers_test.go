@@ -156,7 +156,9 @@ func TestHandlers_UnknownTargets(t *testing.T) {
 		{"Volume.Get", api.VolumeCreateParams{Name: "ghost"}, api.CodeNotFound, "ghost"},
 		{"Volume.Get", api.VolumeCreateParams{}, -32602, "invalid volume parameters"},
 		{"Volume.Create", api.VolumeCreateParams{Name: "data", SizeBytes: -1}, -32602, "invalid volume parameters"},
-		{"Volume.Create", api.VolumeCreateParams{Name: "../escape", SizeBytes: 1 << 20}, -32000, ""},
+		{"Volume.Create", api.VolumeCreateParams{Name: "tiny", SizeBytes: 1024}, -32602, "too small"},
+		{"Volume.Create", api.VolumeCreateParams{Name: "unaligned", SizeBytes: 4<<20 + 1}, -32602, "multiple of 4096"},
+		{"Volume.Create", api.VolumeCreateParams{Name: "../escape", SizeBytes: 4 << 20}, -32000, ""},
 		{"Volume.Remove", api.VolumeRemoveParams{Name: "ghost"}, api.CodeNotFound, "ghost"},
 		{"Volume.Remove", api.VolumeRemoveParams{Name: "../networks"}, -32000, ""},
 		{"DNS.Resolve", api.DNSResolveParams{Name: "ghost", Network: faultNet}, -32000, "ghost"},
@@ -304,7 +306,7 @@ func TestHandlers_StreamedMethodsDisabled(t *testing.T) {
 // unreadable) yields an error for that request, not a crash.
 func TestHandlers_StoreDirectoryGone(t *testing.T) {
 	e := newFaultEnv(t)
-	_, err := e.vols.Create("data", 1<<20)
+	_, err := e.vols.Create("data", 4<<20)
 	require.NoError(t, err)
 	require.NoError(t, os.RemoveAll(e.netRoot))
 	require.NoError(t, os.RemoveAll(e.volRoot))
@@ -342,7 +344,7 @@ func TestHandlers_StoreDirectoryGone(t *testing.T) {
 // Removing things that are in use is refused, naming who uses them.
 func TestHandlers_RemoveInUse(t *testing.T) {
 	e := newFaultEnv(t)
-	vol, err := e.vols.Create("data", 1<<20)
+	vol, err := e.vols.Create("data", 4<<20)
 	require.NoError(t, err)
 	e.s.EnableBurrow(mkfsBurrow(false))
 	info, rpcErr := e.run(api.RunParams{Name: "web", NetworkName: faultNet, Volumes: []api.VolumeMountSpec{{Name: "data", GuestPath: "/data"}}})

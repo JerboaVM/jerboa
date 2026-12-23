@@ -30,7 +30,7 @@ func TestVolumeAPIWithSeparateClientStorage(t *testing.T) {
 	t.Cleanup(func() { _ = c.Close() })
 	_, err = c.VolumeGet(ctx, "missing")
 	require.True(t, api.IsNotFound(err))
-	v, err := c.VolumeCreate(ctx, "new", 8192)
+	v, err := c.VolumeCreate(ctx, "new", 4<<20)
 	require.NoError(t, err)
 	require.FileExists(t, v.DiskPath)
 	data := []byte("legacy volume bytes")
@@ -52,7 +52,7 @@ func TestDaemonOwnedVolume(t *testing.T) {
 	require.NoError(t, err)
 	mgr := vm.NewMockManager()
 	s := &Server{mgr: mgr, volStore: store}
-	raw, err := json.Marshal(api.VolumeCreateParams{Name: "data", SizeBytes: 8192})
+	raw, err := json.Marshal(api.VolumeCreateParams{Name: "data", SizeBytes: 4 << 20})
 	require.NoError(t, err)
 	result, rpcErr := s.handleVolume("Volume.Create", raw)
 	require.Nil(t, rpcErr)

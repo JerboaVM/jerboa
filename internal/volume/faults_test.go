@@ -71,12 +71,12 @@ func TestFaults_CreateIsAllOrNothing(t *testing.T) {
 		t.Run(f.Name, func(t *testing.T) {
 			root := t.TempDir()
 			s := openStore(t, root)
-			keep, err := s.Create("keep", mib)
+			keep, err := s.Create("keep", MinSizeBytes)
 			require.NoError(t, err)
 			writeData(t, keep, "precious")
 
 			inj := durabletest.Inject(t, f, 0, nil)
-			_, err = s.Create("fresh", mib)
+			_, err = s.Create("fresh", MinSizeBytes)
 			require.True(t, inj.Fired())
 			durable.SetFault(nil)
 
@@ -94,7 +94,7 @@ func TestFaults_CreateIsAllOrNothing(t *testing.T) {
 			// The name is free to try again, and the staging left by a crash
 			// is reclaimed.
 			if err != nil {
-				_, err = s.Create("fresh", mib)
+				_, err = s.Create("fresh", MinSizeBytes)
 				require.NoError(t, err)
 			}
 			s.SweepStaging(0)
@@ -111,7 +111,7 @@ func TestFaults_CreateInReadOnlyStore(t *testing.T) {
 	root := t.TempDir()
 	s := openStore(t, root)
 	require.NoError(t, os.Chmod(root, 0o500))
-	_, err := s.Create("blocked", mib)
+	_, err := s.Create("blocked", MinSizeBytes)
 	require.Error(t, err)
 	require.NoError(t, os.Chmod(root, 0o700))
 	assert.Empty(t, names(t, s))
@@ -125,19 +125,19 @@ func TestFaults_CreateWhenDiskCannotBeAllocated(t *testing.T) {
 	s := openStore(t, root)
 	orig := allocate
 	allocate = func(string, int64) error { return syscall.ENOSPC }
-	_, err := s.Create("big", mib)
+	_, err := s.Create("big", MinSizeBytes)
 	allocate = orig
 	require.ErrorIs(t, err, syscall.ENOSPC)
 	assert.Empty(t, names(t, s))
 	assert.Empty(t, s.Staging())
-	_, err = s.Create("big", mib)
+	_, err = s.Create("big", MinSizeBytes)
 	require.NoError(t, err)
 }
 
 func TestFaults_SweepStagingRemovesOnlyStaging(t *testing.T) {
 	root := t.TempDir()
 	s := openStore(t, root)
-	v, err := s.Create("data", mib)
+	v, err := s.Create("data", MinSizeBytes)
 	require.NoError(t, err)
 	writeData(t, v, "kept")
 
@@ -192,10 +192,10 @@ func TestFaults_UnreadableMetadataDoesNotCostTheData(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
 			s := openStore(t, root)
-			v, err := s.Create("data", 2*mib)
+			v, err := s.Create("data", 2*MinSizeBytes)
 			require.NoError(t, err)
 			writeData(t, v, "precious")
-			other, err := s.Create("other", mib)
+			other, err := s.Create("other", MinSizeBytes)
 			require.NoError(t, err)
 			writeData(t, other, "also")
 
@@ -208,7 +208,7 @@ func TestFaults_UnreadableMetadataDoesNotCostTheData(t *testing.T) {
 			got, err := s.Get("data")
 			require.NoError(t, err)
 			assert.Equal(t, "data", got.ID)
-			assert.Equal(t, int64(2*mib), got.SizeBytes)
+			assert.Equal(t, int64(2*MinSizeBytes), got.SizeBytes)
 			assert.Equal(t, "data", got.Label)
 			assert.False(t, got.CreatedAt.IsZero())
 
@@ -222,7 +222,7 @@ func TestFaults_UnreadableMetadataDoesNotCostTheData(t *testing.T) {
 func TestFaults_RebuiltMetadataIsSaved(t *testing.T) {
 	root := t.TempDir()
 	s := openStore(t, root)
-	_, err := s.Create("data", mib)
+	_, err := s.Create("data", MinSizeBytes)
 	require.NoError(t, err)
 	meta := filepath.Join(root, "data", metaFile)
 	require.NoError(t, os.WriteFile(meta, []byte("{"), 0o600))
@@ -242,7 +242,7 @@ func TestFaults_RebuildSurvivesItsOwnWriteFailing(t *testing.T) {
 		t.Run(f.Name, func(t *testing.T) {
 			root := t.TempDir()
 			s := openStore(t, root)
-			v, err := s.Create("data", mib)
+			v, err := s.Create("data", MinSizeBytes)
 			require.NoError(t, err)
 			writeData(t, v, "precious")
 			require.NoError(t, os.WriteFile(filepath.Join(root, "data", metaFile), []byte("{"), 0o600))
@@ -259,7 +259,7 @@ func TestFaults_RebuildSurvivesItsOwnWriteFailing(t *testing.T) {
 func TestFaults_VolumeWithoutDiskIsNotAVolume(t *testing.T) {
 	root := t.TempDir()
 	s := openStore(t, root)
-	_, err := s.Create("data", mib)
+	_, err := s.Create("data", MinSizeBytes)
 	require.NoError(t, err)
 	require.NoError(t, os.Remove(filepath.Join(root, "data", "disk.img")))
 	require.NoError(t, os.Remove(filepath.Join(root, "data", metaFile)))
@@ -338,7 +338,7 @@ func TestFaults_RemoveThenCreateAgain(t *testing.T) {
 	root := t.TempDir()
 	s := openStore(t, root)
 	for i := range 5 {
-		v, err := s.Create("cycle", mib)
+		v, err := s.Create("cycle", MinSizeBytes)
 		require.NoError(t, err, "round %d", i)
 		writeData(t, v, fmt.Sprint(i))
 		require.NoError(t, s.Remove("cycle"))

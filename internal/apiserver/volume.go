@@ -11,6 +11,7 @@ import (
 	"os"
 
 	"github.com/AitorConS/jerboa/internal/api"
+	"github.com/AitorConS/jerboa/internal/volume"
 )
 
 func volumeRPCError(err error) *api.RPCError {
@@ -61,6 +62,9 @@ func (s *Server) handleVolume(method string, raw json.RawMessage) (any, *api.RPC
 	var err error
 	switch method {
 	case "Volume.Create":
+		if err := volume.ValidateSize(p.SizeBytes); err != nil {
+			return nil, &api.RPCError{Code: -32602, Message: "invalid volume parameters: " + err.Error()}
+		}
 		if p.Ephemeral {
 			result, err = s.volStore.CreateEphemeral(p.Name, p.SizeBytes)
 		} else {

@@ -241,7 +241,7 @@ func TestFaults_NodeDependencies(t *testing.T) {
 		dir := project(t, map[string]string{"package.json": pkgJSON})
 		_, err := (&NodeDriver{}).Build(context.Background(), dir, direct(&bytes.Buffer{}))
 		require.ErrorContains(t, err, "node driver")
-		assert.Contains(t, err.Error(), "executable file not found")
+		assert.Contains(t, err.Error(), "no Node package manager found in PATH")
 	})
 	t.Run("no package.json skips npm", func(t *testing.T) {
 		noTools(t)

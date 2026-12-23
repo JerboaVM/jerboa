@@ -50,7 +50,7 @@ func TestComposeRPCs(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "app.img"), []byte("disk"), 0o600))
-	file := "services:\n  db:\n    image: ./app.img\n    volumes: [\"data:/data\"]\n  web:\n    image: ./app.img\n    depends_on: [db]\nvolumes:\n  data:\n    size: 1M\n"
+	file := "services:\n  db:\n    image: ./app.img\n    volumes: [\"data:/data\"]\n  web:\n    image: ./app.img\n    depends_on: [db]\nvolumes:\n  data:\n    size: 4M\n"
 	const project = "/home/me/app/.jerboa-compose-01.json"
 
 	res, err := c.ComposeUp(ctx, api.ComposeUpParams{Project: project, Name: "/home/me/app/compose.yaml", Dir: dir, File: file})

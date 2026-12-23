@@ -24,11 +24,34 @@ import (
 
 const (
 	defaultSizeBytes = 1 << 30 // 1 GiB
-	metaFile         = "meta.json"
+	// MinSizeBytes is the smallest volume Burrow can format (4 MiB).
+	MinSizeBytes = 4 << 20
+	// BlockSize is the Burrow filesystem block size (4 KiB).
+	BlockSize = 4096
+	metaFile  = "meta.json"
 	// maxLabelLen mirrors the kernel's VOLUME_LABEL_MAX_LEN (32, NUL-terminated),
 	// so the usable label length is 31 bytes.
 	maxLabelLen = 31
 )
+
+// ValidateSize checks that sizeBytes can be formatted as a Burrow volume
+// (at least MinSizeBytes and a multiple of BlockSize). Zero requests the
+// default size (1 GiB).
+func ValidateSize(sizeBytes int64) error {
+	if sizeBytes == 0 {
+		return nil
+	}
+	if sizeBytes < 0 {
+		return fmt.Errorf("volume size must be positive, got %d bytes", sizeBytes)
+	}
+	if sizeBytes < MinSizeBytes {
+		return fmt.Errorf("volume size %d bytes is too small: minimum is 4 MiB (%d bytes)", sizeBytes, MinSizeBytes)
+	}
+	if sizeBytes%BlockSize != 0 {
+		return fmt.Errorf("volume size %d bytes must be a multiple of %d bytes", sizeBytes, BlockSize)
+	}
+	return nil
+}
 
 // tfsMagic is the signature at offset 0 of a volume of the C kernel's file
 // system (TFS), which Jerboa no longer mounts. Probe names it, so such a
@@ -96,7 +119,10 @@ func (s *Store) create(name string, sizeBytes int64, ephemeral bool) (*Volume, e
 	if err := naming.ValidateResourceName("volume", name); err != nil {
 		return nil, err
 	}
-	if sizeBytes <= 0 {
+	if err := ValidateSize(sizeBytes); err != nil {
+		return nil, err
+	}
+	if sizeBytes == 0 {
 		sizeBytes = defaultSizeBytes
 	}
 

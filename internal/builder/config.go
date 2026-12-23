@@ -155,9 +155,14 @@ type BuildConfig struct {
 	// volume can only be mounted onto a directory that already exists in the
 	// root image) and for scratch paths the program writes to at runtime.
 	Dirs []string `toml:"dirs"`
-	// InstallScripts lets npm run dependencies' install scripts (preinstall,
-	// install, postinstall). Off by default: they run on the build machine.
+	// InstallScripts lets the Node package manager run dependencies' install
+	// scripts (preinstall, install, postinstall). Off by default: they run on
+	// the build machine.
 	InstallScripts bool `toml:"install_scripts"`
+	// PackageManager selects the Node.js package manager for lang = "node"
+	// builds ("npm", "pnpm", "yarn", or "bun"). When empty, Jerboa detects it
+	// from package.json's "packageManager" field, lockfiles, or PATH.
+	PackageManager string `toml:"package_manager"`
 	// Sandbox, true when unset, confines the build steps that run on the
 	// build machine ([build] run and the language tools; see Sandbox).
 	// false runs them directly.
@@ -284,6 +289,11 @@ func validateConfig(cfg *Config) error {
 	if cfg.Build.Lang != "" {
 		if _, err := ParseLang(cfg.Build.Lang); err != nil {
 			return fmt.Errorf("build.lang: %w", err)
+		}
+	}
+	if cfg.Build.PackageManager != "" {
+		if _, err := ParseNodePackageManager(cfg.Build.PackageManager); err != nil {
+			return fmt.Errorf("build.package_manager: %w", err)
 		}
 	}
 

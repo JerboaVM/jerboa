@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -118,8 +119,10 @@ type Options struct {
 	// Output is where subprocess output (compiler, package manager, etc.) is written.
 	// If nil, defaults to os.Stderr.
 	Output io.Writer
-	// InstallScripts lets npm run the install scripts of dependencies.
+	// InstallScripts lets the Node package manager run the install scripts of dependencies.
 	InstallScripts bool
+	// PackageManager overrides Node.js package manager detection ("npm", "pnpm", "yarn", or "bun").
+	PackageManager string
 	// Sandbox confines the language tools, whose build scripts run project
 	// and dependency code. They keep network access to fetch dependencies.
 	Sandbox Sandbox
@@ -215,8 +218,158 @@ func (n *NodeDriver) Detect(dir string) bool {
 	return err == nil
 }
 
-// Build runs npm install and returns the source directory with node entrypoint.
-// The result includes Packages=["node:20"] so the caller can resolve the Node runtime.
+// ParseNodePackageManager validates a Node.js package manager name.
+// Empty string means auto-detect.
+func ParseNodePackageManager(s string) (string, error) {
+	pm := strings.ToLower(strings.TrimSpace(s))
+	switch pm {
+	case "", "npm", "pnpm", "yarn", "bun":
+		return pm, nil
+	default:
+		return "", fmt.Errorf("unsupported Node package manager %q: use npm, pnpm, yarn, or bun", s)
+	}
+}
+
+// builderLookPath is exec.LookPath, replaceable in unit tests.
+var builderLookPath = exec.LookPath
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// resolveNodePackageManager picks the Node.js package manager for dir.
+// Priority: explicit override > package.json "packageManager" field >
+// lockfiles in dir > first available manager in PATH (npm, pnpm, yarn, bun).
+func resolveNodePackageManager(dir, override string) (string, error) {
+	if strings.TrimSpace(override) != "" {
+		return ParseNodePackageManager(override)
+	}
+
+	if data, err := os.ReadFile(filepath.Join(dir, "package.json")); err == nil {
+		var pkg struct {
+			PackageManager string `json:"packageManager"`
+		}
+		if json.Unmarshal(data, &pkg) == nil && strings.TrimSpace(pkg.PackageManager) != "" {
+			name, _, _ := strings.Cut(strings.TrimSpace(pkg.PackageManager), "@")
+			if pm, err := ParseNodePackageManager(name); err == nil && pm != "" {
+				return pm, nil
+			}
+		}
+	}
+
+	lockfiles := []struct {
+		file string
+		pm   string
+	}{
+		{"pnpm-lock.yaml", "pnpm"},
+		{"yarn.lock", "yarn"},
+		{"bun.lock", "bun"},
+		{"bun.lockb", "bun"},
+		{"package-lock.json", "npm"},
+		{"npm-shrinkwrap.json", "npm"},
+	}
+	for _, lf := range lockfiles {
+		if fileExists(filepath.Join(dir, lf.file)) {
+			return lf.pm, nil
+		}
+	}
+
+	for _, candidate := range []string{"npm", "pnpm", "yarn", "bun"} {
+		if _, err := builderLookPath(candidate); err == nil {
+			return candidate, nil
+		}
+	}
+	return "", fmt.Errorf("no Node package manager found in PATH (tried npm, pnpm, yarn, bun); install one or set --package-manager / [build] package_manager")
+}
+
+// isYarnBerry reports whether the Yarn installation or project uses Yarn v2+
+// (Berry), whose CLI flags differ from Yarn Classic v1.
+func isYarnBerry(ctx context.Context, dir string, sb Sandbox) bool {
+	if fileExists(filepath.Join(dir, ".yarnrc.yml")) {
+		return true
+	}
+	cmd, done, err := sb.Command(ctx, Step{Dir: dir, Network: false}, "yarn", "--version")
+	if err != nil {
+		return false
+	}
+	out, err := cmd.Output()
+	done()
+	if err != nil {
+		return false
+	}
+	ver := strings.TrimSpace(string(out))
+	majorStr, _, _ := strings.Cut(ver, ".")
+	major, err := strconv.Atoi(majorStr)
+	return err == nil && major >= 2
+}
+
+// nodeInstallCommand returns the executable, arguments, and extra environment
+// variables to install production dependencies with pm in dir.
+func nodeInstallCommand(ctx context.Context, dir, pm string, installScripts bool, sb Sandbox) (string, []string, []string) {
+	switch pm {
+	case "pnpm":
+		// --config.node-linker=hoisted produces a flat node_modules layout
+		// without symlinks into a virtual store, which packages cleanly into
+		// the guest image.
+		args := []string{"install", "--prod", "--config.node-linker=hoisted"}
+		if fileExists(filepath.Join(dir, "pnpm-lock.yaml")) {
+			args = append(args, "--frozen-lockfile")
+		}
+		if !installScripts {
+			args = append(args, "--ignore-scripts")
+		}
+		return "pnpm", args, []string{"pnpm_config_update_notifier=false"}
+	case "yarn":
+		if isYarnBerry(ctx, dir, sb) {
+			args := []string{"install"}
+			if fileExists(filepath.Join(dir, "yarn.lock")) {
+				args = append(args, "--immutable")
+			}
+			extra := []string{"YARN_NODE_LINKER=node-modules"}
+			if !installScripts {
+				extra = append(extra, "YARN_ENABLE_SCRIPTS=false")
+			}
+			return "yarn", args, extra
+		}
+		args := []string{"install", "--production"}
+		if fileExists(filepath.Join(dir, "yarn.lock")) {
+			args = append(args, "--frozen-lockfile")
+		}
+		if !installScripts {
+			args = append(args, "--ignore-scripts")
+		}
+		return "yarn", args, nil
+	case "bun":
+		args := []string{"install", "--production"}
+		if fileExists(filepath.Join(dir, "bun.lock")) || fileExists(filepath.Join(dir, "bun.lockb")) {
+			args = append(args, "--frozen-lockfile")
+		}
+		if !installScripts {
+			args = append(args, "--ignore-scripts")
+		}
+		return "bun", args, nil
+	default: // npm
+		// npm ci is faster and reproducible when a lockfile exists; --omit=dev
+		// replaces the deprecated --production. --no-audit/--no-fund skip
+		// network round-trips that only produce advisory output.
+		sub := "install"
+		if fileExists(filepath.Join(dir, "package-lock.json")) {
+			sub = "ci"
+		}
+		args := []string{sub, "--omit=dev", "--no-audit", "--no-fund"}
+		if !installScripts {
+			// Dependencies' install scripts run arbitrary code on the build
+			// machine; [build] install_scripts = true opts back in.
+			args = append(args, "--ignore-scripts")
+		}
+		return "npm", args, nil
+	}
+}
+
+// Build installs dependencies (when package.json is present) using the selected
+// or detected Node.js package manager (npm, pnpm, yarn, or bun) and returns the
+// source directory with the node entrypoint.
 func (n *NodeDriver) Build(ctx context.Context, dir string, opts Options) (BuildResult, error) {
 	entrypoint, err := nodeEntrypoint(dir, opts.Entrypoint)
 	if err != nil {
@@ -233,9 +386,18 @@ func (n *NodeDriver) Build(ctx context.Context, dir string, opts Options) (Build
 		return BuildResult{}, fmt.Errorf("build dependencies: %w", pkgJSONErr)
 	}
 	if pkgJSONErr == nil {
+		pm, err := resolveNodePackageManager(dir, opts.PackageManager)
+		if err != nil {
+			return BuildResult{}, fmt.Errorf("node driver: %w", err)
+		}
 		nodeHash := sha256.New()
-		_, _ = nodeHash.Write([]byte(nodeVersion + "\n" + runtime.GOOS + "/" + runtime.GOARCH + "\n" + strconv.FormatBool(opts.InstallScripts)))
-		for _, name := range []string{"package.json", "package-lock.json", "npm-shrinkwrap.json", ".npmrc"} {
+		_, _ = nodeHash.Write([]byte(pm + "\n" + nodeVersion + "\n" + runtime.GOOS + "/" + runtime.GOARCH + "\n" + strconv.FormatBool(opts.InstallScripts)))
+		for _, name := range []string{
+			"package.json", "package-lock.json", "npm-shrinkwrap.json", ".npmrc",
+			"pnpm-lock.yaml", "pnpm-workspace.yaml",
+			"yarn.lock", ".yarnrc.yml",
+			"bun.lock", "bun.lockb",
+		} {
 			data, err := os.ReadFile(filepath.Join(dir, name))
 			if err != nil && !os.IsNotExist(err) {
 				return BuildResult{}, fmt.Errorf("build dependencies: %w", err)
@@ -246,20 +408,12 @@ func (n *NodeDriver) Build(ctx context.Context, dir string, opts Options) (Build
 		stampPath := filepath.Join(dir, "node_modules", ".jerboa-deps-stamp")
 		stamp := hex.EncodeToString(nodeHash.Sum(nil))
 		if readStamp(stampPath) != stamp {
-			// npm ci is faster and reproducible when a lockfile exists; --omit=dev
-			// replaces the deprecated --production. --no-audit/--no-fund skip
-			// network round-trips that only produce advisory output.
-			sub := "install"
-			if _, err := os.Stat(filepath.Join(dir, "package-lock.json")); err == nil {
-				sub = "ci"
+			bin, args, extraEnv := nodeInstallCommand(ctx, dir, pm, opts.InstallScripts, opts.Sandbox)
+			step := Step{Dir: dir, Network: true}
+			if len(extraEnv) > 0 {
+				step.Env = Env(extraEnv...)
 			}
-			args := []string{sub, "--omit=dev", "--no-audit", "--no-fund"}
-			if !opts.InstallScripts {
-				// Dependencies' install scripts run arbitrary code on the build
-				// machine; [build] install_scripts = true opts back in.
-				args = append(args, "--ignore-scripts")
-			}
-			installCmd, done, err := opts.Sandbox.Command(ctx, Step{Dir: dir, Network: true}, "npm", args...)
+			installCmd, done, err := opts.Sandbox.Command(ctx, step, bin, args...)
 			if err != nil {
 				return BuildResult{}, fmt.Errorf("node driver: %w", err)
 			}
@@ -269,7 +423,7 @@ func (n *NodeDriver) Build(ctx context.Context, dir string, opts Options) (Build
 			err = installCmd.Run()
 			done()
 			if err != nil {
-				return BuildResult{}, fmt.Errorf("node driver: npm install: %w", err)
+				return BuildResult{}, fmt.Errorf("node driver: %s install: %w", pm, err)
 			}
 			if err := os.MkdirAll(filepath.Dir(stampPath), 0o755); err != nil {
 				return BuildResult{}, fmt.Errorf("build dependencies: %w", err)
@@ -839,9 +993,145 @@ func (r *RustDriver) Detect(dir string) bool {
 	return err == nil
 }
 
+// rustHostGOOS, rustHostGOARCH, and rustcToolchainInfo are replaceable in unit tests.
+var (
+	rustHostGOOS       = runtime.GOOS
+	rustHostGOARCH     = runtime.GOARCH
+	rustcToolchainInfo = queryRustcToolchainInfo
+)
+
+func queryRustcToolchainInfo(ctx context.Context) (sysroot, hostTriple string, ok bool) {
+	srOut, err := exec.CommandContext(ctx, "rustc", "--print", "sysroot").Output()
+	if err != nil {
+		return "", "", false
+	}
+	sysroot = strings.TrimSpace(string(srOut))
+	if sysroot == "" {
+		return "", "", false
+	}
+	vvOut, err := exec.CommandContext(ctx, "rustc", "-vV").Output()
+	if err != nil {
+		return sysroot, "", false
+	}
+	for _, line := range strings.Split(string(vvOut), "\n") {
+		if h, found := strings.CutPrefix(strings.TrimSpace(line), "host:"); found {
+			hostTriple = strings.TrimSpace(h)
+			break
+		}
+	}
+	return sysroot, hostTriple, hostTriple != ""
+}
+
+// rustLinkerConfigured reports whether the user already configured a linker
+// for target via environment variables or Cargo config files.
+func rustLinkerConfigured(dir, target, envPrefix string, extraEnv []string) bool {
+	key := envPrefix + "_LINKER"
+	if v, ok := os.LookupEnv(key); ok && strings.TrimSpace(v) != "" {
+		return true
+	}
+	for _, kv := range extraEnv {
+		if k, v, ok := strings.Cut(kv, "="); ok && k == key && strings.TrimSpace(v) != "" {
+			return true
+		}
+	}
+	paths := []string{
+		filepath.Join(dir, ".cargo", "config.toml"),
+		filepath.Join(dir, ".cargo", "config"),
+	}
+	cargoHome := os.Getenv("CARGO_HOME")
+	if cargoHome == "" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			cargoHome = filepath.Join(home, ".cargo")
+		}
+	}
+	if cargoHome != "" {
+		paths = append(paths, filepath.Join(cargoHome, "config.toml"), filepath.Join(cargoHome, "config"))
+	}
+	for _, p := range paths {
+		data, err := os.ReadFile(p) //nolint:gosec // project or user Cargo config
+		if err != nil {
+			continue
+		}
+		var cfg struct {
+			Target map[string]struct {
+				Linker string `toml:"linker"`
+			} `toml:"target"`
+		}
+		if toml.Unmarshal(data, &cfg) != nil {
+			continue
+		}
+		if t, ok := cfg.Target[target]; ok && strings.TrimSpace(t.Linker) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// rustCrossEnv checks target availability (when rustc is present) and, when
+// cross-compiling without an explicit linker, configures either an installed
+// musl-gcc cross-linker or Rust's bundled rust-lld for static musl linking.
+func rustCrossEnv(ctx context.Context, dir string, platform Platform, target string, extraEnv []string) ([]string, error) {
+	sysroot, hostTriple, hasRustc := rustcToolchainInfo(ctx)
+	if hasRustc {
+		rustlib := filepath.Join(sysroot, "lib", "rustlib")
+		if info, err := os.Stat(rustlib); err == nil && info.IsDir() {
+			if _, err := os.Stat(filepath.Join(rustlib, target)); os.IsNotExist(err) {
+				return nil, fmt.Errorf("target %s is not installed (run: rustup target add %s)", target, target)
+			}
+		}
+	}
+
+	if rustHostGOOS == "linux" && platform.Arch == rustHostGOARCH {
+		return nil, nil
+	}
+
+	prefix := "CARGO_TARGET_" + strings.ToUpper(strings.ReplaceAll(target, "-", "_"))
+	if rustLinkerConfigured(dir, target, prefix, extraEnv) {
+		return nil, nil
+	}
+
+	muslArch := "x86_64"
+	if platform.Arch == "arm64" {
+		muslArch = "aarch64"
+	}
+	if gccPath, err := builderLookPath(muslArch + "-linux-musl-gcc"); err == nil {
+		return []string{prefix + "_LINKER=" + gccPath}, nil
+	}
+
+	if hasRustc {
+		lldName := "rust-lld"
+		if rustHostGOOS == "windows" {
+			lldName = "rust-lld.exe"
+		}
+		lldPath := filepath.Join(sysroot, "lib", "rustlib", hostTriple, "bin", lldName)
+		if fileExists(lldPath) {
+			rfKey := prefix + "_RUSTFLAGS"
+			baseFlags := strings.TrimSpace(os.Getenv(rfKey))
+			if baseFlags == "" {
+				baseFlags = strings.TrimSpace(os.Getenv("RUSTFLAGS"))
+			}
+			var parts []string
+			if baseFlags != "" {
+				parts = append(parts, baseFlags)
+			}
+			if !strings.Contains(baseFlags, "linker-flavor=") {
+				parts = append(parts, "-C linker-flavor=ld.lld")
+			}
+			if !strings.Contains(baseFlags, "crt-static") {
+				parts = append(parts, "-C target-feature=+crt-static")
+			}
+			return []string{
+				prefix + "_LINKER=" + lldPath,
+				rfKey + "=" + strings.Join(parts, " "),
+			}, nil
+		}
+	}
+	return nil, nil
+}
+
 // Build compiles a Rust project into a static ELF binary using
-// `cargo build --release --target x86_64-unknown-linux-musl`.
-// Requires the musl target to be installed: `rustup target add x86_64-unknown-linux-musl`.
+// `cargo build --release --target <arch>-unknown-linux-musl`.
+// Requires the musl target to be installed: `rustup target add <arch>-unknown-linux-musl`.
 func (r *RustDriver) Build(ctx context.Context, dir string, opts Options) (BuildResult, error) {
 	platform := opts.Platform
 	if platform.OS == "" {
@@ -849,17 +1139,23 @@ func (r *RustDriver) Build(ctx context.Context, dir string, opts Options) (Build
 	}
 	target := platform.RustTarget()
 
+	crossEnv, err := rustCrossEnv(ctx, dir, platform, target, opts.Env)
+	if err != nil {
+		return BuildResult{}, fmt.Errorf("rust driver: %w", err)
+	}
+
 	args := []string{"build", "--release", "--target", target}
 	if len(opts.BuildArgs) > 0 {
 		args = append(args, opts.BuildArgs...)
 	}
 
-	env := Env("CARGO_BUILD_TARGET=" + target)
+	env := append(Env("CARGO_BUILD_TARGET="+target), crossEnv...)
 	if !rustStripConfigured(dir) {
 		// Symbols and debug info are a large share of a release binary and a
 		// unikernel never reads them.
 		env = append(env, "CARGO_PROFILE_RELEASE_STRIP=symbols")
 	}
+	env = append(env, opts.Env...)
 	cmd, done, err := opts.Sandbox.Command(ctx, Step{Dir: dir, Network: true, Env: env}, "cargo", args...)
 	if err != nil {
 		return BuildResult{}, fmt.Errorf("rust driver: %w", err)

@@ -270,8 +270,9 @@ func TestVMRecordsSurvive(t *testing.T) {
 
 // inspectShowsNameSince is the release whose `jerboa inspect` printed the
 // image a VM was run from by the name it was given, not by its digest, and
-// hid the values of secret-looking environment variables.
-const inspectShowsNameSince = "v0.1.2"
+// hid the values of secret-looking environment variables. The restarted 0.1.0
+// line has this behavior from v0.1.0.
+const inspectShowsNameSince = "v0.1.0"
 
 // assertSameVM compares a VM record with what the released CLI printed.
 func assertSameVM(t *testing.T, f *upgradetest.Fixture, want upgradetest.VM, v *vm.VM) {

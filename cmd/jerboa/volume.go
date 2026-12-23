@@ -390,6 +390,9 @@ files a program reads (configuration, routes, a site):
 			if sizeBytes <= 0 {
 				return fmt.Errorf("volume create: --size must be greater than 0, got %q", size)
 			}
+			if err := volume.ValidateSize(sizeBytes); err != nil {
+				return fmt.Errorf("volume create: --size: %w", err)
+			}
 			// The directory is checked before the volume is made: a typo
 			// must not leave an empty volume that the retry collides with.
 			var dirFiles []pkg.File

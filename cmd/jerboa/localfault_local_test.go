@@ -168,7 +168,7 @@ func lfLegacyVolume(t *testing.T, name, content string) (storeFlag string, disk 
 	root := t.TempDir()
 	store, err := volume.NewStore(filepath.Join(root, "volumes"))
 	require.NoError(t, err)
-	v, err := store.Create(name, 1<<20)
+	v, err := store.Create(name, volume.MinSizeBytes)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(v.DiskPath, []byte(content), 0o600))
 	return filepath.Join(root, "images"), v.DiskPath

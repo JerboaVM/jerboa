@@ -112,7 +112,7 @@ func TestRunFault_RefusedBeforeCreate(t *testing.T) {
 // address exists, and the volume is not formatted behind the user's back.
 func TestRunFault_UnusableVolume(t *testing.T) {
 	e := newFaultEnv(t)
-	vol, err := e.vols.Create("data", 1<<20)
+	vol, err := e.vols.Create("data", 4<<20)
 	require.NoError(t, err)
 	before, err := os.ReadFile(vol.DiskPath)
 	require.NoError(t, err)

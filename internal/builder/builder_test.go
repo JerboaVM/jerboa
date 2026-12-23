@@ -498,3 +498,194 @@ func TestRustStripConfigured(t *testing.T) {
 	t.Setenv("CARGO_PROFILE_RELEASE_STRIP", "none")
 	require.True(t, rustStripConfigured(t.TempDir()))
 }
+
+func TestParseNodePackageManager(t *testing.T) {
+	for _, valid := range []string{"", "npm", "pnpm", "yarn", "bun", " PNPM "} {
+		got, err := ParseNodePackageManager(valid)
+		require.NoError(t, err, valid)
+		if valid == "" {
+			require.Empty(t, got)
+		}
+	}
+	_, err := ParseNodePackageManager("deno")
+	require.ErrorContains(t, err, "unsupported Node package manager")
+}
+
+func TestResolveNodePackageManager(t *testing.T) {
+	origLookPath := builderLookPath
+	t.Cleanup(func() { builderLookPath = origLookPath })
+
+	t.Run("explicit override wins", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "pnpm-lock.yaml"), []byte(""), 0o644))
+		pm, err := resolveNodePackageManager(dir, "yarn")
+		require.NoError(t, err)
+		require.Equal(t, "yarn", pm)
+	})
+
+	t.Run("packageManager field in package.json", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"packageManager":"pnpm@11.25.0"}`), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "package-lock.json"), []byte("{}"), 0o644))
+		pm, err := resolveNodePackageManager(dir, "")
+		require.NoError(t, err)
+		require.Equal(t, "pnpm", pm)
+	})
+
+	t.Run("lockfile detection", func(t *testing.T) {
+		for file, want := range map[string]string{
+			"pnpm-lock.yaml":      "pnpm",
+			"yarn.lock":           "yarn",
+			"bun.lock":            "bun",
+			"bun.lockb":           "bun",
+			"package-lock.json":   "npm",
+			"npm-shrinkwrap.json": "npm",
+		} {
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, file), []byte(""), 0o644))
+			pm, err := resolveNodePackageManager(dir, "")
+			require.NoError(t, err, file)
+			require.Equal(t, want, pm, file)
+		}
+	})
+
+	t.Run("falls back to first available manager in PATH", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"app"}`), 0o644))
+		builderLookPath = func(name string) (string, error) {
+			if name == "pnpm" {
+				return "/usr/local/bin/pnpm", nil
+			}
+			return "", os.ErrNotExist
+		}
+		pm, err := resolveNodePackageManager(dir, "")
+		require.NoError(t, err)
+		require.Equal(t, "pnpm", pm)
+	})
+
+	t.Run("errors when none installed", func(t *testing.T) {
+		dir := t.TempDir()
+		builderLookPath = func(string) (string, error) { return "", os.ErrNotExist }
+		_, err := resolveNodePackageManager(dir, "")
+		require.ErrorContains(t, err, "no Node package manager found in PATH")
+	})
+}
+
+func TestNodeInstallCommand(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("pnpm hoisted with lockfile and ignore-scripts", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "pnpm-lock.yaml"), []byte(""), 0o644))
+		bin, args, extra := nodeInstallCommand(ctx, dir, "pnpm", false, Sandbox{Off: true})
+		require.Equal(t, "pnpm", bin)
+		require.Equal(t, []string{"install", "--prod", "--config.node-linker=hoisted", "--frozen-lockfile", "--ignore-scripts"}, args)
+		require.Contains(t, extra, "pnpm_config_update_notifier=false")
+	})
+
+	t.Run("yarn berry via .yarnrc.yml", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, ".yarnrc.yml"), []byte("nodeLinker: node-modules\n"), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "yarn.lock"), []byte(""), 0o644))
+		bin, args, extra := nodeInstallCommand(ctx, dir, "yarn", false, Sandbox{Off: true})
+		require.Equal(t, "yarn", bin)
+		require.Equal(t, []string{"install", "--immutable"}, args)
+		require.Contains(t, extra, "YARN_NODE_LINKER=node-modules")
+		require.Contains(t, extra, "YARN_ENABLE_SCRIPTS=false")
+	})
+
+	t.Run("bun with install_scripts enabled", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "bun.lock"), []byte(""), 0o644))
+		bin, args, extra := nodeInstallCommand(ctx, dir, "bun", true, Sandbox{Off: true})
+		require.Equal(t, "bun", bin)
+		require.Equal(t, []string{"install", "--production", "--frozen-lockfile"}, args)
+		require.Empty(t, extra)
+	})
+}
+
+func TestRustCrossEnv(t *testing.T) {
+	origGOOS, origGOARCH := rustHostGOOS, rustHostGOARCH
+	origLookPath := builderLookPath
+	origRustc := rustcToolchainInfo
+	t.Cleanup(func() {
+		rustHostGOOS, rustHostGOARCH = origGOOS, origGOARCH
+		builderLookPath = origLookPath
+		rustcToolchainInfo = origRustc
+	})
+
+	t.Run("missing rustup target returns actionable error", func(t *testing.T) {
+		sysroot := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(sysroot, "lib", "rustlib", "aarch64-apple-darwin"), 0o755))
+		rustHostGOOS, rustHostGOARCH = "darwin", "arm64"
+		rustcToolchainInfo = func(context.Context) (string, string, bool) {
+			return sysroot, "aarch64-apple-darwin", true
+		}
+		_, err := rustCrossEnv(context.Background(), t.TempDir(), Platform{OS: "linux", Arch: "arm64"}, "aarch64-unknown-linux-musl", nil)
+		require.ErrorContains(t, err, "rustup target add aarch64-unknown-linux-musl")
+	})
+
+	t.Run("native linux skips linker override", func(t *testing.T) {
+		rustHostGOOS, rustHostGOARCH = "linux", "amd64"
+		rustcToolchainInfo = func(context.Context) (string, string, bool) { return "", "", false }
+		env, err := rustCrossEnv(context.Background(), t.TempDir(), Platform{OS: "linux", Arch: "amd64"}, "x86_64-unknown-linux-musl", nil)
+		require.NoError(t, err)
+		require.Nil(t, env)
+	})
+
+	t.Run("prefers musl-gcc when present", func(t *testing.T) {
+		rustHostGOOS, rustHostGOARCH = "darwin", "arm64"
+		rustcToolchainInfo = func(context.Context) (string, string, bool) { return "", "", false }
+		builderLookPath = func(name string) (string, error) {
+			if name == "aarch64-linux-musl-gcc" {
+				return "/opt/homebrew/bin/aarch64-linux-musl-gcc", nil
+			}
+			return "", os.ErrNotExist
+		}
+		t.Setenv("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER", "")
+		t.Setenv("CARGO_HOME", t.TempDir())
+		env, err := rustCrossEnv(context.Background(), t.TempDir(), Platform{OS: "linux", Arch: "arm64"}, "aarch64-unknown-linux-musl", nil)
+		require.NoError(t, err)
+		require.Equal(t, []string{"CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=/opt/homebrew/bin/aarch64-linux-musl-gcc"}, env)
+	})
+
+	t.Run("falls back to bundled rust-lld and preserves RUSTFLAGS", func(t *testing.T) {
+		sysroot := t.TempDir()
+		lldDir := filepath.Join(sysroot, "lib", "rustlib", "aarch64-apple-darwin", "bin")
+		require.NoError(t, os.MkdirAll(lldDir, 0o755))
+		require.NoError(t, os.MkdirAll(filepath.Join(sysroot, "lib", "rustlib", "aarch64-unknown-linux-musl"), 0o755))
+		lldPath := filepath.Join(lldDir, "rust-lld")
+		require.NoError(t, os.WriteFile(lldPath, []byte(""), 0o755))
+
+		rustHostGOOS, rustHostGOARCH = "darwin", "arm64"
+		rustcToolchainInfo = func(context.Context) (string, string, bool) {
+			return sysroot, "aarch64-apple-darwin", true
+		}
+		builderLookPath = func(string) (string, error) { return "", os.ErrNotExist }
+		t.Setenv("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER", "")
+		t.Setenv("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS", "")
+		t.Setenv("RUSTFLAGS", "-C opt-level=3")
+		t.Setenv("CARGO_HOME", t.TempDir())
+
+		env, err := rustCrossEnv(context.Background(), t.TempDir(), Platform{OS: "linux", Arch: "arm64"}, "aarch64-unknown-linux-musl", nil)
+		require.NoError(t, err)
+		require.Equal(t, []string{
+			"CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=" + lldPath,
+			"CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS=-C opt-level=3 -C linker-flavor=ld.lld -C target-feature=+crt-static",
+		}, env)
+	})
+
+	t.Run("respects explicit user linker in .cargo/config.toml", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, ".cargo"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, ".cargo", "config.toml"),
+			[]byte("[target.aarch64-unknown-linux-musl]\nlinker = \"my-linker\"\n"), 0o644))
+		rustHostGOOS, rustHostGOARCH = "darwin", "arm64"
+		rustcToolchainInfo = func(context.Context) (string, string, bool) { return "", "", false }
+		t.Setenv("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER", "")
+		t.Setenv("CARGO_HOME", t.TempDir())
+		env, err := rustCrossEnv(context.Background(), dir, Platform{OS: "linux", Arch: "arm64"}, "aarch64-unknown-linux-musl", nil)
+		require.NoError(t, err)
+		require.Nil(t, env)
+	})
+}

@@ -108,7 +108,7 @@ func TestToolCachesAreJerboasOwn(t *testing.T) {
 		k, v, _ := strings.Cut(kv, "=")
 		vars[k] = v
 	}
-	for _, k := range []string{"npm_config_cache", "PIP_CACHE_DIR", "GOCACHE", "GOMODCACHE", "CARGO_HOME", "XDG_CACHE_HOME"} {
+	for _, k := range []string{"npm_config_cache", "pnpm_config_store_dir", "PNPM_HOME", "YARN_CACHE_FOLDER", "BUN_INSTALL_CACHE_DIR", "PIP_CACHE_DIR", "GOCACHE", "GOMODCACHE", "CARGO_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"} {
 		require.True(t, within(vars[k], base), "%s=%s", k, vars[k])
 	}
 	for _, d := range dirs {
@@ -151,7 +151,7 @@ func TestToolCachesArePerProject(t *testing.T) {
 	require.NoError(t, os.MkdirAll(b, 0o755))
 
 	va, vb := toolCacheVars(t, a), toolCacheVars(t, b)
-	for _, k := range []string{"npm_config_cache", "npm_config_devdir", "PIP_CACHE_DIR", "GOCACHE", "GOMODCACHE", "CARGO_HOME", "XDG_CACHE_HOME"} {
+	for _, k := range []string{"npm_config_cache", "npm_config_devdir", "pnpm_config_store_dir", "PNPM_HOME", "YARN_CACHE_FOLDER", "BUN_INSTALL_CACHE_DIR", "PIP_CACHE_DIR", "GOCACHE", "GOMODCACHE", "CARGO_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"} {
 		require.NotEmpty(t, va[k], k)
 		require.NotEqual(t, va[k], vb[k], "%s is shared by two projects", k)
 		require.False(t, within(va[k], vb[k]) || within(vb[k], va[k]), "%s of one project lies in the other's", k)
