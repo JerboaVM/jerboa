@@ -612,14 +612,14 @@ func TestRustCrossEnv(t *testing.T) {
 		rustcToolchainInfo = func(context.Context, string, Sandbox) (string, string, bool) {
 			return sysroot, "aarch64-apple-darwin", true
 		}
-		_, err := rustCrossEnv(context.Background(), t.TempDir(), Sandbox{Off: true}, Platform{OS: "linux", Arch: "arm64"}, "aarch64-unknown-linux-musl", nil)
+		_, err := rustCrossEnv(context.Background(), t.TempDir(), Sandbox{Off: true}, Platform{OS: "linux", Arch: "arm64"}, "aarch64-unknown-linux-musl")
 		require.ErrorContains(t, err, "rustup target add aarch64-unknown-linux-musl")
 	})
 
 	t.Run("native linux skips linker override", func(t *testing.T) {
 		rustHostGOOS, rustHostGOARCH = "linux", "amd64"
 		rustcToolchainInfo = func(context.Context, string, Sandbox) (string, string, bool) { return "", "", false }
-		env, err := rustCrossEnv(context.Background(), t.TempDir(), Sandbox{Off: true}, Platform{OS: "linux", Arch: "amd64"}, "x86_64-unknown-linux-musl", nil)
+		env, err := rustCrossEnv(context.Background(), t.TempDir(), Sandbox{Off: true}, Platform{OS: "linux", Arch: "amd64"}, "x86_64-unknown-linux-musl")
 		require.NoError(t, err)
 		require.Nil(t, env)
 	})
@@ -635,7 +635,7 @@ func TestRustCrossEnv(t *testing.T) {
 		}
 		t.Setenv("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER", "")
 		t.Setenv("CARGO_HOME", t.TempDir())
-		env, err := rustCrossEnv(context.Background(), t.TempDir(), Sandbox{Off: true}, Platform{OS: "linux", Arch: "arm64"}, "aarch64-unknown-linux-musl", nil)
+		env, err := rustCrossEnv(context.Background(), t.TempDir(), Sandbox{Off: true}, Platform{OS: "linux", Arch: "arm64"}, "aarch64-unknown-linux-musl")
 		require.NoError(t, err)
 		require.Equal(t, []string{"CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=/opt/homebrew/bin/aarch64-linux-musl-gcc"}, env)
 	})
@@ -655,10 +655,12 @@ func TestRustCrossEnv(t *testing.T) {
 		builderLookPath = func(string) (string, error) { return "", os.ErrNotExist }
 		t.Setenv("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER", "")
 		t.Setenv("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS", "")
+		t.Setenv("CARGO_ENCODED_RUSTFLAGS", "")
+		t.Setenv("CARGO_BUILD_RUSTFLAGS", "")
 		t.Setenv("RUSTFLAGS", "-C opt-level=3")
 		t.Setenv("CARGO_HOME", t.TempDir())
 
-		env, err := rustCrossEnv(context.Background(), t.TempDir(), Sandbox{Off: true}, Platform{OS: "linux", Arch: "arm64"}, "aarch64-unknown-linux-musl", nil)
+		env, err := rustCrossEnv(context.Background(), t.TempDir(), Sandbox{Off: true}, Platform{OS: "linux", Arch: "arm64"}, "aarch64-unknown-linux-musl")
 		require.NoError(t, err)
 		require.Equal(t, []string{
 			"CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=" + lldPath,
@@ -666,7 +668,7 @@ func TestRustCrossEnv(t *testing.T) {
 		}, env)
 	})
 
-	t.Run("rust-lld fallback preserves .cargo/config.toml rustflags", func(t *testing.T) {
+	t.Run("rust-lld fallback preserves .cargo/config.toml, CARGO_BUILD_RUSTFLAGS and CARGO_ENCODED_RUSTFLAGS", func(t *testing.T) {
 		sysroot := t.TempDir()
 		lldDir := filepath.Join(sysroot, "lib", "rustlib", "aarch64-apple-darwin", "bin")
 		require.NoError(t, os.MkdirAll(lldDir, 0o755))
@@ -686,23 +688,33 @@ func TestRustCrossEnv(t *testing.T) {
 		builderLookPath = func(string) (string, error) { return "", os.ErrNotExist }
 		t.Setenv("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER", "")
 		t.Setenv("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS", "")
+		t.Setenv("CARGO_ENCODED_RUSTFLAGS", "")
+		t.Setenv("CARGO_BUILD_RUSTFLAGS", "")
 		t.Setenv("RUSTFLAGS", "")
 		t.Setenv("CARGO_HOME", t.TempDir())
 
-		env, err := rustCrossEnv(context.Background(), dir, Sandbox{Off: true}, Platform{OS: "linux", Arch: "arm64"}, "aarch64-unknown-linux-musl", nil)
+		env, err := rustCrossEnv(context.Background(), dir, Sandbox{Off: true}, Platform{OS: "linux", Arch: "arm64"}, "aarch64-unknown-linux-musl")
 		require.NoError(t, err)
 		require.Equal(t, []string{
 			"CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=" + lldPath,
 			"CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS=--cfg custom_flag -C linker-flavor=ld.lld -C target-feature=+crt-static",
 		}, env)
 
-		// opts.Env RUSTFLAGS takes precedence over .cargo/config.toml.
-		env2, err := rustCrossEnv(context.Background(), dir, Sandbox{Off: true}, Platform{OS: "linux", Arch: "arm64"}, "aarch64-unknown-linux-musl", []string{"RUSTFLAGS=--cfg from_opts"})
+		t.Setenv("CARGO_BUILD_RUSTFLAGS", "--cfg from_build_env")
+		env2, err := rustCrossEnv(context.Background(), dir, Sandbox{Off: true}, Platform{OS: "linux", Arch: "arm64"}, "aarch64-unknown-linux-musl")
 		require.NoError(t, err)
 		require.Equal(t, []string{
 			"CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=" + lldPath,
-			"CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS=--cfg from_opts -C linker-flavor=ld.lld -C target-feature=+crt-static",
+			"CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS=--cfg from_build_env -C linker-flavor=ld.lld -C target-feature=+crt-static",
 		}, env2)
+
+		t.Setenv("CARGO_ENCODED_RUSTFLAGS", "--cfg\x1ffrom_encoded")
+		env3, err := rustCrossEnv(context.Background(), dir, Sandbox{Off: true}, Platform{OS: "linux", Arch: "arm64"}, "aarch64-unknown-linux-musl")
+		require.NoError(t, err)
+		require.Equal(t, []string{
+			"CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=" + lldPath,
+			"CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS=--cfg from_encoded -C linker-flavor=ld.lld -C target-feature=+crt-static",
+		}, env3)
 	})
 
 	t.Run("respects explicit user linker in .cargo/config.toml", func(t *testing.T) {
@@ -714,7 +726,7 @@ func TestRustCrossEnv(t *testing.T) {
 		rustcToolchainInfo = func(context.Context, string, Sandbox) (string, string, bool) { return "", "", false }
 		t.Setenv("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER", "")
 		t.Setenv("CARGO_HOME", t.TempDir())
-		env, err := rustCrossEnv(context.Background(), dir, Sandbox{Off: true}, Platform{OS: "linux", Arch: "arm64"}, "aarch64-unknown-linux-musl", nil)
+		env, err := rustCrossEnv(context.Background(), dir, Sandbox{Off: true}, Platform{OS: "linux", Arch: "arm64"}, "aarch64-unknown-linux-musl")
 		require.NoError(t, err)
 		require.Nil(t, env)
 	})

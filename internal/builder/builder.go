@@ -287,7 +287,9 @@ func resolveNodePackageManager(dir, override string) (string, error) {
 // version number. A failed probe returns an error rather than silently
 // falling back to Classic flags against a Yarn Berry project.
 func yarnMajorVersion(ctx context.Context, dir string, sb Sandbox) (int, error) {
-	cmd, done, err := sb.Command(ctx, Step{Dir: dir, Network: false}, "yarn", "--version")
+	// Network: true matches the install step so a Corepack yarn shim can
+	// download a pinned packageManager version on first run.
+	cmd, done, err := sb.Command(ctx, Step{Dir: dir, Network: true}, "yarn", "--version")
 	if err != nil {
 		return 0, fmt.Errorf("detect yarn version: %w", err)
 	}
@@ -1072,21 +1074,6 @@ func cargoConfigPaths(dir string) []string {
 	return paths
 }
 
-func envLookupLast(extraEnv []string, key string) (string, bool) {
-	found := false
-	val := ""
-	for _, kv := range extraEnv {
-		if k, v, ok := strings.Cut(kv, "="); ok && k == key {
-			val = v
-			found = true
-		}
-	}
-	if found {
-		return val, true
-	}
-	return os.LookupEnv(key)
-}
-
 func parseCargoRustflags(v any) string {
 	switch x := v.(type) {
 	case string:
@@ -1106,13 +1093,20 @@ func parseCargoRustflags(v any) string {
 
 // rustEffectiveFlags resolves the existing rustflags Cargo would apply for
 // target (following Cargo's precedence: CARGO_TARGET_<T>_RUSTFLAGS >
-// RUSTFLAGS > target.<triple>.rustflags > build.rustflags) so the rust-lld
-// fallback preserves project and user flags instead of silently dropping them.
-func rustEffectiveFlags(dir, target, rfKey string, extraEnv []string) string {
-	if v, ok := envLookupLast(extraEnv, rfKey); ok && strings.TrimSpace(v) != "" {
+// CARGO_ENCODED_RUSTFLAGS > RUSTFLAGS > CARGO_BUILD_RUSTFLAGS >
+// target.<triple>.rustflags > build.rustflags) so the rust-lld fallback
+// preserves project and user flags instead of silently dropping them.
+func rustEffectiveFlags(dir, target, rfKey string) string {
+	if v, ok := os.LookupEnv(rfKey); ok && strings.TrimSpace(v) != "" {
 		return strings.TrimSpace(v)
 	}
-	if v, ok := envLookupLast(extraEnv, "RUSTFLAGS"); ok && strings.TrimSpace(v) != "" {
+	if v, ok := os.LookupEnv("CARGO_ENCODED_RUSTFLAGS"); ok && strings.TrimSpace(v) != "" {
+		return strings.TrimSpace(strings.ReplaceAll(v, "\x1f", " "))
+	}
+	if v, ok := os.LookupEnv("RUSTFLAGS"); ok && strings.TrimSpace(v) != "" {
+		return strings.TrimSpace(v)
+	}
+	if v, ok := os.LookupEnv("CARGO_BUILD_RUSTFLAGS"); ok && strings.TrimSpace(v) != "" {
 		return strings.TrimSpace(v)
 	}
 	var buildFlags string
@@ -1146,8 +1140,8 @@ func rustEffectiveFlags(dir, target, rfKey string, extraEnv []string) string {
 
 // rustLinkerConfigured reports whether the user already configured a linker
 // for target via environment variables or Cargo config files.
-func rustLinkerConfigured(dir, target, envPrefix string, extraEnv []string) bool {
-	if v, ok := envLookupLast(extraEnv, envPrefix+"_LINKER"); ok && strings.TrimSpace(v) != "" {
+func rustLinkerConfigured(dir, target, envPrefix string) bool {
+	if v, ok := os.LookupEnv(envPrefix + "_LINKER"); ok && strings.TrimSpace(v) != "" {
 		return true
 	}
 	for _, p := range cargoConfigPaths(dir) {
@@ -1173,7 +1167,7 @@ func rustLinkerConfigured(dir, target, envPrefix string, extraEnv []string) bool
 // rustCrossEnv checks target availability (when rustc is present) and, when
 // cross-compiling without an explicit linker, configures either an installed
 // musl-gcc cross-linker or Rust's bundled rust-lld for static musl linking.
-func rustCrossEnv(ctx context.Context, dir string, sb Sandbox, platform Platform, target string, extraEnv []string) ([]string, error) {
+func rustCrossEnv(ctx context.Context, dir string, sb Sandbox, platform Platform, target string) ([]string, error) {
 	sysroot, hostTriple, hasRustc := rustcToolchainInfo(ctx, dir, sb)
 	if hasRustc {
 		rustlib := filepath.Join(sysroot, "lib", "rustlib")
@@ -1189,7 +1183,7 @@ func rustCrossEnv(ctx context.Context, dir string, sb Sandbox, platform Platform
 	}
 
 	prefix := "CARGO_TARGET_" + strings.ToUpper(strings.ReplaceAll(target, "-", "_"))
-	if rustLinkerConfigured(dir, target, prefix, extraEnv) {
+	if rustLinkerConfigured(dir, target, prefix) {
 		return nil, nil
 	}
 
@@ -1209,7 +1203,7 @@ func rustCrossEnv(ctx context.Context, dir string, sb Sandbox, platform Platform
 		lldPath := filepath.Join(sysroot, "lib", "rustlib", hostTriple, "bin", lldName)
 		if fileExists(lldPath) {
 			rfKey := prefix + "_RUSTFLAGS"
-			baseFlags := rustEffectiveFlags(dir, target, rfKey, extraEnv)
+			baseFlags := rustEffectiveFlags(dir, target, rfKey)
 			var parts []string
 			if baseFlags != "" {
 				parts = append(parts, baseFlags)
@@ -1239,7 +1233,7 @@ func (r *RustDriver) Build(ctx context.Context, dir string, opts Options) (Build
 	}
 	target := platform.RustTarget()
 
-	crossEnv, err := rustCrossEnv(ctx, dir, opts.Sandbox, platform, target, opts.Env)
+	crossEnv, err := rustCrossEnv(ctx, dir, opts.Sandbox, platform, target)
 	if err != nil {
 		return BuildResult{}, fmt.Errorf("rust driver: %w", err)
 	}
@@ -1255,7 +1249,6 @@ func (r *RustDriver) Build(ctx context.Context, dir string, opts Options) (Build
 		// unikernel never reads them.
 		env = append(env, "CARGO_PROFILE_RELEASE_STRIP=symbols")
 	}
-	env = append(env, opts.Env...)
 	cmd, done, err := opts.Sandbox.Command(ctx, Step{Dir: dir, Network: true, Env: env}, "cargo", args...)
 	if err != nil {
 		return BuildResult{}, fmt.Errorf("rust driver: %w", err)
