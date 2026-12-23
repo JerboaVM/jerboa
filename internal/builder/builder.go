@@ -842,7 +842,7 @@ func resolvePipCommand(ctx context.Context, dir string, sb Sandbox, logOut io.Wr
 			return py, []string{"-m", "pip"}, nil
 		}
 		if ctx.Err() != nil {
-			return "", nil, ctx.Err()
+			return "", nil, fmt.Errorf("probe %s -m pip: %w", py, ctx.Err())
 		}
 	}
 	return "", nil, fmt.Errorf("no pip found in PATH (tried pip, pip3, python3 -m pip, python -m pip); install pip to build requirements.txt")
@@ -899,7 +899,8 @@ func (p *PythonDriver) Build(ctx context.Context, dir string, opts Options) (Bui
 			}
 			defer func() { _ = os.RemoveAll(staging) }()
 			abiTag := "cp" + strings.ReplaceAll(pythonVersion, ".", "")
-			pipArgs := append(pipPrefix,
+			pipArgs := append(make([]string, 0, len(pipPrefix)+13), pipPrefix...)
+			pipArgs = append(pipArgs,
 				"install",
 				"-r", "requirements.txt",
 				"--target", staging,
