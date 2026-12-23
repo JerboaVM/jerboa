@@ -322,11 +322,14 @@ func nodeInstallCommand(ctx context.Context, dir, pm string, installScripts bool
 		return "pnpm", args, []string{"pnpm_config_update_notifier=false"}
 	case "yarn":
 		if isYarnBerry(ctx, dir, sb) {
-			args := []string{"install"}
-			if fileExists(filepath.Join(dir, "yarn.lock")) {
-				args = append(args, "--immutable")
-			}
+			// Yarn Berry has no `install --production`; `workspaces focus
+			// --production` installs only production dependencies into a flat
+			// node_modules tree (YARN_NODE_LINKER=node-modules).
+			args := []string{"workspaces", "focus", "--production"}
 			extra := []string{"YARN_NODE_LINKER=node-modules"}
+			if fileExists(filepath.Join(dir, "yarn.lock")) {
+				extra = append(extra, "YARN_ENABLE_IMMUTABLE_INSTALLS=true")
+			}
 			if !installScripts {
 				extra = append(extra, "YARN_ENABLE_SCRIPTS=false")
 			}
@@ -1000,8 +1003,13 @@ var (
 	rustcToolchainInfo = queryRustcToolchainInfo
 )
 
-func queryRustcToolchainInfo(ctx context.Context) (sysroot, hostTriple string, ok bool) {
-	srOut, err := exec.CommandContext(ctx, "rustc", "--print", "sysroot").Output()
+func queryRustcToolchainInfo(ctx context.Context, dir string, sb Sandbox) (sysroot, hostTriple string, ok bool) {
+	srCmd, srDone, err := sb.Command(ctx, Step{Dir: dir, Network: false}, "rustc", "--print", "sysroot")
+	if err != nil {
+		return "", "", false
+	}
+	srOut, err := srCmd.Output()
+	srDone()
 	if err != nil {
 		return "", "", false
 	}
@@ -1009,7 +1017,12 @@ func queryRustcToolchainInfo(ctx context.Context) (sysroot, hostTriple string, o
 	if sysroot == "" {
 		return "", "", false
 	}
-	vvOut, err := exec.CommandContext(ctx, "rustc", "-vV").Output()
+	vvCmd, vvDone, err := sb.Command(ctx, Step{Dir: dir, Network: false}, "rustc", "-vV")
+	if err != nil {
+		return sysroot, "", false
+	}
+	vvOut, err := vvCmd.Output()
+	vvDone()
 	if err != nil {
 		return sysroot, "", false
 	}
@@ -1070,8 +1083,8 @@ func rustLinkerConfigured(dir, target, envPrefix string, extraEnv []string) bool
 // rustCrossEnv checks target availability (when rustc is present) and, when
 // cross-compiling without an explicit linker, configures either an installed
 // musl-gcc cross-linker or Rust's bundled rust-lld for static musl linking.
-func rustCrossEnv(ctx context.Context, dir string, platform Platform, target string, extraEnv []string) ([]string, error) {
-	sysroot, hostTriple, hasRustc := rustcToolchainInfo(ctx)
+func rustCrossEnv(ctx context.Context, dir string, sb Sandbox, platform Platform, target string, extraEnv []string) ([]string, error) {
+	sysroot, hostTriple, hasRustc := rustcToolchainInfo(ctx, dir, sb)
 	if hasRustc {
 		rustlib := filepath.Join(sysroot, "lib", "rustlib")
 		if info, err := os.Stat(rustlib); err == nil && info.IsDir() {
@@ -1139,7 +1152,7 @@ func (r *RustDriver) Build(ctx context.Context, dir string, opts Options) (Build
 	}
 	target := platform.RustTarget()
 
-	crossEnv, err := rustCrossEnv(ctx, dir, platform, target, opts.Env)
+	crossEnv, err := rustCrossEnv(ctx, dir, opts.Sandbox, platform, target, opts.Env)
 	if err != nil {
 		return BuildResult{}, fmt.Errorf("rust driver: %w", err)
 	}

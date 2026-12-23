@@ -583,14 +583,15 @@ func TestNodeInstallCommand(t *testing.T) {
 		require.Contains(t, extra, "pnpm_config_update_notifier=false")
 	})
 
-	t.Run("yarn berry via .yarnrc.yml", func(t *testing.T) {
+	t.Run("yarn berry via .yarnrc.yml skips devDependencies", func(t *testing.T) {
 		dir := t.TempDir()
 		require.NoError(t, os.WriteFile(filepath.Join(dir, ".yarnrc.yml"), []byte("nodeLinker: node-modules\n"), 0o644))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "yarn.lock"), []byte(""), 0o644))
 		bin, args, extra := nodeInstallCommand(ctx, dir, "yarn", false, Sandbox{Off: true})
 		require.Equal(t, "yarn", bin)
-		require.Equal(t, []string{"install", "--immutable"}, args)
+		require.Equal(t, []string{"workspaces", "focus", "--production"}, args)
 		require.Contains(t, extra, "YARN_NODE_LINKER=node-modules")
+		require.Contains(t, extra, "YARN_ENABLE_IMMUTABLE_INSTALLS=true")
 		require.Contains(t, extra, "YARN_ENABLE_SCRIPTS=false")
 	})
 
@@ -618,24 +619,24 @@ func TestRustCrossEnv(t *testing.T) {
 		sysroot := t.TempDir()
 		require.NoError(t, os.MkdirAll(filepath.Join(sysroot, "lib", "rustlib", "aarch64-apple-darwin"), 0o755))
 		rustHostGOOS, rustHostGOARCH = "darwin", "arm64"
-		rustcToolchainInfo = func(context.Context) (string, string, bool) {
+		rustcToolchainInfo = func(context.Context, string, Sandbox) (string, string, bool) {
 			return sysroot, "aarch64-apple-darwin", true
 		}
-		_, err := rustCrossEnv(context.Background(), t.TempDir(), Platform{OS: "linux", Arch: "arm64"}, "aarch64-unknown-linux-musl", nil)
+		_, err := rustCrossEnv(context.Background(), t.TempDir(), Sandbox{Off: true}, Platform{OS: "linux", Arch: "arm64"}, "aarch64-unknown-linux-musl", nil)
 		require.ErrorContains(t, err, "rustup target add aarch64-unknown-linux-musl")
 	})
 
 	t.Run("native linux skips linker override", func(t *testing.T) {
 		rustHostGOOS, rustHostGOARCH = "linux", "amd64"
-		rustcToolchainInfo = func(context.Context) (string, string, bool) { return "", "", false }
-		env, err := rustCrossEnv(context.Background(), t.TempDir(), Platform{OS: "linux", Arch: "amd64"}, "x86_64-unknown-linux-musl", nil)
+		rustcToolchainInfo = func(context.Context, string, Sandbox) (string, string, bool) { return "", "", false }
+		env, err := rustCrossEnv(context.Background(), t.TempDir(), Sandbox{Off: true}, Platform{OS: "linux", Arch: "amd64"}, "x86_64-unknown-linux-musl", nil)
 		require.NoError(t, err)
 		require.Nil(t, env)
 	})
 
 	t.Run("prefers musl-gcc when present", func(t *testing.T) {
 		rustHostGOOS, rustHostGOARCH = "darwin", "arm64"
-		rustcToolchainInfo = func(context.Context) (string, string, bool) { return "", "", false }
+		rustcToolchainInfo = func(context.Context, string, Sandbox) (string, string, bool) { return "", "", false }
 		builderLookPath = func(name string) (string, error) {
 			if name == "aarch64-linux-musl-gcc" {
 				return "/opt/homebrew/bin/aarch64-linux-musl-gcc", nil
@@ -644,7 +645,7 @@ func TestRustCrossEnv(t *testing.T) {
 		}
 		t.Setenv("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER", "")
 		t.Setenv("CARGO_HOME", t.TempDir())
-		env, err := rustCrossEnv(context.Background(), t.TempDir(), Platform{OS: "linux", Arch: "arm64"}, "aarch64-unknown-linux-musl", nil)
+		env, err := rustCrossEnv(context.Background(), t.TempDir(), Sandbox{Off: true}, Platform{OS: "linux", Arch: "arm64"}, "aarch64-unknown-linux-musl", nil)
 		require.NoError(t, err)
 		require.Equal(t, []string{"CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=/opt/homebrew/bin/aarch64-linux-musl-gcc"}, env)
 	})
@@ -658,7 +659,7 @@ func TestRustCrossEnv(t *testing.T) {
 		require.NoError(t, os.WriteFile(lldPath, []byte(""), 0o755))
 
 		rustHostGOOS, rustHostGOARCH = "darwin", "arm64"
-		rustcToolchainInfo = func(context.Context) (string, string, bool) {
+		rustcToolchainInfo = func(context.Context, string, Sandbox) (string, string, bool) {
 			return sysroot, "aarch64-apple-darwin", true
 		}
 		builderLookPath = func(string) (string, error) { return "", os.ErrNotExist }
@@ -667,7 +668,7 @@ func TestRustCrossEnv(t *testing.T) {
 		t.Setenv("RUSTFLAGS", "-C opt-level=3")
 		t.Setenv("CARGO_HOME", t.TempDir())
 
-		env, err := rustCrossEnv(context.Background(), t.TempDir(), Platform{OS: "linux", Arch: "arm64"}, "aarch64-unknown-linux-musl", nil)
+		env, err := rustCrossEnv(context.Background(), t.TempDir(), Sandbox{Off: true}, Platform{OS: "linux", Arch: "arm64"}, "aarch64-unknown-linux-musl", nil)
 		require.NoError(t, err)
 		require.Equal(t, []string{
 			"CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=" + lldPath,
@@ -681,10 +682,10 @@ func TestRustCrossEnv(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, ".cargo", "config.toml"),
 			[]byte("[target.aarch64-unknown-linux-musl]\nlinker = \"my-linker\"\n"), 0o644))
 		rustHostGOOS, rustHostGOARCH = "darwin", "arm64"
-		rustcToolchainInfo = func(context.Context) (string, string, bool) { return "", "", false }
+		rustcToolchainInfo = func(context.Context, string, Sandbox) (string, string, bool) { return "", "", false }
 		t.Setenv("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER", "")
 		t.Setenv("CARGO_HOME", t.TempDir())
-		env, err := rustCrossEnv(context.Background(), dir, Platform{OS: "linux", Arch: "arm64"}, "aarch64-unknown-linux-musl", nil)
+		env, err := rustCrossEnv(context.Background(), dir, Sandbox{Off: true}, Platform{OS: "linux", Arch: "arm64"}, "aarch64-unknown-linux-musl", nil)
 		require.NoError(t, err)
 		require.Nil(t, env)
 	})

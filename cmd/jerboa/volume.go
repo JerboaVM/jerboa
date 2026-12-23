@@ -430,7 +430,7 @@ files a program reads (configuration, routes, a site):
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&size, "size", "1G", "volume size (e.g. 512M, 1G, 2G)")
+	cmd.Flags().StringVar(&size, "size", "1G", "volume size, at least 4M and a multiple of 4096 bytes (e.g. 512M, 1G, 2G)")
 	cmd.Flags().StringVar(&seedImage, "seed-image", "", "seed the new volume with data from this image (local or registry reference)")
 	cmd.Flags().BoolVar(&verify, "verify", false, "require a valid signature when pulling --seed-image")
 	cmd.Flags().StringVar(&identity, "identity", "", "require a signature from this publisher identity when pulling --seed-image")

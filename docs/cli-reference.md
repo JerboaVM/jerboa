@@ -834,7 +834,7 @@ Flags:
 
 | Flag | Description |
 |---|---|
-| `--size` | Volume size, default `1G` |
+| `--size` | Volume size, default `1G` (minimum `4M`, must be a multiple of `4096` bytes) |
 | `--seed-image` | Seed the new volume from a Jerboa image (local or pulled from registry) |
 | `--verify` | Verify the seed image's Cosign signature when pulling |
 | `--identity` | Expected Cosign signer identity for `--verify` |
