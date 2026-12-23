@@ -747,3 +747,39 @@ func TestRustCrossEnv(t *testing.T) {
 		require.Nil(t, env)
 	})
 }
+
+func TestResolvePipCommand(t *testing.T) {
+	origLookPath := builderLookPath
+	t.Cleanup(func() { builderLookPath = origLookPath })
+
+	cases := []struct {
+		name       string
+		avail      map[string]bool
+		wantBin    string
+		wantPrefix []string
+		wantErr    bool
+	}{
+		{"prefers pip", map[string]bool{"pip": true, "pip3": true, "python3": true}, "pip", nil, false},
+		{"falls back to pip3", map[string]bool{"pip3": true, "python3": true}, "pip3", nil, false},
+		{"falls back to python3 -m pip", map[string]bool{"python3": true}, "python3", []string{"-m", "pip"}, false},
+		{"errors when none installed", map[string]bool{}, "", nil, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			builderLookPath = func(name string) (string, error) {
+				if tc.avail[name] {
+					return "/usr/bin/" + name, nil
+				}
+				return "", os.ErrNotExist
+			}
+			bin, prefix, err := resolvePipCommand()
+			if tc.wantErr {
+				require.ErrorContains(t, err, "no pip found in PATH")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.wantBin, bin)
+			require.Equal(t, tc.wantPrefix, prefix)
+		})
+	}
+}

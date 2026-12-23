@@ -814,6 +814,21 @@ func (p *PythonDriver) Detect(dir string) bool {
 	return false
 }
 
+// resolvePipCommand locates a pip executable in PATH, preferring pip, then
+// pip3 (standard on Homebrew macOS and Debian/Ubuntu), then python3 -m pip.
+func resolvePipCommand() (string, []string, error) {
+	if _, err := builderLookPath("pip"); err == nil {
+		return "pip", nil, nil
+	}
+	if _, err := builderLookPath("pip3"); err == nil {
+		return "pip3", nil, nil
+	}
+	if _, err := builderLookPath("python3"); err == nil {
+		return "python3", []string{"-m", "pip"}, nil
+	}
+	return "", nil, fmt.Errorf("no pip found in PATH (tried pip, pip3, python3 -m pip); install pip to build requirements.txt")
+}
+
 // Build installs Python dependencies and returns the source directory with
 // the python runtime package. The result includes Packages=["python:3.12"]
 // so the caller can resolve the Python runtime.
@@ -846,6 +861,10 @@ func (p *PythonDriver) Build(ctx context.Context, dir string, opts Options) (Bui
 		sum := sha256.Sum256(append([]byte(pythonVersion+"\n"+wheelPlatform+"\n"), reqData...))
 		stamp := hex.EncodeToString(sum[:])
 		if strings.TrimSpace(readStamp(stampPath)) != stamp {
+			pipBin, pipPrefix, err := resolvePipCommand()
+			if err != nil {
+				return BuildResult{}, fmt.Errorf("python driver: %w", err)
+			}
 			// Download wheels for the Linux guest architecture.
 			// The unikernel needs manylinux wheels, not
 			// Windows or macOS ones. --only-binary :all: prevents pip from falling
@@ -861,7 +880,8 @@ func (p *PythonDriver) Build(ctx context.Context, dir string, opts Options) (Bui
 			}
 			defer func() { _ = os.RemoveAll(staging) }()
 			abiTag := "cp" + strings.ReplaceAll(pythonVersion, ".", "")
-			pipCmd, done, err := opts.Sandbox.Command(ctx, Step{Dir: dir, Network: true}, "pip", "install",
+			pipArgs := append(pipPrefix,
+				"install",
 				"-r", "requirements.txt",
 				"--target", staging,
 				"--upgrade",
@@ -871,6 +891,7 @@ func (p *PythonDriver) Build(ctx context.Context, dir string, opts Options) (Bui
 				"--abi", abiTag,
 				"--only-binary", ":all:",
 			)
+			pipCmd, done, err := opts.Sandbox.Command(ctx, Step{Dir: dir, Network: true}, pipBin, pipArgs...)
 			if err != nil {
 				return BuildResult{}, fmt.Errorf("python driver: %w", err)
 			}
