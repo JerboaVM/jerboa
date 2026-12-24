@@ -512,7 +512,9 @@ func serve(ctx context.Context, endpoint, authToken, obsToken, storePath, vmStor
 	// first time they are attached, and of seeded volumes.
 	if tool := resolveBurrow(burrowPath); tool != "" {
 		vmSrv.EnableBurrow(func(ctx context.Context, args ...string) *exec.Cmd {
-			return exec.CommandContext(ctx, tool, args...)
+			cmd := exec.CommandContext(ctx, tool, args...)
+			childproc.HideWindow(cmd)
+			return cmd
 		})
 		slog.Info("jerboad: image build enabled", "store", storePath, "burrow", tool)
 	} else {

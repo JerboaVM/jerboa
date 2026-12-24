@@ -110,6 +110,10 @@ this 0.1.0 release and must reinstall.
   `NodeDriver.Build` now skips `npm install` when the project has no
   `package.json`, letting zero-dependency Node scripts build cleanly on hosts
   without `npm` installed.
+- **No stray console windows or Windows Terminal tabs on Windows.**
+  `jerboad` now launches `spark.exe` and `burrow.exe` with `CREATE_NO_WINDOW`
+  and `HideWindow`, preventing Windows 11 from opening a blank terminal tab
+  whenever a detached daemon starts a VM or formats a disk.
 
 [Unreleased]: https://github.com/JerboaVM/jerboa/compare/main...HEAD
 [0.1.0]: https://github.com/JerboaVM/jerboa/tree/main/docs/releases/v0.1.0

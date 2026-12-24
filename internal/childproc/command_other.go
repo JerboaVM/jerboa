@@ -19,6 +19,7 @@ const ReexecArg = "__jerboa-vmm-exec"
 func Command(ctx context.Context, name string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Env = Minimal()
+	HideWindow(cmd)
 	return cmd
 }
 
