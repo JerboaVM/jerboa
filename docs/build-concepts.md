@@ -221,37 +221,36 @@ path = "/usr/local/bin/postgres"   # ✓
 
 Two things go wrong with bare names:
 
-1. Some packages ship a same-named **launcher stub at the image root**
+1. Some images ship a same-named **launcher stub at the image root**
    (`/postgres`) alongside the real binary. The basename match finds the stub.
 2. Programs like PostgreSQL locate their install prefix (`../share`, `../lib`)
    through their own executable path (`/proc/self/exe`), and resolve
    `$ORIGIN`-relative shared libraries the same way. Run from the wrong path,
    they fail with `could not locate my own executable path`.
 
-Jerboa executes the program *from its real package location* when you give the
+Jerboa executes the program *from its real path in the image* when you give the
 full path, so both mechanisms work.
 
 ## Environment Variables
 
 Environment baked into the image comes from three layers; later layers win:
 
-1. the ops package's `package.manifest` `Env` (e.g. `HOME`, paths the runtime
-   expects)
+1. the base image's baked environment (`from = "..."`, e.g. `HOME`, paths the
+   runtime expects)
 2. the language driver (e.g. `PYTHONPATH=/packages` for pip installs)
 3. `[env]` in `unikernel.toml` — your values, highest priority
 
 When none of these layers sets `HOME`, the build sets it:
 
-- when a package ships its own `/etc/passwd`, to the home directory of the
+- when the image ships its own `/etc/passwd`, to the home directory of the
   user the program runs as (user ID 0 unless `[program] user` says
   otherwise);
 - otherwise, for a program that runs as root (no `[program] user`, or user ID
-  0), to the one directory the packages put under `/home`, if there is
-  exactly one (`eyberg/opencloud` keeps its configuration in
-  `/home/eyberg`), and to `/root` if there is none or several.
+  0), to the single directory under `/home` if the image has exactly one, and
+  to `/root` if there is none or several.
 
 A home directory the image does not have is created empty, for root only. A
-program run as another user that has no entry in a package's `/etc/passwd`
+program run as another user that has no entry in the image's `/etc/passwd`
 gets no `HOME`.
 
 `jerboa run -e KEY=VALUE` adds/overrides at run time, for programs that read
