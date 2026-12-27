@@ -12,7 +12,7 @@ Spark ([JerboaVM/Spark](https://github.com/JerboaVM/Spark)) is Jerboa's own
 VMM and the only hypervisor on every platform. Its API follows Firecracker's,
 and it runs on Apple's Hypervisor.framework on macOS (KVM on Linux, the Windows
 Hypervisor Platform on Windows). Jerboa does not build it: each release ships
-the Spark release that `spark.lock` pins (0.3.2). On macOS that is
+the Spark release that `spark.lock` pins (0.3.3). On macOS that is
 `spark-aarch64-apple-darwin.tar.gz`, one self-contained executable, ad-hoc
 signed by Spark's release workflow with the Hypervisor entitlement, and its
 `LICENSE`. `scripts/spark.sh DIR` fetches it, refuses an archive whose SHA-256
@@ -90,7 +90,7 @@ The Spark executable keeps the signature and Hypervisor entitlement of Spark's
 release; Jerboa does not rebuild or re-sign it.
 
 The kernel this version of Jerboa is tested with is the release that
-`rust-kernel.lock` pins (0.2.2); `scripts/rust-kernel.sh DIR` downloads it and
+`rust-kernel.lock` pins (0.2.3); `scripts/rust-kernel.sh DIR` downloads it and
 `burrow`, refuses any file whose SHA-256 is not the pinned one, and leaves
 `DIR/jkernel-aarch64.boot` and `DIR/burrow` (links to the checked files) to pass
 to the daemon.
@@ -128,7 +128,7 @@ kernel is noticed by the CLI, which says to update `jerboad`.
 
 ARM64 guests can use 1-8 vCPUs, 64-8192 MiB of RAM, an ephemeral root disk
 and up to seven persistent volumes: Jerboa asks Spark for these bounds
-(`spark --capabilities`, which Spark 0.3.2 answers with 8 vCPUs, 64-8192 MiB
+(`spark --capabilities`, which Spark 0.3.3 answers with 8 vCPUs, 64-8192 MiB
 and 8 drives), and assumes 1-4 vCPUs, 64-2048 MiB and three volumes of a VMM
 that does not answer. Environment, static network configuration and mounts
 reach the kernel over the `v1` control channel. Root disk writes never modify

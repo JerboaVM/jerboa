@@ -45,12 +45,12 @@ LIBEXEC=/usr/local/libexec/jerboa
 # versions this Jerboa is built and tested with: each download is refused
 # unless its SHA-256 is the one pinned here. scripts/release/test_workflows.py
 # keeps these lines equal to the lock files.
-SPARK_URL=https://github.com/JerboaVM/Spark/releases/download/v0.3.2/spark-x86_64-unknown-linux-musl.tar.gz
-SPARK_SHA256=26fbf3218a837aa2b8bd51fb93cd6cb49afc1b2485b07459d72489147b32fa5a
-KERNEL_URL=https://github.com/JerboaVM/jerboa-kernel/releases/download/v0.2.2/jerboa-kernel-0.2.2-x86_64.boot
-KERNEL_SHA256=9693896d60d480503c6656baa9926e660813e73b93cdeba0aac82fd1933a0b93
-BURROW_URL=https://github.com/JerboaVM/jerboa-kernel/releases/download/v0.2.2/burrow-0.2.2-linux-x86_64
-BURROW_SHA256=72fb2f36b8c0a4258412e2e54e3f66101eb56a96e2ba48d5e4e16551390a33a6
+SPARK_URL=https://github.com/JerboaVM/Spark/releases/download/v0.3.3/spark-x86_64-unknown-linux-musl.tar.gz
+SPARK_SHA256=c076b7d59a146b833a86e142f62502b0677e380d2faf4dba133ba410db8b328d
+KERNEL_URL=https://github.com/JerboaVM/jerboa-kernel/releases/download/v0.2.3/jerboa-kernel-0.2.3-x86_64.boot
+KERNEL_SHA256=237d901a7536a6959c070cc7151217090cd6997f933e0e278f07a7eb85e84a51
+BURROW_URL=https://github.com/JerboaVM/jerboa-kernel/releases/download/v0.2.3/burrow-0.2.3-linux-x86_64
+BURROW_SHA256=68be552faa3dd9a119b417136f71dc72ca18093337bfb1a22ddd2e5bef8eecae
 # jerboa's license and notice and the license texts of the Go modules linked
 # into jerboa and jerboad, published beside each release since 2026-12 and
 # checked against its signed inventory.
