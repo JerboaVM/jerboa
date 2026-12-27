@@ -12,8 +12,8 @@ The distribution is one relocatable ARM64 bundle containing `jerboa`,
 `jerboad`, Spark (Jerboa's virtual machine monitor, which runs on
 Hypervisor.framework on macOS), the Rust kernel and `burrow`. It targets Apple
 Silicon and macOS 26 or newer. Jerboa builds only `jerboa` and `jerboad`: Spark
-is the release `spark.lock` pins (0.2.1) and the kernel and `burrow` the
-release `rust-kernel.lock` pins (0.2.2), each checked against the SHA-256 its
+is the release `spark.lock` pins (0.3.3) and the kernel and `burrow` the
+release `rust-kernel.lock` pins (0.2.3), each checked against the SHA-256 its
 lock records.
 
 ## CI and the public R2 release channel

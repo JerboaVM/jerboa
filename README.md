@@ -36,9 +36,9 @@ Jerboa is split into two parts:
   volumes, snapshots and compose state.
 
 Each release ships, beside them, the runtime it was tested with: Spark
-(pinned by [`spark.lock`](spark.lock), 0.2.1), and the Rust kernel and
+(pinned by [`spark.lock`](spark.lock), 0.3.3), and the Rust kernel and
 `burrow`, the tool that writes its file systems (pinned by
-[`rust-kernel.lock`](rust-kernel.lock), 0.2.2). `jerboa version` lists the
+[`rust-kernel.lock`](rust-kernel.lock), 0.2.3). `jerboa version` lists the
 ones the latest release ships.
 
 | Platform | Hypervisor | How it is installed | Status |

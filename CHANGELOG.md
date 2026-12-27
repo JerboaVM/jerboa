@@ -41,6 +41,13 @@ this 0.1.0 release and must reinstall.
 - **No stray console windows or Windows Terminal tabs on Windows.**
   `jerboa daemon start` now spawns `jerboad.exe` with `CREATE_NO_WINDOW`, and
   host build/Docker subprocesses hide console windows on Windows as well.
+  Pinned Spark `0.3.3` (`spark.lock`) also suppresses console allocation for
+  its broker, supervisor, and user-mode networking child processes on Windows.
+- **TCP receive window right edge never retracts in the Rust kernel.**
+  Pinned `jerboa-kernel` `0.2.3` (`rust-kernel.lock`) ensures scaled receive
+  window rounding down to 128-byte units never pulls `rcv_adv` backwards, so
+  in-flight trailing bytes already promised to the peer are accepted without
+  trimming or retransmission.
 
 ## [0.1.0] - 2026-12-23
 
