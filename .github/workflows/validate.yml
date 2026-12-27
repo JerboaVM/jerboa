@@ -110,7 +110,7 @@ jobs:
       # last one's status.
       shell: bash
       run: |-
-        go test -count=1 ./internal/hypervisor ./internal/config ./internal/snapshot ./internal/volume ./internal/vm ./internal/apiserver ./cmd/jerboad ./internal/api ./internal/image ./internal/network
+        go test -count=1 ./internal/hypervisor ./internal/config ./internal/snapshot ./internal/volume ./internal/vm ./internal/apiserver ./internal/childproc ./cmd/jerboad ./internal/api ./internal/image ./internal/network
         go test -count=1 -run 'TestDaemonLifecycleLock|TestDaemonStop|TestWaitForAnswer|TestAwaitDaemonExit|TestHungDaemonHelper' ./cmd/jerboa
         go test -count=1 -run 'TestStage_LinkTargetIsAGuestPath' ./internal/imageconfig
   lint:
@@ -213,6 +213,31 @@ jobs:
         scripts/rust-kernel-e2e.sh --spark "$RUNNER_TEMP/spark/spark" \
           --kernel "$RUNNER_TEMP/rust-kernel/jkernel-x86_64.boot" --burrow "$RUNNER_TEMP/rust-kernel/burrow" \
           --bin "$RUNNER_TEMP/bin" --app "$RUNNER_TEMP/testapp" --work "$RUNNER_TEMP/rk-e2e"
+    - name: Fast offline verification gate (CLI, guards, virtio-9p, networking)
+      env:
+        JERBOA_VERIFY_TMPDIR: ${{ runner.temp }}
+      run: |
+        set -euo pipefail
+        VBIN="$RUNNER_TEMP/verify-bin"
+        mkdir -p "$VBIN"
+        cp "$RUNNER_TEMP/bin/jerboa" "$RUNNER_TEMP/bin/jerboad" "$RUNNER_TEMP/spark/spark" "$RUNNER_TEMP/rust-kernel/burrow" "$VBIN/"
+        cp "$RUNNER_TEMP/rust-kernel/jkernel-x86_64.boot" "$VBIN/jkernel"
+        chmod +x "$VBIN/jerboa" "$VBIN/jerboad" "$VBIN/spark" "$VBIN/burrow"
+        python3 scripts/verify/full-suite.py \
+          --profile quick \
+          --bin-dir "$VBIN" \
+          --out-dir "$RUNNER_TEMP/verify-quick" \
+          --install-sh scripts/install.sh \
+          --platform-label "Linux x86_64 KVM (PR quick)"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: always()
+      with:
+        name: verify-quick-linux
+        path: |
+          ${{ runner.temp }}/verify-quick/MATRIX.md
+          ${{ runner.temp }}/verify-quick/summary.json
+        if-no-files-found: ignore
+        retention-days: 14
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       if: failure()
       with:
@@ -302,6 +327,8 @@ jobs:
         cache: true
     - name: Test release and workflow contracts
       run: python3 -m unittest discover -s scripts/release -p "test_*.py"
+    - name: Test verification suite helpers
+      run: python3 -m unittest discover -s scripts/verify -p "test_*.py"
     - name: Check the changelog's structure
       run: python3 scripts/release/changelog.py check
     - name: Lint workflows

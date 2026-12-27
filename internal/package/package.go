@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/AitorConS/jerboa/internal/childproc"
 	"github.com/AitorConS/jerboa/internal/naming"
 )
 
@@ -101,7 +102,9 @@ func InspectDockerImage(image string) (*DockerImageConfig, error) {
 }
 
 func dockerInspectConfig(image string) ([]byte, error) {
-	out, err := exec.Command("docker", "image", "inspect", "-f", "{{json .Config}}", image).Output() //nolint:noctx // interactive CLI call
+	cmd := exec.Command("docker", "image", "inspect", "-f", "{{json .Config}}", image) //nolint:noctx // interactive CLI call
+	childproc.HideWindow(cmd)
+	out, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("docker image inspect %s: %w", image, err)
 	}

@@ -1,4 +1,4 @@
-//go:build linux || (darwin && arm64)
+//go:build linux || (darwin && arm64) || (windows && amd64)
 
 package apiserver
 
@@ -40,14 +40,19 @@ func TestCheckHostImagePath(t *testing.T) {
 	ctx := localCaller(t)
 	disk := filepath.Join(t.TempDir(), "disk.img")
 	require.NoError(t, os.WriteFile(disk, []byte("x"), 0o600))
-	link := filepath.Join(t.TempDir(), "link.img")
-	require.NoError(t, os.Symlink(disk, link))
-
-	got, err := checkHostImagePath(ctx, link)
-	require.NoError(t, err)
 	want, err := filepath.EvalSymlinks(disk)
 	require.NoError(t, err)
+
+	got, err := checkHostImagePath(ctx, disk)
+	require.NoError(t, err)
 	require.Equal(t, want, got)
+
+	link := filepath.Join(t.TempDir(), "link.img")
+	if err := os.Symlink(disk, link); err == nil {
+		got, err = checkHostImagePath(ctx, link)
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+	}
 
 	_, err = checkHostImagePath(ctx, "disk.img")
 	require.ErrorContains(t, err, "absolute")

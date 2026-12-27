@@ -1,4 +1,4 @@
-//go:build linux || (darwin && arm64)
+//go:build linux || (darwin && arm64) || (windows && amd64)
 
 package apiserver
 
@@ -25,14 +25,19 @@ func (m sharingMgr) MaxSharedFolders() int { return m.max }
 func TestCheckHostSharePath(t *testing.T) {
 	ctx := localCaller(t)
 	dir := t.TempDir()
-	link := filepath.Join(t.TempDir(), "link")
-	require.NoError(t, os.Symlink(dir, link))
-
-	got, err := checkHostSharePath(ctx, link)
-	require.NoError(t, err)
 	want, err := filepath.EvalSymlinks(dir)
 	require.NoError(t, err)
-	require.Equal(t, want, got, "the folder is resolved once, by the daemon")
+
+	got, err := checkHostSharePath(ctx, dir)
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(dir, link); err == nil {
+		got, err = checkHostSharePath(ctx, link)
+		require.NoError(t, err)
+		require.Equal(t, want, got, "the folder is resolved once, by the daemon")
+	}
 
 	_, err = checkHostSharePath(ctx, "site")
 	require.ErrorContains(t, err, "absolute")

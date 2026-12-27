@@ -14,6 +14,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/AitorConS/jerboa/internal/childproc"
 )
 
 // maxSymlinkHops bounds symlink resolution so a cyclic or maliciously deep
@@ -141,7 +143,9 @@ func exportContainerFS(image string, platforms ...string) (*containerFS, func(),
 		args = append(args, "--platform", platforms[0])
 	}
 	args = append(args, image)
-	out, err := exec.Command("docker", args...).Output() //nolint:noctx // interactive CLI call
+	createCmd := exec.Command("docker", args...) //nolint:noctx // interactive CLI call
+	childproc.HideWindow(createCmd)
+	out, err := createCmd.Output()
 	if err != nil {
 		return nil, nil, fmt.Errorf("from-docker: docker create %s: %w", image, dockerErr(err))
 	}
@@ -149,7 +153,11 @@ func exportContainerFS(image string, platforms ...string) (*containerFS, func(),
 	if cid == "" {
 		return nil, nil, fmt.Errorf("from-docker: docker create %s returned no container id", image)
 	}
-	removeContainer := func() { _ = exec.Command("docker", "rm", "-f", cid).Run() } //nolint:noctx // cleanup
+	removeContainer := func() {
+		rmCmd := exec.Command("docker", "rm", "-f", cid) //nolint:noctx // cleanup
+		childproc.HideWindow(rmCmd)
+		_ = rmCmd.Run()
+	}
 
 	tarFile, err := os.CreateTemp("", "jerboa-docker-export-*.tar")
 	if err != nil {
@@ -656,7 +664,9 @@ func expandOrigin(dirs []string, origin string) []string {
 // inspect fails. docker create/export need the image present but do not always
 // pull it themselves.
 func ensureDockerImage(image string) error {
-	if err := exec.Command("docker", "image", "inspect", image).Run(); err == nil { //nolint:noctx // interactive CLI call
+	inspectCmd := exec.Command("docker", "image", "inspect", image) //nolint:noctx // interactive CLI call
+	childproc.HideWindow(inspectCmd)
+	if err := inspectCmd.Run(); err == nil {
 		return nil
 	}
 	if err := runDocker("pull", image); err != nil {
@@ -669,7 +679,9 @@ func ensureDockerImage(image string) error {
 // with dockerDaemonHint when it could not reach its daemon: Run alone would
 // leave only "exit status 1".
 func runDocker(args ...string) error {
-	out, err := exec.Command("docker", args...).CombinedOutput() //nolint:noctx // interactive CLI call
+	cmd := exec.Command("docker", args...) //nolint:noctx // interactive CLI call
+	childproc.HideWindow(cmd)
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		text := strings.TrimSpace(string(out))
 		if text == "" {
