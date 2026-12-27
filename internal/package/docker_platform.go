@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+
+	"github.com/AitorConS/jerboa/internal/childproc"
 )
 
 // PinDocker selects a platform then returns an immutable local image identity.
@@ -14,11 +16,15 @@ func PinDocker(ctx context.Context, reference, platform string) (*Provenance, er
 		return nil, err
 	}
 	inspect := func() ([]byte, error) {
-		return exec.CommandContext(ctx, "docker", "image", "inspect", reference).Output()
+		cmd := exec.CommandContext(ctx, "docker", "image", "inspect", reference)
+		childproc.HideWindow(cmd)
+		return cmd.Output()
 	}
 	data, err := inspect()
 	if err != nil {
-		if out, pullErr := exec.CommandContext(ctx, "docker", "pull", "--platform", platform, reference).CombinedOutput(); pullErr != nil {
+		pullCmd := exec.CommandContext(ctx, "docker", "pull", "--platform", platform, reference)
+		childproc.HideWindow(pullCmd)
+		if out, pullErr := pullCmd.CombinedOutput(); pullErr != nil {
 			text := strings.TrimSpace(string(out))
 			return nil, fmt.Errorf("docker pull: %w: %s%s", pullErr, text, dockerDaemonHint(text))
 		}

@@ -570,3 +570,61 @@ jobs:
         retention-days: 30
     - name: Summary
       run: python3 scripts/release/candidate.py summary
+  verify-candidate-linux:
+    name: Verify assembled candidate (100% coverage gates, Linux KVM)
+    runs-on: ubuntu-24.04
+    needs:
+    - inputs
+    - assemble
+    timeout-minutes: 75
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version: 1.27.5
+        cache: false
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: release-candidate
+        path: ${{ runner.temp }}/artifacts/release-candidate
+    - name: KVM for the runner user
+      run: |
+        test -e /dev/kvm || { echo "/dev/kvm not found"; exit 1; }
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules >/dev/null
+        sudo udevadm control --reload-rules
+        sudo udevadm trigger --name-match=kvm
+    - name: Extract assembled Linux candidate binaries and run 100% verification suite
+      env:
+        RELEASE_VERSION: ${{ needs.inputs.outputs.version }}
+        JERBOA_VERIFY_TMPDIR: ${{ runner.temp }}
+      run: |
+        set -euo pipefail
+        CAND="$RUNNER_TEMP/artifacts/release-candidate"
+        VBIN="$RUNNER_TEMP/verify-rc-bin"
+        mkdir -p "$VBIN" "$RUNNER_TEMP/spark-extract"
+        cp "$CAND/payload/cli/${RELEASE_VERSION}/jerboa-linux-amd64" "$VBIN/jerboa"
+        cp "$CAND/payload/daemon/${RELEASE_VERSION}/jerboad-linux-amd64" "$VBIN/jerboad"
+        cp "$CAND"/payload/burrow/v*/burrow-*-linux-x86_64 "$VBIN/burrow"
+        cp "$CAND"/payload/kernel/v*/jerboa-kernel-*-x86_64.boot "$VBIN/jkernel"
+        tar -xzf "$CAND"/payload/spark/v*/spark-x86_64-unknown-linux-musl.tar.gz -C "$RUNNER_TEMP/spark-extract"
+        SPARK_EXTRACTED=$(find "$RUNNER_TEMP/spark-extract" -maxdepth 3 -type f -name spark | head -n1)
+        test -n "$SPARK_EXTRACTED"
+        cp "$SPARK_EXTRACTED" "$VBIN/spark"
+        chmod +x "$VBIN/jerboa" "$VBIN/jerboad" "$VBIN/burrow" "$VBIN/spark"
+        python3 scripts/verify/full-suite.py \
+          --profile full \
+          --bin-dir "$VBIN" \
+          --out-dir "$RUNNER_TEMP/verify-rc-out" \
+          --install-sh "$CAND/install.sh" \
+          --platform-label "Linux x86_64 KVM (RC ${RELEASE_VERSION})"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: always()
+      with:
+        name: verify-rc-linux
+        path: |
+          ${{ runner.temp }}/verify-rc-out/MATRIX.md
+          ${{ runner.temp }}/verify-rc-out/summary.json
+        if-no-files-found: ignore
+        retention-days: 30

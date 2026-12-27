@@ -84,6 +84,9 @@ jobs:
       with:
         go-version: 1.27.5
         cache: false
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: '3.12'
     - name: The Windows Hypervisor Platform is on
       shell: pwsh
       run: |
@@ -123,7 +126,34 @@ jobs:
         $testArgs = @('-test.count=1', '-test.v', '-test.timeout=55m')
         if ($env:RUN) { $testArgs += "-test.run=$env:RUN" }
         & (Join-Path $env:JERBOA_E2E_BIN 'e2e.test.exe') @testArgs
-        exit $LASTEXITCODE
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        if (-not $env:RUN) {
+          $vbin = Join-Path $env:RUNNER_TEMP 'e2e\verify-bin'
+          $vout = Join-Path $env:RUNNER_TEMP 'e2e\verify-out'
+          New-Item -ItemType Directory -Force $vbin, $vout | Out-Null
+          Copy-Item (Join-Path $env:JERBOA_E2E_BIN 'jerboa.exe') $vbin
+          Copy-Item (Join-Path $env:JERBOA_E2E_BIN 'jerboad.exe') $vbin
+          Copy-Item $env:JERBOA_E2E_SPARK (Join-Path $vbin 'spark.exe')
+          Copy-Item $env:JERBOA_E2E_BURROW (Join-Path $vbin 'burrow.exe')
+          Copy-Item $env:JERBOA_E2E_KERNEL (Join-Path $vbin 'jkernel')
+          $env:JERBOA_VERIFY_TMPDIR = Join-Path $env:RUNNER_TEMP 'e2e\tmp'
+          Push-Location $env:GITHUB_WORKSPACE
+          try {
+            python scripts\verify\full-suite.py --profile full --bin-dir $vbin --out-dir $vout --platform-label "Windows x86_64 WHP"
+            exit $LASTEXITCODE
+          } finally {
+            Pop-Location
+          }
+        }
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: always()
+      with:
+        name: verify-windows-whp-${{ github.run_id }}
+        path: |
+          ${{ runner.temp }}/e2e/verify-out/MATRIX.md
+          ${{ runner.temp }}/e2e/verify-out/summary.json
+        if-no-files-found: ignore
+        retention-days: 30
     # A cancelled job leaves its processes running, and they hold files the
     # runner then cannot remove. Only processes of this job's files: the
     # runner also runs Spark's own jobs.

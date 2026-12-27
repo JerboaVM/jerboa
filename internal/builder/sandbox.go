@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/AitorConS/jerboa/internal/childproc"
 )
 
 // Sandbox confines the build steps that run project code on the host: the
@@ -89,6 +91,7 @@ func (s Sandbox) Command(ctx context.Context, st Step, name string, args ...stri
 		cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // the build tool the project asks for
 		cmd.Dir = st.Dir
 		cmd.Env = env
+		childproc.HideWindow(cmd)
 		return cmd, func() {}, nil
 	}
 
@@ -145,6 +148,7 @@ func (s Sandbox) Command(ctx context.Context, st Step, name string, args ...stri
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // the sandbox launcher and the build tool
 	cmd.Dir = st.Dir
 	cmd.Env = env
+	childproc.HideWindow(cmd)
 	endGroup := ownProcessGroup(cmd, cancel)
 	done := func() {
 		endGroup()

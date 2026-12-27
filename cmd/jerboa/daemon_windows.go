@@ -200,12 +200,15 @@ func startNativeDaemon(ctx context.Context, endpoint, token string, opts daemonO
 	if cfg.Daemon.ObservabilityToken != "" {
 		env = append(env, "JERBOA_OBSERVABILITY_TOKEN="+cfg.Daemon.ObservabilityToken)
 	}
-	// Its own process group and no console: closing this terminal, or
-	// Ctrl+C in it, does not reach the daemon. Out of this terminal's job
-	// too: an SSH session or an IDE terminal puts its processes in a job
-	// that ends them all when it closes. A job that forbids breaking away
-	// refuses the flag, and then the daemon starts inside it.
-	flags := uint32(windows.CREATE_NEW_PROCESS_GROUP | windows.DETACHED_PROCESS)
+	// Its own process group and hidden console: closing this terminal, or
+	// Ctrl+C in it, does not reach the daemon, and using CREATE_NO_WINDOW
+	// (rather than DETACHED_PROCESS) gives the daemon a hidden console so
+	// console-subsystem children never spawn stray Windows Terminal tabs.
+	// Out of this terminal's job too: an SSH session or an IDE terminal puts
+	// its processes in a job that ends them all when it closes. A job that
+	// forbids breaking away refuses the flag, and then the daemon starts
+	// inside it.
+	flags := uint32(windows.CREATE_NEW_PROCESS_GROUP | windows.CREATE_NO_WINDOW)
 	start := func(flags uint32) (*exec.Cmd, error) {
 		daemon := exec.Command(bin, args...) //nolint:gosec,noctx // the daemon outlives this command
 		daemon.Dir = dir

@@ -2,6 +2,7 @@ package childproc
 
 import (
 	"context"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -60,6 +61,19 @@ func TestMinimalKeepsOnlyTheAllowlist(t *testing.T) {
 	env := Minimal("JERBOA_MKFS_HOST_ROOT=/store")
 	requireNoCredential(t, env)
 	for _, kv := range []string{"PATH=/usr/bin:/bin", "HOME=/var/lib/jerboa", "TMPDIR=/tmp/x", "LANG=C.UTF-8", "LC_ALL=C", "JERBOA_MKFS_HOST_ROOT=/store"} {
+		if runtime.GOOS == "windows" && strings.HasPrefix(kv, "PATH=") {
+			// Windows normalizes the PATH variable name (e.g. "Path=...").
+			found := false
+			for _, got := range env {
+				k, v, ok := strings.Cut(got, "=")
+				if ok && strings.EqualFold(k, "PATH") && v == "/usr/bin:/bin" {
+					found = true
+					break
+				}
+			}
+			require.True(t, found, "expected case-insensitive PATH=/usr/bin:/bin in %v", env)
+			continue
+		}
 		require.Contains(t, env, kv)
 	}
 	for _, kv := range env {
