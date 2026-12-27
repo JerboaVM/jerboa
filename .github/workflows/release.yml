@@ -570,6 +570,9 @@ jobs:
         retention-days: 30
     - name: Summary
       run: python3 scripts/release/candidate.py summary
+  # Gates promotion: promote.yml / scripts/release/candidate.py refuses any
+  # release.yml run whose overall conclusion is not 'success', so a failure
+  # here blocks promotion of the assembled candidate.
   verify-candidate-linux:
     name: Verify assembled candidate (100% coverage gates, Linux KVM)
     runs-on: ubuntu-24.04

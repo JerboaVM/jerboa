@@ -793,4 +793,24 @@ class WorkflowContracts(unittest.TestCase):
      mod.extract_package_archive(bad,out4)
    finally:
     mod.tarfile=orig_hasattr
+ def test_verify_ci_jobs(self):
+  # Pin the two-tier verification suite wiring across release, nightly and PR CI.
+  release=(ROOT/'.github/workflows/release.yml').read_text()
+  verify_rc=release.split('\n  verify-candidate-linux:\n',1)[1]
+  self.assertIn('runs-on: ubuntu-24.04',verify_rc)
+  self.assertIn('- inputs\n    - assemble',verify_rc)
+  self.assertIn('cache: false',verify_rc)
+  self.assertNotIn('secrets.',verify_rc)
+  self.assertIn('path: ${{ runner.temp }}/artifacts/release-candidate',verify_rc)
+  self.assertIn('scripts/verify/full-suite.py',verify_rc)
+  self.assertIn('--profile full',verify_rc)
+  nightly=(ROOT/'.github/workflows/nightly.yml').read_text()
+  verify_nightly=nightly.split('\n  verify-full-linux:\n',1)[1].split('\n  report:\n',1)[0]
+  self.assertIn('runs-on: ubuntu-24.04',verify_nightly)
+  self.assertIn('--profile full',verify_nightly)
+  report_job=nightly.split('\n  report:\n',1)[1]
+  self.assertIn('- verify-full-linux',report_job)
+  validate=(ROOT/'.github/workflows/validate.yml').read_text()
+  self.assertIn('--profile quick',validate)
+  self.assertIn('python3 -m unittest discover -s scripts/verify -p "test_*.py"',validate)
 if __name__=='__main__':unittest.main()

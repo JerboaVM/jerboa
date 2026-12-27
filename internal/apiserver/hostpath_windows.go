@@ -20,8 +20,23 @@ func fileOwner(fs.FileInfo) (uint32, bool) { return 0, false }
 
 // peerUID checks whether a Windows AF_UNIX client belongs to the same user
 // SID as this daemon. When it does, it returns the daemon's own uid sentinel
-// so checkHostSharePath and checkHostImagePath accept local host paths;
-// connections from another user or over TCP return false.
+// (uint32(os.Getuid()) == 0xFFFFFFFF on Windows) so checkHostSharePath and
+// checkHostImagePath accept local host paths; connections from another user
+// or over TCP return false.
+//
+// Trust model: jerboad on Windows runs unprivileged as the logged-in user, so
+// a same-SID local peer already holds the same filesystem access rights as the
+// daemon. Returning uint32(os.Getuid()) intentionally matches the Unix
+// `uid == os.Getuid()` branch (accepting any directory or image readable by
+// that user without per-file ACL inspection), while cross-user and TCP clients
+// are refused.
+//
+// PID lookup caveat: SIO_AF_UNIX_GETPEERPID returns a PID that is resolved to
+// a token in a separate OpenProcess call. The window is narrow because the
+// query runs synchronously while the accepted socket is open; if the peer
+// exited and Windows recycled its PID before OpenProcess, a cross-user process
+// still fails OpenProcess or the SID comparison, and a same-user process holds
+// the same user SID.
 func peerUID(conn *net.UnixConn) (uint32, bool) {
 	raw, err := conn.SyscallConn()
 	if err != nil {
@@ -57,6 +72,9 @@ func peerUID(conn *net.UnixConn) (uint32, bool) {
 }
 
 func processMatchesCurrentUser(pid uint32) bool {
+	if pid == 0 {
+		return false
+	}
 	if pid == uint32(os.Getpid()) { //nolint:gosec // Windows PIDs fit in uint32
 		return true
 	}
@@ -76,9 +94,16 @@ func processMatchesCurrentUser(pid uint32) bool {
 	if err != nil || peerUser == nil || peerUser.User.Sid == nil {
 		return false
 	}
+	return sidMatchesCurrentUser(peerUser.User.Sid)
+}
+
+func sidMatchesCurrentUser(peerSID *windows.SID) bool {
+	if peerSID == nil {
+		return false
+	}
 	selfUser, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil || selfUser == nil || selfUser.User.Sid == nil {
 		return false
 	}
-	return peerUser.User.Sid.Equals(selfUser.User.Sid)
+	return peerSID.Equals(selfUser.User.Sid)
 }

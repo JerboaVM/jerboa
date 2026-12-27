@@ -47,4 +47,5 @@ python3 scripts/verify/full-suite.py \
 
 - **Puertos efímeros libres:** `Harness.next_port()` asigna puertos libres del kernel (`127.0.0.1:0`) para evitar colisiones entre jobs concurrentes.
 - **Disco en Linux:** en Linux selecciona `JERBOA_VERIFY_TMPDIR` → `RUNNER_TEMP` → `/var/tmp` para evitar agotar un `/tmp` en `tmpfs` de 2 GiB al crear el volumen de MySQL.
+- **Tests unitarios del harness:** `python3 -m unittest discover -s scripts/verify -p "test_*.py"` (ejecutado en cada PR por `.github/workflows/validate.yml`).
 - Nunca toca `~/.jerboa` real ni realiza operaciones contra producción.

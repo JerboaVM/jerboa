@@ -27,6 +27,9 @@ this 0.1.0 release and must reinstall.
   `jerboad` now verifies local Unix-socket peer identity on Windows via
   `SIO_AF_UNIX_GETPEERPID` and token SID matching, enabling `-v <dir>:<guest>`
   live shared folders (`RW` and `:ro`) on Windows Hypervisor Platform (WHP).
+  Because `jerboad` runs unprivileged as the logged-in user, a same-SID local
+  peer may mount any directory accessible to that user (matching Unix
+  `uid == os.Getuid()`), while cross-user and TCP clients are refused.
 - **Two-tier exhaustive verification suite (`scripts/verify/`).**
   Added modular CLI, `unikernel.toml`, `compose.yaml`, networking, shared
   folders, and E2E verification (`--profile quick` for offline PR gates and
