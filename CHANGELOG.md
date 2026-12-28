@@ -55,10 +55,12 @@ this 0.1.0 release and must reinstall.
   `0755` POSIX permissions through the build context tar, daemon extraction,
   and `burrow mkfs --from-tar`, instead of losing execute bits to Windows NTFS
   (`mode 666`).
-- **Linux ARM64 daemon staged in release candidates.**
+- **Linux ARM64 daemon staged in release candidates and supported by `install.sh`.**
   Added `linux-arm64` to the required daemon platforms in the release candidate
   manifest so `jerboad-linux-arm64` is published alongside the Linux ARM64 CLI
-  and verified by the ARM64 KVM release gate.
+  and verified by the ARM64 KVM release gate, and extended `scripts/install.sh`
+  to install on Linux `aarch64`/`arm64` hosts with pinned `aarch64` Spark,
+  kernel, and `burrow` assets.
 
 ## [0.1.0] - 2026-12-23
 

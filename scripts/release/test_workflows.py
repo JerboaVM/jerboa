@@ -670,8 +670,8 @@ class WorkflowContracts(unittest.TestCase):
   self.assertLess(win.index('Check the engine the installer carries'),win.index('record desktop_windows_sha256'))
  def test_installer_pins_the_locked_spark_and_kernel(self):
   # The Linux installer downloads Spark, the Rust kernel and burrow by URL
-  # and digest: they must be the Linux x86_64 assets of the lock files the
-  # release was built and tested with.
+  # and digest: they must be the Linux x86_64 and aarch64 assets of the lock
+  # files the release was built and tested with.
   script=(ROOT/'scripts/install.sh').read_text()
   def pin(name):
    return re.search(rf'(?m)^{name}=(\S+)$',script).group(1)
@@ -680,13 +680,14 @@ class WorkflowContracts(unittest.TestCase):
    fields={k:re.search(rf'(?m)^{k}=(\S+)$',text).group(1) for k in ['repo','version']}
    assets=dict(re.findall(r'(?m)^asset (\S+) ([0-9a-f]{64})$',text))
    return fields,assets
-  for prefix,path,asset in [('SPARK','spark.lock','spark-x86_64-unknown-linux-musl.tar.gz'),
-                            ('KERNEL','rust-kernel.lock','jerboa-kernel-{version}-x86_64.boot'),
-                            ('BURROW','rust-kernel.lock','burrow-{version}-linux-x86_64')]:
-   fields,assets=lock(path)
-   name=asset.format(version=fields['version'])
-   self.assertEqual(pin(prefix+'_URL'),f"https://github.com/{fields['repo']}/releases/download/v{fields['version']}/{name}",prefix)
-   self.assertEqual(pin(prefix+'_SHA256'),assets[name],prefix)
+  for suffix,arch in [('X86_64','x86_64'),('AARCH64','aarch64')]:
+   for prefix,path,asset in [('SPARK','spark.lock',f'spark-{arch}-unknown-linux-musl.tar.gz'),
+                             ('KERNEL','rust-kernel.lock',f'jerboa-kernel-{{version}}-{arch}.boot'),
+                             ('BURROW','rust-kernel.lock',f'burrow-{{version}}-linux-{arch}')]:
+    fields,assets=lock(path)
+    name=asset.format(version=fields['version'])
+    self.assertEqual(pin(f'{prefix}_URL_{suffix}'),f"https://github.com/{fields['repo']}/releases/download/v{fields['version']}/{name}",f'{prefix}_{suffix}')
+    self.assertEqual(pin(f'{prefix}_SHA256_{suffix}'),assets[name],f'{prefix}_{suffix}')
  def test_signing_secrets_only_reach_packaging(self):
   text=(ROOT/'.github/workflows/release.yml').read_text()
   for secret in ['secrets.CSC_LINK','secrets.CSC_KEY_PASSWORD']:

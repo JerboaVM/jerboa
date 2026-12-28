@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs Jerboa on Linux x86_64 or macOS 26+ Apple Silicon.
+# Installs Jerboa on Linux (x86_64, arm64) or macOS 26+ Apple Silicon.
 # macOS installs the signed/notarized native bundle (with Spark) and its
 # launchd daemon.
 # Linux installs jerboa and jerboad from the signed release manifest, and
@@ -41,16 +41,23 @@ MIN_GENERATED=""
 PREFIX=/usr/local/bin
 # Spark, the Rust kernel and burrow, where the systemd unit points jerboad.
 LIBEXEC=/usr/local/libexec/jerboa
-# The Linux x86_64 assets of spark.lock and rust-kernel.lock, the
+# The Linux x86_64 and aarch64 assets of spark.lock and rust-kernel.lock, the
 # versions this Jerboa is built and tested with: each download is refused
 # unless its SHA-256 is the one pinned here. scripts/release/test_workflows.py
 # keeps these lines equal to the lock files.
-SPARK_URL=https://github.com/JerboaVM/Spark/releases/download/v0.3.3/spark-x86_64-unknown-linux-musl.tar.gz
-SPARK_SHA256=c076b7d59a146b833a86e142f62502b0677e380d2faf4dba133ba410db8b328d
-KERNEL_URL=https://github.com/JerboaVM/jerboa-kernel/releases/download/v0.2.4/jerboa-kernel-0.2.4-x86_64.boot
-KERNEL_SHA256=9b75e50f22628318c7d32077366c0e511910b3e9b79cd8c7023fc104af91576a
-BURROW_URL=https://github.com/JerboaVM/jerboa-kernel/releases/download/v0.2.4/burrow-0.2.4-linux-x86_64
-BURROW_SHA256=c5fee694d57ffc0f578b4d3b6f537ea9a9c7a9557687ac9809c05230a5a9505c
+SPARK_URL_X86_64=https://github.com/JerboaVM/Spark/releases/download/v0.3.3/spark-x86_64-unknown-linux-musl.tar.gz
+SPARK_SHA256_X86_64=c076b7d59a146b833a86e142f62502b0677e380d2faf4dba133ba410db8b328d
+KERNEL_URL_X86_64=https://github.com/JerboaVM/jerboa-kernel/releases/download/v0.2.4/jerboa-kernel-0.2.4-x86_64.boot
+KERNEL_SHA256_X86_64=9b75e50f22628318c7d32077366c0e511910b3e9b79cd8c7023fc104af91576a
+BURROW_URL_X86_64=https://github.com/JerboaVM/jerboa-kernel/releases/download/v0.2.4/burrow-0.2.4-linux-x86_64
+BURROW_SHA256_X86_64=c5fee694d57ffc0f578b4d3b6f537ea9a9c7a9557687ac9809c05230a5a9505c
+
+SPARK_URL_AARCH64=https://github.com/JerboaVM/Spark/releases/download/v0.3.3/spark-aarch64-unknown-linux-musl.tar.gz
+SPARK_SHA256_AARCH64=0b14c4ed501fdfe614d406ce3e805eccede24655e02e860848fa8bd40b457e8e
+KERNEL_URL_AARCH64=https://github.com/JerboaVM/jerboa-kernel/releases/download/v0.2.4/jerboa-kernel-0.2.4-aarch64.boot
+KERNEL_SHA256_AARCH64=c75303673fe6b260b7ca80ba8a88cb24880cda3f72731041c46ad5883a1e2fff
+BURROW_URL_AARCH64=https://github.com/JerboaVM/jerboa-kernel/releases/download/v0.2.4/burrow-0.2.4-linux-aarch64
+BURROW_SHA256_AARCH64=d7dd75b783254b3c8e51ea3bdec3c312aebbea2e98f57c7196114fb49a6070dc
 # jerboa's license and notice and the license texts of the Go modules linked
 # into jerboa and jerboad, published beside each release since 2026-12 and
 # checked against its signed inventory.
@@ -118,9 +125,10 @@ Usage: sudo bash install.sh [--version VERSION]
   --keep-data        With --uninstall, keep the data and settings.
   -h, --help         Show this help without changing the system.
 
-Requires Debian/Ubuntu with systemd and KVM (/dev/kvm) on x86_64 Linux, or
-macOS 26+ Apple Silicon. On macOS run without sudo; Homebrew supplies jq and
-minisign if missing, and sudo is requested for package installation.
+Requires Debian/Ubuntu with systemd and KVM (/dev/kvm) on Linux (x86_64 or
+arm64), or macOS 26+ Apple Silicon. On macOS run without sudo; Homebrew
+supplies jq and minisign if missing, and sudo is requested for package
+installation.
 HELP
 }
 
@@ -321,7 +329,7 @@ case "$(uname -s)" in
 		if [ "${UNINSTALL}" -eq 1 ]; then uninstall_macos; else install_macos; fi
 		exit 0 ;;
 	Linux) ;;
-	*) die "supported platforms: Linux x86_64 and macOS Apple Silicon" ;;
+	*) die "supported platforms: Linux (x86_64, arm64) and macOS Apple Silicon" ;;
 esac
 if [ "${UNINSTALL}" -eq 1 ]; then
 	uninstall_linux
@@ -329,7 +337,27 @@ if [ "${UNINSTALL}" -eq 1 ]; then
 fi
 
 [ "$(uname -s)" = Linux ] || die "this installer requires Linux"
-[ "$(uname -m)" = x86_64 ] || die "the published Linux daemon currently supports x86_64 only"
+case "$(uname -m)" in
+	x86_64)
+		PLATFORM="linux-amd64"
+		SPARK_URL="${SPARK_URL_X86_64}"
+		SPARK_SHA256="${SPARK_SHA256_X86_64}"
+		KERNEL_URL="${KERNEL_URL_X86_64}"
+		KERNEL_SHA256="${KERNEL_SHA256_X86_64}"
+		BURROW_URL="${BURROW_URL_X86_64}"
+		BURROW_SHA256="${BURROW_SHA256_X86_64}"
+		;;
+	aarch64|arm64)
+		PLATFORM="linux-arm64"
+		SPARK_URL="${SPARK_URL_AARCH64}"
+		SPARK_SHA256="${SPARK_SHA256_AARCH64}"
+		KERNEL_URL="${KERNEL_URL_AARCH64}"
+		KERNEL_SHA256="${KERNEL_SHA256_AARCH64}"
+		BURROW_URL="${BURROW_URL_AARCH64}"
+		BURROW_SHA256="${BURROW_SHA256_AARCH64}"
+		;;
+	*) die "supported Linux architectures: x86_64 and arm64 (aarch64)" ;;
+esac
 [ "$(id -u)" -eq 0 ] || die "run as root: sudo bash install.sh"
 command -v apt-get >/dev/null 2>&1 || die "this installer targets Debian/Ubuntu (apt-get not found)"
 command -v systemctl >/dev/null 2>&1 || die "systemd is required (systemctl not found)"
@@ -407,12 +435,13 @@ fi
 for component in cli daemon; do
 	binary=jerboa
 	[ "${component}" != daemon ] || binary=jerboad
-	url="${RELEASE_BASE}/${component}/${VERSION}/${binary}-linux-amd64"
+	url="${RELEASE_BASE}/${component}/${VERSION}/${binary}-${PLATFORM}"
 	log "downloading ${binary} ${VERSION}"
 	[ "${VERSION}" = "$(jq -er --arg c "${component}" '.components[$c].version' "${manifest}")" ] \
 		|| die "the signed manifest does not list ${component} ${VERSION}"
-	digest="$(jq -er --arg c "${component}" '.components[$c].platforms["linux-amd64"].sha256' "${manifest}")"
-	size="$(jq -r --arg c "${component}" '.components[$c].platforms["linux-amd64"].size // empty' "${manifest}")"
+	digest="$(jq -er --arg c "${component}" --arg p "${PLATFORM}" '.components[$c].platforms[$p].sha256' "${manifest}")" \
+		|| die "the signed manifest has no ${component} ${VERSION} binary for ${PLATFORM}"
+	size="$(jq -r --arg c "${component}" --arg p "${PLATFORM}" '.components[$c].platforms[$p].size // empty' "${manifest}")"
 	[[ "${digest}" =~ ^[0-9a-fA-F]{64}$ ]] || die "invalid ${component} checksum in manifest"
 	# The zstd variant is a third of the size. Its output is capped at the
 	# signed size and checked against the signed checksum like the plain

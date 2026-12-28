@@ -23,7 +23,7 @@ Jerboa's own microVM monitor, on each platform's hypervisor:
 
 | Host | Hypervisor | How the daemon runs | Status |
 |---|---|---|---|
-| Linux x86_64 or ARM64 | KVM | `jerboad` as a systemd service of an unprivileged user (installer), or by hand | stable (x86_64 installer) |
+| Linux x86_64 or ARM64 | KVM | `jerboad` as a systemd service of an unprivileged user (installer), or by hand | stable |
 | macOS 26+ on Apple Silicon | Hypervisor.framework | a launchd job of your user, started by Jerboa Desktop or `jerboa daemon start` | preview |
 | Windows x86_64 | Windows Hypervisor Platform | `jerboad.exe` as a process of your user, started by the CLI or Jerboa Desktop | preview |
 
@@ -66,8 +66,8 @@ Required for native execution:
 - Linux with `/dev/kvm`, readable and writable by the user that runs the
   daemon (usually through the `kvm` group). The daemon needs no root and no
   network capabilities
-- for the installer: Debian or Ubuntu with systemd, on x86_64. Other
-  distributions, and ARM64 hosts, run a daemon built from source
+- for the installer: Debian or Ubuntu with systemd, on x86_64 or arm64. Other
+  distributions run a daemon built from source
 - for `--cpu-shares` and `--memory-max`: cgroup v2 with the `cpu` and `memory`
   controllers delegated to the daemon's cgroup (the installer's unit does it)
 - Go `1.27+` only if you build the CLI and the daemon from source
@@ -124,9 +124,9 @@ jerboa status
 
 From a checkout, `sudo scripts/install.sh` is the same script. It takes
 `--version latest|X.Y.Z` (default `latest`) and needs Debian or Ubuntu with
-systemd on x86_64, and `/dev/kvm`: without it the installer stops before
-changing anything, because Spark runs guests on KVM only. A pinned version
-is passed after `-s --` when the script is piped:
+systemd on x86_64 or arm64, and `/dev/kvm`: without it the installer stops
+before changing anything, because Spark runs guests on KVM only. A pinned
+version is passed after `-s --` when the script is piped:
 
 ```bash
 curl -fsSL https://jerboa.dev/install.sh | sudo bash -s -- --version 0.1.0
@@ -270,7 +270,7 @@ A machine set up with the installer already runs the daemon as a service (see
 #### Running the daemon by hand
 
 A daemon built from source, or one on a distribution the installer does not
-support (ARM64 included), needs the runtime the release pins: Spark, the Rust
+support, needs the runtime the release pins: Spark, the Rust
 kernel and `burrow`. From the checkout, fetch them for this host; each is
 refused unless its SHA-256 is the one in `spark.lock` or `rust-kernel.lock`:
 

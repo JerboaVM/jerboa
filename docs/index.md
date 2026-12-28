@@ -24,7 +24,7 @@ Jerboa is split into two parts:
 
 Every VM runs Jerboa's Rust kernel on Spark, Jerboa's own microVM monitor. A release ships the Spark, kernel and `burrow` it was tested with, pinned by `spark.lock` and `rust-kernel.lock`.
 
-Stable daemon releases target Linux x86_64, installed with `install.sh` as a systemd service of an unprivileged user. Jerboa Desktop installs the engine on [macOS Apple Silicon]({% link macos.md %}) (macOS 26+) and on [Windows]({% link windows.md %}), where the CLI and the daemon run natively (no WSL) with VMs on the Windows Hypervisor Platform; both are previews.
+Stable daemon releases target Linux x86_64 and ARM64, installed with `install.sh` as a systemd service of an unprivileged user. Jerboa Desktop installs the engine on [macOS Apple Silicon]({% link macos.md %}) (macOS 26+) and on [Windows]({% link windows.md %}), where the CLI and the daemon run natively (no WSL) with VMs on the Windows Hypervisor Platform; both are previews.
 
 Jerboa restarted at 0.1.0: there is no upgrade from 0.64.0 or earlier, which ran a C kernel on QEMU or Firecracker. See [Getting Started]({% link getting-started.md %}#coming-from-0640-or-earlier).
 
