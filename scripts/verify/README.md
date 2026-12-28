@@ -30,7 +30,7 @@ Ejecuta sin descargas del registro externo ni bases de datos: crawler recursivo 
 ### Nivel 2 — Gate completo 100% (`--profile full`)
 Ejecuta las 103 comprobaciones y los **6 Coverage Gates al 100%**, fallando si falta un solo comando, flag, clave o variable. Integrado en:
 - `.github/workflows/nightly.yml` (`verify-full-linux`, Linux x86_64 KVM).
-- `.github/workflows/linux-arm64-e2e.yml` (`verify-arm64`, Linux ARM64 KVM en Raspberry Pi; respeta `JERBOA_VERIFY_NO_DOCKER=1` y detecta GICv2).
+- `.github/workflows/linux-arm64-e2e.yml` (`verify-arm64`, Linux ARM64 KVM en Raspberry Pi; respeta `JERBOA_VERIFY_NO_DOCKER=1` y detecta GICv2 vía `spark --capabilities` verificando el rechazo documentado de snapshots en GICv2 en lugar de crear/restaurar snapshots).
 - `.github/workflows/windows-e2e.yml` (`e2e-tests` en Windows 11 WHP cuando `inputs.run` está vacío).
 - `.github/workflows/release.yml`: **los 3 runners en paralelo bloquean cualquier promoción** sobre los binarios ensamblados del candidato (`verify-candidate-linux` x86_64 KVM, `verify-candidate-linux-arm64` ARM64 KVM y `verify-candidate-windows` Windows WHP).
 

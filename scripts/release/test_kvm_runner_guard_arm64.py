@@ -63,11 +63,17 @@ class Arm64KvmGuardTests(unittest.TestCase):
         self.assertIn('event', G.check({}))
 
     def test_check_installed_compares_both_files(self):
+        # Fail closed when hook env var is missing, empty, or not a .sh launcher.
+        self.assertEqual(G.check_installed({}, HERE), 1)
+        self.assertEqual(G.check_installed({'ACTIONS_RUNNER_HOOK_JOB_STARTED': '  '}, HERE), 1)
+        self.assertEqual(G.check_installed({'ACTIONS_RUNNER_HOOK_JOB_STARTED': '/tmp/guard.py'}, HERE), 1)
         with tempfile.TemporaryDirectory() as d:
             dst = Path(d)
             sh_dst = dst / 'jerboa-arm64-kvm-runner-guard.sh'
             py_dst = dst / 'jerboa-arm64-kvm-runner-guard'
+            self.assertEqual(G.check_installed({'ACTIONS_RUNNER_HOOK_JOB_STARTED': str(sh_dst)}, HERE), 1)
             shutil.copyfile(HERE / 'kvm-runner-guard-arm64.sh', sh_dst)
+            self.assertEqual(G.check_installed({'ACTIONS_RUNNER_HOOK_JOB_STARTED': str(sh_dst)}, HERE), 1)
             shutil.copyfile(HERE / 'kvm-runner-guard-arm64.py', py_dst)
             self.assertEqual(G.check_installed({'ACTIONS_RUNNER_HOOK_JOB_STARTED': str(sh_dst)}, HERE), 0)
             py_dst.write_text('# stale\n')

@@ -637,6 +637,9 @@ jobs:
   verify-candidate-linux-arm64:
     name: Verify assembled candidate (100% coverage gates, Linux ARM64 KVM)
     environment: kvm
+    concurrency:
+      group: linux-arm64-kvm-runner
+      cancel-in-progress: false
     runs-on:
     - self-hosted
     - Linux
@@ -726,6 +729,9 @@ jobs:
   verify-candidate-windows:
     name: Verify assembled candidate (100% coverage gates, Windows WHP)
     environment: whp
+    concurrency:
+      group: windows-whp-runner
+      cancel-in-progress: false
     runs-on:
     - self-hosted
     - Windows
@@ -744,8 +750,8 @@ jobs:
       run: |
         $hook = $env:ACTIONS_RUNNER_HOOK_JOB_STARTED
         if (-not $hook) {
-          "::warning::ACTIONS_RUNNER_HOOK_JOB_STARTED is not visible to this job; check on the runner that scripts/release/whp-runner-guard.ps1 is installed as its header says"
-          exit 0
+          "::error::ACTIONS_RUNNER_HOOK_JOB_STARTED is not set; install scripts/release/whp-runner-guard.ps1 as its header says and re-run this job"
+          exit 1
         }
         function TextHash([string]$path) {
           $text = [IO.File]::ReadAllText($path) -replace "`r`n", "`n"

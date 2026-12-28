@@ -217,7 +217,12 @@ class MockRegistryServer:
 
 
 def parse_spark_capabilities_snapshots(raw: str) -> bool:
-    """Return False when `spark --capabilities` reports GICv2 or snapshots disabled."""
+    """Return False when `spark --capabilities` reports GICv2 or snapshots disabled.
+
+    Real `spark --capabilities` JSON includes `"gic": "v3"` (or `"v2"` on ARM64
+    GICv2 hosts such as Raspberry Pi 4/5 where Spark refuses snapshots) and omits
+    `"gic"` on x86_64.
+    """
     try:
         data = json.loads(raw)
     except (ValueError, TypeError):
@@ -344,7 +349,7 @@ class Harness:
                 timeout=10,
                 check=False,
             )
-        except OSError:
+        except (OSError, subprocess.TimeoutExpired):
             return True
         if proc.returncode != 0:
             return True

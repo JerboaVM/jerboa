@@ -77,16 +77,15 @@ def sha256(path):
 
 
 def check_installed(env=None, repo_dir=None):
-    """Verify the installed hook and .sh launcher match this checkout."""
+    """Verify the installed hook and .sh launcher match this checkout (fail-closed)."""
     env = os.environ if env is None else env
     hook = (env.get('ACTIONS_RUNNER_HOOK_JOB_STARTED') or '').strip()
     if not hook:
         print(
-            '::warning::ACTIONS_RUNNER_HOOK_JOB_STARTED is not visible to this job; '
-            'check on the runner that scripts/release/kvm-runner-guard-arm64.py is installed',
+            f'::error::ACTIONS_RUNNER_HOOK_JOB_STARTED is not set; {INSTALL}',
             file=sys.stderr,
         )
-        return 0
+        return 1
     here = Path(repo_dir) if repo_dir else Path(__file__).resolve().parent
     hook_path = Path(hook)
     if not hook_path.name.endswith('.sh'):

@@ -112,10 +112,38 @@ class TestVerifyHarness(unittest.TestCase):
                 h.cleanup()
 
     def test_parse_spark_capabilities_snapshots(self):
-        self.assertTrue(parse_spark_capabilities_snapshots('{"snapshots": true, "gic": "v3"}'))
-        self.assertFalse(parse_spark_capabilities_snapshots('{"snapshots": true, "gic": "v2"}'))
+        # Captured real `spark --capabilities` output from Spark 0.3.x on ARM64.
+        real_arm64_gicv3 = (
+            '{"api_version":"1.0","arch":"aarch64","backend":"hvf","boot_protocols":["elf"],'
+            '"contract":1,"gic":"v3","isolation":"seatbelt","max_drives":8,"max_shared_folders":8,'
+            '"max_vcpus":8,"memory_mib":[64,8192],"memory_reclaim":true,'
+            '"network_backends":["slirp","unix-stream"],"peer_control":false,'
+            '"profiles":["v1","legacy"],"program_exit_code":true,"public_egress":true,'
+            '"shared_folders":true,"slirp_mtu_max":9000,"vmm_build_id":"spark-0.3.3-macos-aarch64"}'
+        )
+        real_arm64_gicv2 = real_arm64_gicv3.replace('"gic":"v3"', '"gic":"v2"').replace('"backend":"hvf"', '"backend":"kvm"')
+        real_x86_64 = '{"api_version":"1.0","arch":"x86_64","backend":"kvm","max_vcpus":8,"shared_folders":true}'
+        self.assertTrue(parse_spark_capabilities_snapshots(real_arm64_gicv3))
+        self.assertFalse(parse_spark_capabilities_snapshots(real_arm64_gicv2))
+        self.assertTrue(parse_spark_capabilities_snapshots(real_x86_64))
         self.assertFalse(parse_spark_capabilities_snapshots('{"snapshots": false}'))
         self.assertTrue(parse_spark_capabilities_snapshots('not-json'))
+
+    def test_probe_snapshots_handles_timeout_without_crashing(self):
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            bin_dir = tmp / "bin"
+            bin_dir.mkdir()
+            fake_spark = bin_dir / ("spark.exe" if os.name == "nt" else "spark")
+            fake_spark.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            with mock.patch("harness.subprocess.run", side_effect=subprocess.TimeoutExpired(["spark"], 10)):
+                h = Harness(bin_dir=bin_dir, out_dir=tmp / "out", platform_label="unit-test")
+                try:
+                    self.assertTrue(h.snapshots_supported)
+                finally:
+                    h.cleanup()
 
 
 if __name__ == "__main__":

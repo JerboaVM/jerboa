@@ -824,10 +824,10 @@ class WorkflowContracts(unittest.TestCase):
   verify_rc_linux=release.split('\n  verify-candidate-linux:\n',1)[1].split('\n  verify-candidate-linux-arm64:\n',1)[0]
   verify_rc_arm64=release.split('\n  verify-candidate-linux-arm64:\n',1)[1].split('\n  verify-candidate-windows:\n',1)[0]
   verify_rc_win=release.split('\n  verify-candidate-windows:\n',1)[1]
-  for name,body,runner in [
-   ('verify-candidate-linux',verify_rc_linux,'runs-on: ubuntu-24.04'),
-   ('verify-candidate-linux-arm64',verify_rc_arm64,'- kvm-arm64'),
-   ('verify-candidate-windows',verify_rc_win,'- whp'),
+  for name,body,runner,conc in [
+   ('verify-candidate-linux',verify_rc_linux,'runs-on: ubuntu-24.04',None),
+   ('verify-candidate-linux-arm64',verify_rc_arm64,'- kvm-arm64','group: linux-arm64-kvm-runner'),
+   ('verify-candidate-windows',verify_rc_win,'- whp','group: windows-whp-runner'),
   ]:
    with self.subTest(job=name):
     self.assertIn(runner,body)
@@ -837,6 +837,15 @@ class WorkflowContracts(unittest.TestCase):
     self.assertIn('path: ${{ runner.temp }}/artifacts/release-candidate',body)
     self.assertIn('full-suite.py',body)
     self.assertIn('--profile full',body)
+    if conc:
+     self.assertIn(conc,body)
+     self.assertIn('cancel-in-progress: false',body)
+  # Promotion genuinely depends on all verify-candidate-* jobs because
+  # candidate.py refuses any release.yml run whose overall conclusion is not
+  # 'success'.
+  candidate_py=(ROOT/'scripts/release/candidate.py').read_text()
+  self.assertIn("result['path'] != '.github/workflows/release.yml'",candidate_py)
+  self.assertIn("result['conclusion'] != 'success'",candidate_py)
   arm64_e2e=(ROOT/'.github/workflows/linux-arm64-e2e.yml').read_text()
   self.assertIn('--profile full',arm64_e2e)
   self.assertIn("JERBOA_VERIFY_NO_DOCKER: '1'",arm64_e2e)
