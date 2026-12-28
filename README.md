@@ -161,7 +161,7 @@ installer package, which releases do not publish yet. See
 
 ### Linux
 
-One-shot installer for Debian or Ubuntu with systemd, on x86_64 with
+One-shot installer for Debian or Ubuntu with systemd, on x86_64 or arm64 with
 `/dev/kvm`. It installs `jerboa` and `jerboad` from the release's signed
 manifest, Spark, the Rust kernel and burrow in `/usr/local/libexec/jerboa`
 (each pinned by its SHA-256), and a systemd service that runs the daemon as
@@ -174,8 +174,8 @@ jerboa status
 
 `jerboa doctor` checks the result. Run the installer again to update. To
 remove everything, including images and volumes, run it with `--uninstall`
-(`--keep-data` keeps them). Other distributions and Linux ARM64 run a
-daemon built from source: see
+(`--keep-data` keeps them). Other distributions run a daemon built from
+source: see
 [Getting Started](docs/getting-started.md#running-the-daemon-by-hand).
 
 ### Windows

@@ -66,8 +66,8 @@ Required for native execution:
 - Linux with `/dev/kvm`, readable and writable by the user that runs the
   daemon (usually through the `kvm` group). The daemon needs no root and no
   network capabilities
-- for the installer: Debian or Ubuntu with systemd, on x86_64. Other
-  distributions, and ARM64 hosts, run a daemon built from source
+- for the installer: Debian or Ubuntu with systemd, on x86_64 or arm64. Other
+  distributions run a daemon built from source
 - for `--cpu-shares` and `--memory-max`: cgroup v2 with the `cpu` and `memory`
   controllers delegated to the daemon's cgroup (the installer's unit does it)
 - Go `1.27+` only if you build the CLI and the daemon from source
