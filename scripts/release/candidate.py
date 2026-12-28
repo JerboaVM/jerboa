@@ -85,7 +85,7 @@ RUNTIME = {
 RESTARTED_AFTER = 'v0.1.5'
 
 REQUIRED = {'cli': {'windows-amd64', 'linux-amd64', 'linux-arm64', 'darwin-arm64'},
-            'daemon': {'windows-amd64', 'linux-amd64', 'darwin-arm64'},
+            'daemon': {'windows-amd64', 'linux-amd64', 'linux-arm64', 'darwin-arm64'},
             'desktop': {'windows-amd64', 'darwin-arm64'}}
 
 
