@@ -21,48 +21,7 @@ this 0.1.0 release and must reinstall.
 
 ## [Unreleased]
 
-### Added
-
-- **Live host folder sharing (`virtio-9p`) on Windows.**
-  `jerboad` now verifies local Unix-socket peer identity on Windows via
-  `SIO_AF_UNIX_GETPEERPID` and token SID matching, enabling `-v <dir>:<guest>`
-  live shared folders (`RW` and `:ro`) on Windows Hypervisor Platform (WHP).
-  Because `jerboad` runs unprivileged as the logged-in user, a same-SID local
-  peer may mount any directory accessible to that user (matching Unix
-  `uid == os.Getuid()`), while cross-user and TCP clients are refused.
-- **Two-tier exhaustive verification suite (`scripts/verify/`).**
-  Added modular CLI, `unikernel.toml`, `compose.yaml`, networking, shared
-  folders, and E2E verification (`--profile quick` for offline PR gates and
-  `--profile full` with 100% coverage gates for nightly, Linux ARM64 KVM,
-  Windows WHP, and all 3 release-candidate runners: Linux x86_64 KVM,
-  Linux ARM64 KVM, and Windows WHP).
-
-### Fixed
-
-- **No stray console windows or Windows Terminal tabs on Windows.**
-  `jerboa daemon start` now spawns `jerboad.exe` with `CREATE_NO_WINDOW`, and
-  host build/Docker subprocesses hide console windows on Windows as well.
-  Pinned Spark `0.3.3` (`spark.lock`) also suppresses console allocation for
-  its broker, supervisor, and user-mode networking child processes on Windows.
-- **TCP receive window right edge and ARM64 page-table barriers in the Rust kernel.**
-  Pinned `jerboa-kernel` `0.2.4` (`rust-kernel.lock`), which ensures scaled
-  receive window rounding down to 128-byte units never pulls `rcv_adv`
-  backwards and adds ARMv8 `dsb ishst`/`isb` page-table barriers fixing an
-  intermittent early-boot Level-3 translation fault on Cortex-A72 (Raspberry
-  Pi ARM64 KVM).
-- **Multi-stage `[[stages.copy_from]]` executable permissions on Windows.**
-  Compiled stage binaries copied via `[[stages.copy_from]]` now carry explicit
-  `0755` POSIX permissions through the build context tar, daemon extraction,
-  and `burrow mkfs --from-tar`, instead of losing execute bits to Windows NTFS
-  (`mode 666`).
-- **Linux ARM64 daemon staged in release candidates and supported by `install.sh`.**
-  Added `linux-arm64` to the required daemon platforms in the release candidate
-  manifest so `jerboad-linux-arm64` is published alongside the Linux ARM64 CLI
-  and verified by the ARM64 KVM release gate, and extended `scripts/install.sh`
-  to install on Linux `aarch64`/`arm64` hosts with pinned `aarch64` Spark,
-  kernel, and `burrow` assets.
-
-## [0.1.0] - 2026-12-23
+## [0.1.0] - 2026-12-28
 
 ### Added
 
@@ -90,15 +49,20 @@ this 0.1.0 release and must reinstall.
   `3.12`), Ruby (`jerboa/ruby:3.4`, `3.3`), PHP (`jerboa/php:8.4`, `8.3`),
   and MongoDB Community Server (`jerboa/mongodb:9.0`, `8.3`, SSPL-1.0 with
   upstream license notices preserved).
-- **Spark hypervisor (0.3.2) and Rust kernel + `burrow` (0.2.2) (#533).**
-  Every VM on Linux (KVM), macOS Apple Silicon (Hypervisor.framework), and
-  Windows (WHP) runs Jerboa's Rust kernel on Spark. `burrow 0.2.2` includes
-  POSIX PAX/USTAR `export` and `mkfs --from-tar` (preserving per-file
-  ownership, modes, symlinks and hard links identically across all three
-  platforms), and the 0.2.2 kernel adds dynamic per-thread/per-process CPU
-  clock IDs and `/sys/devices/system/cpu/*`, `/proc/cpuinfo`, `/proc/stat`,
-  and `/proc/meminfo` topology files (required by MongoDB 8.x/9.x and
-  tcmalloc).
+- **Spark hypervisor (0.3.3) and Rust kernel + `burrow` (0.2.4) (#533, #543, #547).**
+  Every VM on Linux (KVM, x86_64 and ARM64), macOS Apple Silicon
+  (Hypervisor.framework), and Windows (WHP) runs Jerboa's Rust kernel on
+  Spark. `burrow 0.2.4` includes POSIX PAX/USTAR `export` and
+  `mkfs --from-tar` (preserving per-file ownership, modes, symlinks and hard
+  links identically across all platforms). The 0.2.4 Rust kernel adds dynamic
+  per-thread/per-process CPU clock IDs and `/sys/devices/system/cpu/*`,
+  `/proc/cpuinfo`, `/proc/stat`, and `/proc/meminfo` topology files (required
+  by MongoDB 8.x/9.x and tcmalloc), ensures scaled TCP receive-window rounding
+  down to 128-byte units never pulls `rcv_adv` backwards, and adds ARMv8
+  `dsb ishst`/`isb` page-table barriers fixing an intermittent early-boot
+  Level-3 translation fault on Cortex-A72 (Raspberry Pi ARM64 KVM). Spark
+  `0.3.3` suppresses console allocation for its broker, supervisor, and
+  user-mode networking child processes on Windows.
 - **Node.js package manager selection, Python `pip3` fallback, and Rust automatic cross-linker (#536, #537).**
   `jerboa build` supports `npm`, `pnpm`, `yarn` (Classic and Berry), and `bun`
   for `lang = "node"` via `--package-manager`, `[build] package_manager`,
@@ -108,6 +72,24 @@ this 0.1.0 release and must reinstall.
   installing `requirements.txt`. `lang = "rust"` cross-builds automatically
   pick `<arch>-linux-musl-gcc` or fall back to Rust's bundled `rust-lld` when
   no linker is configured.
+- **Live host folder sharing (`virtio-9p`) on Windows (#541).**
+  `jerboad` verifies local Unix-socket peer identity on Windows via
+  `SIO_AF_UNIX_GETPEERPID` and token SID matching, enabling `-v <dir>:<guest>`
+  live shared folders (`RW` and `:ro`) on Windows Hypervisor Platform (WHP).
+  Because `jerboad` runs unprivileged as the logged-in user, a same-SID local
+  peer may mount any directory accessible to that user (matching Unix
+  `uid == os.Getuid()`), while cross-user and TCP clients are refused.
+- **Linux ARM64 daemon releases and `install.sh` support (#546, #550).**
+  `jerboad-linux-arm64` is published alongside the Linux ARM64 CLI in the
+  signed release manifest and verified by the ARM64 KVM release gate, and
+  `scripts/install.sh` installs Jerboa on Linux `aarch64`/`arm64` hosts with
+  pinned `aarch64` Spark, kernel, and `burrow` assets.
+- **Two-tier exhaustive verification suite (`scripts/verify/`) (#541, #545, #548).**
+  Added modular CLI, `unikernel.toml`, `compose.yaml`, networking, shared
+  folders, and E2E verification (`--profile quick` for offline PR gates and
+  `--profile full` with 100% coverage gates for nightly, Linux ARM64 KVM,
+  Windows WHP, and all 3 release-candidate runners: Linux x86_64 KVM,
+  Linux ARM64 KVM, and Windows WHP).
 
 ### Changed
 
@@ -151,10 +133,17 @@ this 0.1.0 release and must reinstall.
   `NodeDriver.Build` now skips `npm install` when the project has no
   `package.json`, letting zero-dependency Node scripts build cleanly on hosts
   without `npm` installed.
-- **No stray console windows or Windows Terminal tabs on Windows.**
-  `jerboad` now launches `spark.exe` and `burrow.exe` with `CREATE_NO_WINDOW`
-  and `HideWindow`, preventing Windows 11 from opening a blank terminal tab
-  whenever a detached daemon starts a VM or formats a disk.
+- **No stray console windows or Windows Terminal tabs on Windows (#540, #541, #543).**
+  `jerboa daemon start` spawns `jerboad.exe` with `CREATE_NO_WINDOW`, `jerboad`
+  launches `spark.exe`, `burrow.exe`, and host build/Docker subprocesses with
+  `CREATE_NO_WINDOW` and `HideWindow`, and Spark `0.3.3` hides console windows
+  for its child processes, preventing Windows 11 from opening blank terminal
+  tabs during daemon or VM operations.
+- **Multi-stage `[[stages.copy_from]]` executable permissions on Windows (#546).**
+  Compiled stage binaries copied via `[[stages.copy_from]]` now carry explicit
+  `0755` POSIX permissions through the build context tar, daemon extraction,
+  and `burrow mkfs --from-tar`, instead of losing execute bits to Windows NTFS
+  (`mode 666`).
 
 [Unreleased]: https://github.com/JerboaVM/jerboa/compare/main...HEAD
 [0.1.0]: https://github.com/JerboaVM/jerboa/tree/main/docs/releases/v0.1.0
