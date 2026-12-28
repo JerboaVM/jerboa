@@ -1204,7 +1204,7 @@ func extractBuildContext(stream io.Reader, dir string) ([]pkg.File, error) {
 				return nil, err
 			}
 			remaining -= n
-			files = append(files, pkg.File{HostPath: dest, GuestPath: strings.TrimPrefix(guestPath, "/")})
+			files = append(files, pkg.File{HostPath: dest, GuestPath: strings.TrimPrefix(guestPath, "/"), Mode: mode})
 		default:
 			continue
 		}

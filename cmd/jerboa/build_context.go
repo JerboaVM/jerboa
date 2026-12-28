@@ -155,9 +155,13 @@ func addFileToTar(tw *tar.Writer, f pkg.File, guestPath string) error {
 		return err
 	}
 	defer func() { _ = file.Close() }()
+	mode := info.Mode().Perm()
+	if f.Mode != 0 {
+		mode = f.Mode.Perm()
+	}
 	hdr := &tar.Header{
 		Name:     filepath.ToSlash(guestPath),
-		Mode:     int64(info.Mode().Perm()),
+		Mode:     int64(mode),
 		Size:     info.Size(),
 		Typeflag: tar.TypeReg,
 	}

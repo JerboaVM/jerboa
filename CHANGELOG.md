@@ -49,6 +49,15 @@ this 0.1.0 release and must reinstall.
   window rounding down to 128-byte units never pulls `rcv_adv` backwards, so
   in-flight trailing bytes already promised to the peer are accepted without
   trimming or retransmission.
+- **Multi-stage `[[stages.copy_from]]` executable permissions on Windows.**
+  Compiled stage binaries copied via `[[stages.copy_from]]` now carry explicit
+  `0755` POSIX permissions through the build context tar, daemon extraction,
+  and `burrow mkfs --from-tar`, instead of losing execute bits to Windows NTFS
+  (`mode 666`).
+- **Linux ARM64 daemon staged in release candidates.**
+  Added `linux-arm64` to the required daemon platforms in the release candidate
+  manifest so `jerboad-linux-arm64` is published alongside the Linux ARM64 CLI
+  and verified by the ARM64 KVM release gate.
 
 ## [0.1.0] - 2026-12-23
 

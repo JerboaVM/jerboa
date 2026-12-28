@@ -630,6 +630,7 @@ func buildBurrowFromTar(ctx context.Context, cfg BuildConfig, img string, minDis
 			guestPath: resolved,
 			hostPath:  f.HostPath,
 			isDir:     f.IsDir,
+			mode:      f.Mode.Perm(),
 		})
 	}
 	if cfg.BinaryPath != "" {

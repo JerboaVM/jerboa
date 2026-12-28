@@ -1054,6 +1054,7 @@ func buildStages(cmd *cobra.Command, cfg *builder.Config, sandbox builder.Sandbo
 				HostPath:  hostPath,
 				Reference: reference,
 				GuestPath: copyFromGuestPath(cf, prev.binaryPath),
+				Mode:      0o755,
 				Walked:    walked,
 			})
 		}

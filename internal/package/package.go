@@ -42,6 +42,10 @@ type File struct {
 	GuestPath string
 	// IsDir marks an empty directory to create inside the image (no host file).
 	IsDir bool
+	// Mode, when non-zero, overrides the host file's POSIX permission bits in
+	// the image (needed on Windows, where NTFS has no execute bit, and when
+	// streaming tar build contexts through a Windows daemon).
+	Mode os.FileMode `json:"-"`
 	// FromContext marks a file taken from the build context — the project's own
 	// sources — rather than from a lower layer. Context files sit on top: they
 	// shadow lower files at the same guest path (see ApplyContextPrecedence).

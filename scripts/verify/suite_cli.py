@@ -118,9 +118,11 @@ def run_jerboad_tests(h: Harness) -> None:
             os.chmod(tok_f, 0o600)
             os.chmod(obs_f, 0o600)
         else:
-            user = os.environ.get("USERNAME", "")
+            sid_out = h.run(["whoami", "/user", "/fo", "csv", "/nh"])[1].strip()
+            parts = [p.strip().strip('"') for p in sid_out.split(",")]
+            grant_id = f"*{parts[-1]}" if len(parts) >= 2 and parts[-1].startswith("S-1-") else os.environ.get("USERNAME", "")
             for sf in (tok_f, obs_f):
-                h.run(["icacls", str(sf), "/inheritance:r", "/grant:r", f"{user}:F"])
+                h.run(["icacls", str(sf), "/inheritance:r", "/grant:r", f"{grant_id}:F"])
         tcp_p = h.next_port()
         ui_p = h.next_port()
         denv = dict(h.env, HOME=str(dhome))

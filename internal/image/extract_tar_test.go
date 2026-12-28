@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -655,4 +656,63 @@ func TestSubtreeTar_HardlinkBeforeOutsideTarget(t *testing.T) {
 	require.Equal(t, int64(0o640), gotMode)
 	require.Equal(t, 999, gotUID)
 	require.Equal(t, 998, gotGID)
+}
+
+func TestBuildBurrowFromTarHonorsPkgFileMode(t *testing.T) {
+	dir := t.TempDir()
+	baseTar := filepath.Join(dir, "base.tar")
+	bf, err := os.Create(baseTar)
+	require.NoError(t, err)
+	btw := tar.NewWriter(bf)
+	require.NoError(t, btw.WriteHeader(&tar.Header{
+		Name: "program", Typeflag: tar.TypeReg, Mode: 0o755, Size: 3, Format: tar.FormatPAX,
+	}))
+	_, err = btw.Write([]byte("old"))
+	require.NoError(t, err)
+	require.NoError(t, btw.Close())
+	require.NoError(t, bf.Close())
+
+	// Simulate Windows NTFS: host file on disk has 0644, while pkg.File.Mode
+	// carries the 0755 mode sent in the build context tar.
+	newProg := filepath.Join(dir, "new-prog")
+	require.NoError(t, os.WriteFile(newProg, []byte("new-elf"), 0o644)) //nolint:gosec // test fixture simulates non-executable NTFS mode
+
+	var gotMode int64
+	var gotBody []byte
+	fakeBurrow := func(ctx context.Context, args ...string) *exec.Cmd {
+		for i := 0; i+1 < len(args); i++ {
+			if args[i] == "--from-tar" {
+				f, openErr := os.Open(args[i+1])
+				require.NoError(t, openErr)
+				tr := tar.NewReader(f)
+				for {
+					hdr, nextErr := tr.Next()
+					if errors.Is(nextErr, io.EOF) {
+						break
+					}
+					require.NoError(t, nextErr)
+					if hdr.Name == "program" {
+						gotMode = hdr.Mode
+						gotBody, nextErr = io.ReadAll(tr)
+						require.NoError(t, nextErr)
+					}
+				}
+				require.NoError(t, f.Close())
+			}
+		}
+		if runtime.GOOS == "windows" {
+			return exec.CommandContext(ctx, "cmd", "/c", "exit", "0")
+		}
+		return exec.CommandContext(ctx, "true")
+	}
+
+	err = buildBurrowFromTar(context.Background(), BuildConfig{
+		BaseTar:     baseTar,
+		ProgramPath: "/program",
+		PkgFiles:    []pkg.File{{HostPath: newProg, GuestPath: "program", Mode: 0o755}},
+		BurrowRun:   fakeBurrow,
+	}, filepath.Join(dir, "out.img"), 1<<20)
+	require.NoError(t, err)
+	require.Equal(t, []byte("new-elf"), gotBody)
+	require.Equal(t, int64(0o755), gotMode)
 }
