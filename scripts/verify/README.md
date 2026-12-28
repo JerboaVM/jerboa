@@ -48,5 +48,6 @@ python3 scripts/verify/full-suite.py \
 
 - **Puertos efímeros libres:** `Harness.next_port()` asigna puertos libres del kernel (`127.0.0.1:0`) para evitar colisiones entre jobs concurrentes.
 - **Disco en Linux:** en Linux selecciona `JERBOA_VERIFY_TMPDIR` → `RUNNER_TEMP` → `/var/tmp` para evitar agotar un `/tmp` en `tmpfs` de 2 GiB al crear el volumen de MySQL.
+- **Filas `BLOQUEADO` / `NO APLICA` esperadas por plataforma:** `full-suite.py` exige `FALLA == 0` y 6/6 Coverage Gates al 100%; las filas `BLOQUEADO` aceptadas corresponden a dependencias opcionales ausentes en el runner (p. ej. `JERBOA_VERIFY_NO_DOCKER=1` en la Raspberry Pi para no tocar Docker, o toolchains opcionales `rust`/`node` si no están instalados), y `NO APLICA` a checks exclusivos de otra plataforma (`CREATE_NO_WINDOW` en Linux/macOS, `install.sh` en Windows).
 - **Tests unitarios del harness:** `python3 -m unittest discover -s scripts/verify -p "test_*.py"` (ejecutado en cada PR por `.github/workflows/validate.yml`).
 - Nunca toca `~/.jerboa` real ni realiza operaciones contra producción.

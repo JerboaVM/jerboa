@@ -133,7 +133,7 @@ class TestVerifyHarness(unittest.TestCase):
         self.assertTrue(parse_spark_capabilities_snapshots('not-json'))
 
     def test_gicv2_snapshot_refusal_assertion(self):
-        from suite_cli import assert_gicv2_snapshot_refusal
+        from suite_cli import _run_lifecycle_snapshots, assert_gicv2_snapshot_refusal, run_import_and_install_sh
 
         assert_gicv2_snapshot_refusal(1, "", "error: this host gives VMs a GICv2 interrupt controller")
         # Unexpected success or unrelated error must fail the assertion.
@@ -141,6 +141,64 @@ class TestVerifyHarness(unittest.TestCase):
             assert_gicv2_snapshot_refusal(0, "ok", "")
         with self.assertRaises(AssertionError):
             assert_gicv2_snapshot_refusal(1, "", "error: connection refused")
+
+        # Exercise _run_lifecycle_snapshots on both GICv3 (supported) and GICv2 (refusal) paths.
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            h = Harness(bin_dir=tmp / "bin", out_dir=tmp / "out", platform_label="unit-test")
+            try:
+                calls = []
+
+                def fake_run_gicv3(cmd, **_kw):
+                    calls.append(cmd[1:])
+                    return (0, "ok", "")
+
+                h.snapshots_supported = True
+                h.run = fake_run_gicv3
+                h.http_wait = lambda _url: (200, "ok")
+                _run_lifecycle_snapshots(h, 8080)
+                self.assertIn(["snapshot", "create", "vm-lif", "slif"], calls)
+                self.assertIn(["snapshot", "restore", "vm-lif", "slif", "--discard-volume-changes"], calls)
+
+                calls.clear()
+
+                def fake_run_gicv2(cmd, **_kw):
+                    calls.append(cmd[1:])
+                    if cmd[1:3] == ["snapshot", "create"]:
+                        return (1, "", "this host gives VMs a GICv2 interrupt controller")
+                    if cmd[1:3] in (["snapshot", "inspect"], ["snapshot", "restore"]):
+                        return (1, "", "snapshot not found")
+                    return (0, "ok", "")
+
+                h.snapshots_supported = False
+                h.run = fake_run_gicv2
+                _run_lifecycle_snapshots(h, 8080)
+                self.assertIn(["snapshot", "create", "vm-lif", "slif"], calls)
+                self.assertIn(["snapshot", "ls"], calls)
+
+                # Exercise JERBOA_VERIFY_NO_DOCKER=1 in run_import_and_install_sh:
+                # docker must never be called, while all 16 import flags are passed.
+                imp_calls = []
+
+                def fake_run_no_docker(cmd, **_kw):
+                    imp_calls.append(cmd)
+                    self.assertNotEqual(cmd[0], "docker", "docker must not be invoked when JERBOA_VERIFY_NO_DOCKER=1")
+                    return (1, "", "image not found")
+
+                h.run = fake_run_no_docker
+                prev = os.environ.get("JERBOA_VERIFY_NO_DOCKER")
+                os.environ["JERBOA_VERIFY_NO_DOCKER"] = "1"
+                try:
+                    run_import_and_install_sh(h)
+                finally:
+                    if prev is None:
+                        os.environ.pop("JERBOA_VERIFY_NO_DOCKER", None)
+                    else:
+                        os.environ["JERBOA_VERIFY_NO_DOCKER"] = prev
+                self.assertTrue(any(c[1:2] == ["import"] and "--import-secret-env" in c for c in imp_calls))
+                self.assertTrue(any(r.status == "BLOQUEADO" and "JERBOA_VERIFY_NO_DOCKER=1" in r.summary for r in h.rows))
+            finally:
+                h.cleanup()
 
     def test_probe_snapshots_handles_timeout_without_crashing(self):
         from unittest import mock

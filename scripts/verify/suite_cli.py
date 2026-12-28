@@ -786,20 +786,7 @@ def run_run_closed_lists_and_lifecycle(h: Harness) -> None:
             assert json.loads(h.run([h.jerboa, "stats", "vm-lif", "--output", "json"])[1]) is not None
             assert h.run([h.jerboa, "stats", "vm-lif", "--watch", "--interval", "1s"], timeout=2)[0] in (0, 124)
 
-            if h.snapshots_supported:
-                assert h.run([h.jerboa, "snapshot", "create", "vm-lif", "slif"])[0] == 0
-                assert h.run([h.jerboa, "snapshot", "ls"])[0] == 0
-                assert h.run([h.jerboa, "snapshot", "inspect", "slif"])[0] == 0
-                assert h.run([h.jerboa, "stop", "--force", "vm-lif"])[0] == 0
-                assert h.run([h.jerboa, "snapshot", "restore", "vm-lif", "slif", "--discard-volume-changes"])[0] == 0
-                assert h.http_wait(f"http://127.0.0.1:{p}/health")[0] == 200
-            else:
-                rc_sc, o_sc, e_sc = h.run([h.jerboa, "snapshot", "create", "vm-lif", "slif"])
-                assert_gicv2_snapshot_refusal(rc_sc, o_sc, e_sc)
-                assert h.run([h.jerboa, "snapshot", "ls"])[0] == 0
-                assert h.run([h.jerboa, "snapshot", "inspect", "slif"])[0] != 0
-                assert h.run([h.jerboa, "stop", "--force", "vm-lif"])[0] == 0
-                assert h.run([h.jerboa, "snapshot", "restore", "vm-lif", "slif", "--discard-volume-changes"])[0] != 0
+            _run_lifecycle_snapshots(h, p)
         finally:
             h.run([h.jerboa, "stop", "--force", "vm-lif"])
             h.run([h.jerboa, "rm", "vm-lif"])
@@ -901,6 +888,23 @@ def run_import_and_install_sh(h: Harness) -> None:
         assert h.run(["bash", str(h.install_sh), "--yes"], env=dict(h.env, JERBOA_PORT="99999"))[0] != 0
         return "install.sh --help + 5 inválidos rechazados"
     h.check("install.sh", "install.sh --help e inválidos", "validación argumentos", "bash install.sh --help / inválidos", _inst)
+
+
+def _run_lifecycle_snapshots(h: Harness, port: int) -> None:
+    if h.snapshots_supported:
+        assert h.run([h.jerboa, "snapshot", "create", "vm-lif", "slif"])[0] == 0
+        assert h.run([h.jerboa, "snapshot", "ls"])[0] == 0
+        assert h.run([h.jerboa, "snapshot", "inspect", "slif"])[0] == 0
+        assert h.run([h.jerboa, "stop", "--force", "vm-lif"])[0] == 0
+        assert h.run([h.jerboa, "snapshot", "restore", "vm-lif", "slif", "--discard-volume-changes"])[0] == 0
+        assert h.http_wait(f"http://127.0.0.1:{port}/health")[0] == 200
+    else:
+        rc_sc, o_sc, e_sc = h.run([h.jerboa, "snapshot", "create", "vm-lif", "slif"])
+        assert_gicv2_snapshot_refusal(rc_sc, o_sc, e_sc)
+        assert h.run([h.jerboa, "snapshot", "ls"])[0] == 0
+        assert h.run([h.jerboa, "snapshot", "inspect", "slif"])[0] != 0
+        assert h.run([h.jerboa, "stop", "--force", "vm-lif"])[0] == 0
+        assert h.run([h.jerboa, "snapshot", "restore", "vm-lif", "slif", "--discard-volume-changes"])[0] != 0
 
 
 def assert_gicv2_snapshot_refusal(rc: int, out: str, err: str) -> None:

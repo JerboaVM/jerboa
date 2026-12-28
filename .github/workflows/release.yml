@@ -464,6 +464,8 @@ jobs:
     name: Assemble verified candidate
     environment: release
     runs-on: ubuntu-latest
+    outputs:
+      release_candidate_sha256: ${{ steps.digest.outputs.release_candidate_sha256 }}
     needs:
     - inputs
     - validate
@@ -562,6 +564,9 @@ jobs:
       env:
         JERBOA_MINISIGN_SEED: ${{ secrets.JERBOA_MINISIGN_SEED }}
         KEY_ID: ${{ vars.JERBOA_MINISIGN_KEYID }}
+    - name: Record candidate artifact digest
+      id: digest
+      run: python3 scripts/release/artifact-digest.py record release_candidate_sha256 candidate
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: release-candidate
@@ -592,6 +597,10 @@ jobs:
       with:
         name: release-candidate
         path: ${{ runner.temp }}/artifacts/release-candidate
+    - name: Verify downloaded candidate artifact digest
+      env:
+        CANDIDATE_SHA256: ${{ needs.assemble.outputs.release_candidate_sha256 }}
+      run: python3 scripts/release/artifact-digest.py verify "$CANDIDATE_SHA256" "$RUNNER_TEMP/artifacts/release-candidate"
     - name: KVM for the runner user
       run: |
         test -e /dev/kvm || { echo "/dev/kvm not found"; exit 1; }
@@ -663,6 +672,10 @@ jobs:
       with:
         name: release-candidate
         path: ${{ runner.temp }}/artifacts/release-candidate
+    - name: Verify downloaded candidate artifact digest
+      env:
+        CANDIDATE_SHA256: ${{ needs.assemble.outputs.release_candidate_sha256 }}
+      run: python3 scripts/release/artifact-digest.py verify "$CANDIDATE_SHA256" "$RUNNER_TEMP/artifacts/release-candidate"
     - name: Check KVM
       run: |
         test -e /dev/kvm || { echo "/dev/kvm not found"; exit 1; }
@@ -690,6 +703,7 @@ jobs:
           --profile full \
           --bin-dir "$VBIN" \
           --out-dir "$RUNNER_TEMP/verify-rc-arm64-out" \
+          --install-sh "$CAND/install.sh" \
           --platform-label "Linux ARM64 KVM (RC ${RELEASE_VERSION})"
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       if: always()
@@ -787,6 +801,13 @@ jobs:
       with:
         name: release-candidate
         path: ${{ runner.temp }}/artifacts/release-candidate
+    - name: Verify downloaded candidate artifact digest
+      shell: pwsh
+      env:
+        CANDIDATE_SHA256: ${{ needs.assemble.outputs.release_candidate_sha256 }}
+      run: |
+        python scripts\release\artifact-digest.py verify $env:CANDIDATE_SHA256 (Join-Path $env:RUNNER_TEMP 'artifacts\release-candidate')
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
     - name: The Windows Hypervisor Platform is on
       shell: pwsh
       run: |
