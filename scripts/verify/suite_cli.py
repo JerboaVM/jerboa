@@ -118,9 +118,9 @@ def run_jerboad_tests(h: Harness) -> None:
             os.chmod(tok_f, 0o600)
             os.chmod(obs_f, 0o600)
         else:
-            user = os.environ.get("USERNAME", "")
+            grant_id = resolve_windows_icacls_grant_id(h)
             for sf in (tok_f, obs_f):
-                h.run(["icacls", str(sf), "/inheritance:r", "/grant:r", f"{user}:F"])
+                h.run(["icacls", str(sf), "/inheritance:r", "/grant:r", f"{grant_id}:F"])
         tcp_p = h.next_port()
         ui_p = h.next_port()
         denv = dict(h.env, HOME=str(dhome))
@@ -905,6 +905,22 @@ def _run_lifecycle_snapshots(h: Harness, port: int) -> None:
         assert h.run([h.jerboa, "snapshot", "inspect", "slif"])[0] != 0
         assert h.run([h.jerboa, "stop", "--force", "vm-lif"])[0] == 0
         assert h.run([h.jerboa, "snapshot", "restore", "vm-lif", "slif", "--discard-volume-changes"])[0] != 0
+
+
+def resolve_windows_icacls_grant_id(h: Harness) -> str:
+    """Return a locale-safe '*S-1-...' SID for icacls via `whoami /user`, logging any fallback."""
+    rc, out, err = h.run(["whoami", "/user", "/fo", "csv", "/nh"])
+    sid_line = out.strip()
+    parts = [p.strip().strip('"') for p in sid_line.split(",")]
+    if rc == 0 and len(parts) >= 2 and parts[-1].startswith("S-1-"):
+        return f"*{parts[-1]}"
+    fallback = os.environ.get("USERNAME", "")
+    print(
+        f"warning: whoami /user failed (rc={rc}, out={sid_line!r}, err={err.strip()!r}); "
+        f"falling back to USERNAME={fallback!r} for icacls",
+        file=sys.stderr,
+    )
+    return fallback
 
 
 def assert_gicv2_snapshot_refusal(rc: int, out: str, err: str) -> None:

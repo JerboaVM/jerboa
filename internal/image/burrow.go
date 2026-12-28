@@ -141,7 +141,7 @@ func stageTree(cfg BuildConfig, dir string) (int64, []stagedDirMode, error) {
 		if guest == "" {
 			guest = filepath.Base(f.HostPath)
 		}
-		if err := place(f.HostPath, guest, f.IsDir, 0); err != nil {
+		if err := place(f.HostPath, guest, f.IsDir, f.Mode.Perm()); err != nil {
 			return 0, nil, err
 		}
 	}

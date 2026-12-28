@@ -857,6 +857,12 @@ class WorkflowContracts(unittest.TestCase):
   # whose overall conclusion is not 'success' (e.g. failure or cancelled).
   spec=importlib.util.spec_from_file_location('candidate_gate',ROOT/'scripts/release/candidate.py')
   cand=importlib.util.module_from_spec(spec);spec.loader.exec_module(cand)
+  for component,prefix in (('cli','jerboa'),('daemon','jerboad')):
+   copied=re.findall(rf'payload[/\\]{component}[/\\][^/\\\s]+[/\\]{prefix}-([a-z0-9-]+?)(?:\.exe)?["\'\s]',
+                     verify_rc_linux+'\n'+verify_rc_arm64+'\n'+verify_rc_win)
+   self.assertTrue(copied,f'no {component} payload copies found in verify-candidate-* jobs')
+   for plat in copied:
+    self.assertIn(plat,cand.REQUIRED[component])
   for bad_conclusion in ('failure','cancelled'):
    with self.subTest(conclusion=bad_conclusion):
     orig_api=cand.api

@@ -149,11 +149,13 @@ class CandidateAssemblyTests(unittest.TestCase):
         self.assertEqual(kernel['files']['x86_64']['url'], c.BASE + '/kernel/v0.2.0/jerboa-kernel-0.2.0-x86_64.boot')
         self.assertEqual(manifest['components']['spark']['version'], 'v0.1.0')
         self.assertEqual(set(manifest['components']['burrow']['platforms']), set(c.RUNTIME['burrow'][2]))
-        # Windows runs its own daemon, beside the Spark and burrow named for it.
-        daemon = manifest['components']['daemon']['platforms']['windows-amd64']
-        self.assertEqual(daemon['url'], c.BASE + '/daemon/v1.0.0/jerboad-windows-amd64.exe')
-        self.assertEqual(Path('candidate/payload/daemon/v1.0.0/jerboad-windows-amd64.exe').read_bytes(),
-                         Path('dist/jerboad-windows-amd64.exe').read_bytes())
+        # Windows and Linux ARM64 ship their own daemons beside their CLI and runtime.
+        for platform, suffix in [('windows-amd64', '.exe'), ('linux-arm64', '')]:
+            daemon = manifest['components']['daemon']['platforms'][platform]
+            name = f'jerboad-{platform}{suffix}'
+            self.assertEqual(daemon['url'], c.BASE + f'/daemon/v1.0.0/{name}')
+            self.assertEqual(Path(f'candidate/payload/daemon/v1.0.0/{name}').read_bytes(),
+                             Path(f'dist/{name}').read_bytes())
         # The runtime bytes are covered by the signed inventory, as published.
         for name, data in self.runtime.items():
             key = next(k for k in inv['assets'] if k.endswith('/' + name))

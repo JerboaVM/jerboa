@@ -216,6 +216,33 @@ class TestVerifyHarness(unittest.TestCase):
                 finally:
                     h.cleanup()
 
+    def test_resolve_windows_icacls_grant_id(self):
+        import io
+        from unittest import mock
+        from suite_cli import resolve_windows_icacls_grant_id
+
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            h = Harness(bin_dir=tmp / "bin", out_dir=tmp / "out", platform_label="unit-test")
+            try:
+                # Regular Windows user
+                h.run = lambda _cmd, **_kw: (0, '"HOST\\runner","S-1-5-21-100-200-1001"\r\n', "")
+                self.assertEqual(resolve_windows_icacls_grant_id(h), "*S-1-5-21-100-200-1001")
+
+                # Localized Windows service account (Spanish NETWORK SERVICE)
+                h.run = lambda _cmd, **_kw: (0, '"NT AUTHORITY\\Servicio de red","S-1-5-20"\r\n', "")
+                self.assertEqual(resolve_windows_icacls_grant_id(h), "*S-1-5-20")
+
+                # Failed or malformed whoami logs fallback and returns USERNAME
+                for fake_res in [(1, "", "access denied"), (0, "unexpected-output\n", "")]:
+                    h.run = lambda _cmd, res=fake_res, **_kw: res
+                    stderr_buf = io.StringIO()
+                    with mock.patch.dict(os.environ, {"USERNAME": "fallback-user"}), mock.patch("sys.stderr", stderr_buf):
+                        self.assertEqual(resolve_windows_icacls_grant_id(h), "fallback-user")
+                    self.assertIn("falling back to USERNAME='fallback-user'", stderr_buf.getvalue())
+            finally:
+                h.cleanup()
+
 
 if __name__ == "__main__":
     unittest.main()
