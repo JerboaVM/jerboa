@@ -63,9 +63,15 @@ class TestVerifyHarness(unittest.TestCase):
                         self.assertEqual(h.work.parent.resolve(), custom.resolve())
                     self.assertTrue(h.home.is_dir())
                     self.assertTrue(h.tmp.is_dir())
+                    self.assertTrue(h.sock_dir.is_dir())
+                    if not h.is_win:
+                        self.assertLess(len(str(h.sock_dir)), 40)
                     self.assertEqual(h.env["HOME"], str(h.home))
+                    sock_dir = h.sock_dir
                 finally:
                     h.cleanup()
+                if not h.is_win:
+                    self.assertFalse(sock_dir.exists())
             finally:
                 if prev is None:
                     os.environ.pop("JERBOA_VERIFY_TMPDIR", None)

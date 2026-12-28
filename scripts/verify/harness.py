@@ -286,7 +286,15 @@ class Harness:
         self.tmp = self.work / "t"
         self.home.mkdir()
         self.tmp.mkdir()
-        self.sock = str(self.tmp / "d.sock")
+        # Keep Unix domain sockets and --runtime-dir under a short /tmp path
+        # so deep $RUNNER_TEMP paths (e.g. self-hosted ARM64 runners) never
+        # exceed the 104/108-byte AF_UNIX sun_path limit, while disk-heavy
+        # builds and 2 GiB volumes stay in self.work / self.tmp.
+        if not self.is_win:
+            self.sock_dir = Path(tempfile.mkdtemp(prefix="jbs-", dir="/private/tmp" if self.is_mac else "/tmp"))
+        else:
+            self.sock_dir = self.tmp
+        self.sock = str(self.sock_dir / "d.sock")
         self.host = f"unix://{self.sock}"
 
         # Preserve host Go/Rust/pnpm caches when running under isolated HOME
@@ -571,7 +579,7 @@ class Harness:
         if os.path.exists(self.sock):
             os.unlink(self.sock)
         self.log_fp = open(self.daemon_log, "a", encoding="utf-8")
-        self.runtime_dir = self.tmp / "run"
+        self.runtime_dir = self.sock_dir / "run"
         self.runtime_dir.mkdir(exist_ok=True)
         self.snap_dir = self.home / ".jerboa" / "custom-snaps"
         self.vmdisk_dir = self.home / ".jerboa" / "custom-vmdisks"
@@ -898,3 +906,5 @@ func main() {
                 pass
 
         shutil.rmtree(self.work, onerror=_force_rm)
+        if self.sock_dir != self.tmp and self.sock_dir.exists():
+            shutil.rmtree(self.sock_dir, onerror=_force_rm)
