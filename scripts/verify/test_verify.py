@@ -126,8 +126,21 @@ class TestVerifyHarness(unittest.TestCase):
         self.assertTrue(parse_spark_capabilities_snapshots(real_arm64_gicv3))
         self.assertFalse(parse_spark_capabilities_snapshots(real_arm64_gicv2))
         self.assertTrue(parse_spark_capabilities_snapshots(real_x86_64))
-        self.assertFalse(parse_spark_capabilities_snapshots('{"snapshots": false}'))
+        # Only aarch64 + gic=v2 relaxes snapshot create/restore; generic
+        # snapshots:false or non-ARM64 gic:v2 must NOT weaken the gate.
+        self.assertTrue(parse_spark_capabilities_snapshots('{"arch":"x86_64","gic":"v2"}'))
+        self.assertTrue(parse_spark_capabilities_snapshots('{"arch":"aarch64","gic":"v3","snapshots":false}'))
         self.assertTrue(parse_spark_capabilities_snapshots('not-json'))
+
+    def test_gicv2_snapshot_refusal_assertion(self):
+        from suite_cli import assert_gicv2_snapshot_refusal
+
+        assert_gicv2_snapshot_refusal(1, "", "error: this host gives VMs a GICv2 interrupt controller")
+        # Unexpected success or unrelated error must fail the assertion.
+        with self.assertRaises(AssertionError):
+            assert_gicv2_snapshot_refusal(0, "ok", "")
+        with self.assertRaises(AssertionError):
+            assert_gicv2_snapshot_refusal(1, "", "error: connection refused")
 
     def test_probe_snapshots_handles_timeout_without_crashing(self):
         from unittest import mock

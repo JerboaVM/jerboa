@@ -248,7 +248,7 @@ def run_jerboad_limits_and_readopt(h: Harness) -> None:
             # On ARM64 GICv2 hosts (e.g. Raspberry Pi 4/5), Spark intentionally refuses snapshots.
             rc1, o1, e1 = h.run([h.jerboa, "snapshot", "create", "vm-lim", "s1"], env=denv)
             if not h.snapshots_supported:
-                assert rc1 != 0 and "gicv2" in (o1 + e1).lower(), f"expected GICv2 snapshot refusal, got rc1={rc1}: {o1} {e1}"
+                assert_gicv2_snapshot_refusal(rc1, o1, e1)
                 h.run([h.jerboa, "stop", "--force", "vm-lim"], env=denv)
                 h.run([h.jerboa, "rm", "vm-lim"], env=denv)
                 return f"logs acotados ({len(logs)}B <= 4096B ring), GICv2 rechaza snapshots correctamente"
@@ -795,7 +795,7 @@ def run_run_closed_lists_and_lifecycle(h: Harness) -> None:
                 assert h.http_wait(f"http://127.0.0.1:{p}/health")[0] == 200
             else:
                 rc_sc, o_sc, e_sc = h.run([h.jerboa, "snapshot", "create", "vm-lif", "slif"])
-                assert rc_sc != 0 and "gicv2" in (o_sc + e_sc).lower(), f"expected GICv2 snapshot refusal: {o_sc} {e_sc}"
+                assert_gicv2_snapshot_refusal(rc_sc, o_sc, e_sc)
                 assert h.run([h.jerboa, "snapshot", "ls"])[0] == 0
                 assert h.run([h.jerboa, "snapshot", "inspect", "slif"])[0] != 0
                 assert h.run([h.jerboa, "stop", "--force", "vm-lif"])[0] == 0
@@ -901,6 +901,12 @@ def run_import_and_install_sh(h: Harness) -> None:
         assert h.run(["bash", str(h.install_sh), "--yes"], env=dict(h.env, JERBOA_PORT="99999"))[0] != 0
         return "install.sh --help + 5 inválidos rechazados"
     h.check("install.sh", "install.sh --help e inválidos", "validación argumentos", "bash install.sh --help / inválidos", _inst)
+
+
+def assert_gicv2_snapshot_refusal(rc: int, out: str, err: str) -> None:
+    """Assert `jerboa snapshot create` failed specifically because of GICv2."""
+    msg = (out + err).lower()
+    assert rc != 0 and "gicv2" in msg, f"expected GICv2 snapshot refusal, got rc={rc}: {out} {err}"
 
 
 def _assert_rc(res: tuple[int, str, str], want: int) -> str:

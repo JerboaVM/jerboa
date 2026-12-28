@@ -217,11 +217,12 @@ class MockRegistryServer:
 
 
 def parse_spark_capabilities_snapshots(raw: str) -> bool:
-    """Return False when `spark --capabilities` reports GICv2 or snapshots disabled.
+    """Return False only when `spark --capabilities` reports ARM64 with GICv2.
 
-    Real `spark --capabilities` JSON includes `"gic": "v3"` (or `"v2"` on ARM64
-    GICv2 hosts such as Raspberry Pi 4/5 where Spark refuses snapshots) and omits
-    `"gic"` on x86_64.
+    Real `spark --capabilities` JSON reports `"arch": "aarch64"` and
+    `"gic": "v2"` on ARM64 GICv2 hosts (Raspberry Pi 4/5) where Spark
+    intentionally refuses snapshots (see docs/snapshots.md). Any other
+    architecture or GIC version requires full snapshot create/restore tests.
     """
     try:
         data = json.loads(raw)
@@ -229,9 +230,9 @@ def parse_spark_capabilities_snapshots(raw: str) -> bool:
         return True
     if not isinstance(data, dict):
         return True
-    if str(data.get("gic", "")).lower() == "v2":
-        return False
-    if data.get("snapshots") is False:
+    arch = str(data.get("arch", "")).lower()
+    gic = str(data.get("gic", "")).lower()
+    if arch in ("aarch64", "arm64") and gic == "v2":
         return False
     return True
 

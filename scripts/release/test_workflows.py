@@ -824,25 +824,35 @@ class WorkflowContracts(unittest.TestCase):
   verify_rc_linux=release.split('\n  verify-candidate-linux:\n',1)[1].split('\n  verify-candidate-linux-arm64:\n',1)[0]
   verify_rc_arm64=release.split('\n  verify-candidate-linux-arm64:\n',1)[1].split('\n  verify-candidate-windows:\n',1)[0]
   verify_rc_win=release.split('\n  verify-candidate-windows:\n',1)[1]
+  other_workflows='\n'.join(
+   p.read_text() for p in sorted((ROOT/'.github/workflows').glob('*.yml')) if p.name!='release.yml'
+  )
   for name,body,runner,conc in [
    ('verify-candidate-linux',verify_rc_linux,'runs-on: ubuntu-24.04',None),
-   ('verify-candidate-linux-arm64',verify_rc_arm64,'- kvm-arm64','group: linux-arm64-kvm-runner'),
-   ('verify-candidate-windows',verify_rc_win,'- whp','group: windows-whp-runner'),
+   ('verify-candidate-linux-arm64',verify_rc_arm64,'- kvm-arm64','release-verify-arm64-${{ inputs.version }}'),
+   ('verify-candidate-windows',verify_rc_win,'- whp','release-verify-windows-${{ inputs.version }}'),
   ]:
    with self.subTest(job=name):
     self.assertIn(runner,body)
-    self.assertIn('- inputs\n    - assemble',body)
+    needs_block=re.search(r'(?m)^    needs:\n((?:    - \S+\n)+)',body).group(1)
+    self.assertEqual(needs_block,'    - inputs\n    - assemble\n')
+    self.assertNotIn('continue-on-error: true',body)
     self.assertIn('cache: false',body)
     self.assertNotIn('secrets.',body)
     self.assertIn('path: ${{ runner.temp }}/artifacts/release-candidate',body)
     self.assertIn('full-suite.py',body)
     self.assertIn('--profile full',body)
     if conc:
-     self.assertIn(conc,body)
+     self.assertIn(f'group: {conc}',body)
      self.assertIn('cancel-in-progress: false',body)
-  # Promotion genuinely depends on all verify-candidate-* jobs because
-  # candidate.py refuses any release.yml run whose overall conclusion is not
-  # 'success'.
+     # Release verify concurrency groups must not collide with nightly/main
+     # E2E workflows, or a main push could cancel a queued release candidate.
+     self.assertNotIn(conc,other_workflows)
+     self.assertNotIn('group: linux-arm64-kvm-runner',body)
+     self.assertNotIn('group: windows-whp-runner',body)
+  # Promotion depends on all verify-candidate-* jobs because none sets
+  # continue-on-error and candidate.py refuses any release.yml run whose
+  # overall conclusion is not 'success'.
   candidate_py=(ROOT/'scripts/release/candidate.py').read_text()
   self.assertIn("result['path'] != '.github/workflows/release.yml'",candidate_py)
   self.assertIn("result['conclusion'] != 'success'",candidate_py)

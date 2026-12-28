@@ -638,7 +638,7 @@ jobs:
     name: Verify assembled candidate (100% coverage gates, Linux ARM64 KVM)
     environment: kvm
     concurrency:
-      group: linux-arm64-kvm-runner
+      group: release-verify-arm64-${{ inputs.version }}
       cancel-in-progress: false
     runs-on:
     - self-hosted
@@ -730,7 +730,7 @@ jobs:
     name: Verify assembled candidate (100% coverage gates, Windows WHP)
     environment: whp
     concurrency:
-      group: windows-whp-runner
+      group: release-verify-windows-${{ inputs.version }}
       cancel-in-progress: false
     runs-on:
     - self-hosted
