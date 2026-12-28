@@ -1,0 +1,98 @@
+# Full 100% verification suite on Linux ARM64 KVM (Raspberry Pi self-hosted
+# runner, labels self-hosted, Linux, ARM64, kvm-arm64). Runs only reviewed code on
+# main (push to main, nightly schedule, or maintainer dispatch) and waits for
+# approval in the kvm environment: pull requests never reach it.
+name: Linux ARM64 E2E
+'on':
+  push:
+    branches:
+    - main
+  schedule:
+  - cron: 0 4 * * *
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: linux-arm64-kvm-runner
+  cancel-in-progress: false
+jobs:
+  verify-arm64:
+    name: Full verification suite (100% coverage gates, Linux ARM64 KVM)
+    environment: kvm
+    runs-on:
+    - self-hosted
+    - Linux
+    - ARM64
+    - kvm-arm64
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - name: The installed runner guard is this revision's
+      run: python3 scripts/release/kvm-runner-guard-arm64.py check-installed
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version: 1.27.5
+        cache: false
+    - name: Check KVM
+      run: |
+        test -e /dev/kvm || { echo "/dev/kvm not found"; exit 1; }
+        test -r /dev/kvm && test -w /dev/kvm || { echo "runner user cannot access /dev/kvm"; exit 1; }
+    - name: The pinned Spark, Rust kernel and burrow, digests and provenance checked
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REQUIRE_PROVENANCE: '1'
+      run: |
+        scripts/spark.sh "$RUNNER_TEMP/spark"
+        scripts/rust-kernel.sh "$RUNNER_TEMP/rust-kernel"
+    - name: Build jerboa and jerboad
+      run: make build BUILD_DIR="$RUNNER_TEMP/bin"
+    - name: Run exhaustive 100% verification suite (Linux ARM64 KVM)
+      env:
+        JERBOA_VERIFY_TMPDIR: ${{ runner.temp }}
+        JERBOA_VERIFY_NO_DOCKER: '1'
+      run: |
+        set -euo pipefail
+        VBIN="$RUNNER_TEMP/verify-arm64-bin"
+        mkdir -p "$VBIN"
+        cp "$RUNNER_TEMP/bin/jerboa" "$RUNNER_TEMP/bin/jerboad" "$RUNNER_TEMP/spark/spark" "$RUNNER_TEMP/rust-kernel/burrow" "$VBIN/"
+        cp "$RUNNER_TEMP/rust-kernel/jkernel-aarch64.boot" "$VBIN/jkernel"
+        chmod +x "$VBIN/jerboa" "$VBIN/jerboad" "$VBIN/spark" "$VBIN/burrow"
+        python3 scripts/verify/full-suite.py \
+          --profile full \
+          --bin-dir "$VBIN" \
+          --out-dir "$RUNNER_TEMP/verify-arm64-out" \
+          --platform-label "Linux ARM64 KVM"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: always()
+      with:
+        name: verify-linux-arm64-${{ github.run_id }}
+        path: |
+          ${{ runner.temp }}/verify-arm64-out/MATRIX.md
+          ${{ runner.temp }}/verify-arm64-out/summary.json
+        if-no-files-found: ignore
+        retention-days: 30
+    - name: End what the tests left running
+      if: always()
+      run: |
+        python3 - <<'CLEAN'
+        import os, signal
+        roots = tuple(os.path.realpath(p) + os.sep for p in (os.environ['RUNNER_TEMP'], os.environ['GITHUB_WORKSPACE']) if p)
+        me = os.getpid()
+        for entry in os.listdir('/proc'):
+            if not entry.isdigit():
+                continue
+            pid = int(entry)
+            if pid == me:
+                continue
+            try:
+                exe = os.path.realpath(f'/proc/{pid}/exe')
+            except OSError:
+                continue
+            if exe.startswith(roots):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+        CLEAN

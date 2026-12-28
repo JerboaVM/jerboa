@@ -35,7 +35,7 @@ Optional settings in the same .env file:
 #>
 $ErrorActionPreference = 'Stop'
 
-$DefaultWorkflows = 'JerboaVM/jerboa/.github/workflows/windows-e2e.yml JerboaVM/Spark/.github/workflows/hardware.yml'
+$DefaultWorkflows = 'JerboaVM/jerboa/.github/workflows/windows-e2e.yml JerboaVM/jerboa/.github/workflows/release.yml JerboaVM/Spark/.github/workflows/hardware.yml'
 $DefaultEvents = 'push schedule workflow_dispatch'
 $MainRef = 'refs/heads/main'
 

@@ -245,7 +245,13 @@ def run_jerboad_limits_and_readopt(h: Harness) -> None:
             # SPAM_LOGS emits >25 KiB; ring buffer capped at 4096 bytes
             assert len(logs.encode("utf-8")) <= 6000, f"logs not bounded by --vm-log-max-bytes=4096 (got {len(logs)}B)"
             # Snapshot max count = 1: first succeeds, second fails or evicts so count stays <= 1
+            # On ARM64 GICv2 hosts (e.g. Raspberry Pi 4/5), Spark intentionally refuses snapshots.
             rc1, o1, e1 = h.run([h.jerboa, "snapshot", "create", "vm-lim", "s1"], env=denv)
+            if not h.snapshots_supported:
+                assert rc1 != 0 and "gicv2" in (o1 + e1).lower(), f"expected GICv2 snapshot refusal, got rc1={rc1}: {o1} {e1}"
+                h.run([h.jerboa, "stop", "--force", "vm-lim"], env=denv)
+                h.run([h.jerboa, "rm", "vm-lim"], env=denv)
+                return f"logs acotados ({len(logs)}B <= 4096B ring), GICv2 rechaza snapshots correctamente"
             assert rc1 == 0, f"s1 failed: {o1} {e1}"
             rc2, o2, e2 = h.run([h.jerboa, "snapshot", "create", "vm-lim", "s2"], env=denv)
             ls_out = h.run([h.jerboa, "snapshot", "ls", "--output", "json"], env=denv)[1]
@@ -780,12 +786,20 @@ def run_run_closed_lists_and_lifecycle(h: Harness) -> None:
             assert json.loads(h.run([h.jerboa, "stats", "vm-lif", "--output", "json"])[1]) is not None
             assert h.run([h.jerboa, "stats", "vm-lif", "--watch", "--interval", "1s"], timeout=2)[0] in (0, 124)
 
-            assert h.run([h.jerboa, "snapshot", "create", "vm-lif", "slif"])[0] == 0
-            assert h.run([h.jerboa, "snapshot", "ls"])[0] == 0
-            assert h.run([h.jerboa, "snapshot", "inspect", "slif"])[0] == 0
-            assert h.run([h.jerboa, "stop", "--force", "vm-lif"])[0] == 0
-            assert h.run([h.jerboa, "snapshot", "restore", "vm-lif", "slif", "--discard-volume-changes"])[0] == 0
-            assert h.http_wait(f"http://127.0.0.1:{p}/health")[0] == 200
+            if h.snapshots_supported:
+                assert h.run([h.jerboa, "snapshot", "create", "vm-lif", "slif"])[0] == 0
+                assert h.run([h.jerboa, "snapshot", "ls"])[0] == 0
+                assert h.run([h.jerboa, "snapshot", "inspect", "slif"])[0] == 0
+                assert h.run([h.jerboa, "stop", "--force", "vm-lif"])[0] == 0
+                assert h.run([h.jerboa, "snapshot", "restore", "vm-lif", "slif", "--discard-volume-changes"])[0] == 0
+                assert h.http_wait(f"http://127.0.0.1:{p}/health")[0] == 200
+            else:
+                rc_sc, o_sc, e_sc = h.run([h.jerboa, "snapshot", "create", "vm-lif", "slif"])
+                assert rc_sc != 0 and "gicv2" in (o_sc + e_sc).lower(), f"expected GICv2 snapshot refusal: {o_sc} {e_sc}"
+                assert h.run([h.jerboa, "snapshot", "ls"])[0] == 0
+                assert h.run([h.jerboa, "snapshot", "inspect", "slif"])[0] != 0
+                assert h.run([h.jerboa, "stop", "--force", "vm-lif"])[0] == 0
+                assert h.run([h.jerboa, "snapshot", "restore", "vm-lif", "slif", "--discard-volume-changes"])[0] != 0
         finally:
             h.run([h.jerboa, "stop", "--force", "vm-lif"])
             h.run([h.jerboa, "rm", "vm-lif"])
@@ -829,7 +843,8 @@ def run_run_closed_lists_and_lifecycle(h: Harness) -> None:
 
 def run_import_and_install_sh(h: Harness) -> None:
     def _imp() -> str:
-        rc_dk, _, _ = h.run(["docker", "info"], timeout=10)
+        skip_docker = os.environ.get("JERBOA_VERIFY_NO_DOCKER", "").strip() == "1"
+        rc_dk = 1 if skip_docker else h.run(["docker", "info"], timeout=10)[0]
         if rc_dk != 0:
             rc, o, e = h.run([
                 h.jerboa, "import", "nonexistent-local:v1",
@@ -840,7 +855,8 @@ def run_import_and_install_sh(h: Harness) -> None:
                 "--sbom", str(h.work / "imp.sbom"), "--user", "0:0",
             ])
             assert rc != 0 and "unknown flag" not in (o + e).lower()
-            raise SkipBlocked("Docker daemon apagado en este host (los 16 flags CLI validados)")
+            why = "Docker desactivado por JERBOA_VERIFY_NO_DOCKER=1 (los 16 flags CLI validados)" if skip_docker else "Docker daemon apagado en este host (los 16 flags CLI validados)"
+            raise SkipBlocked(why)
         dk = h.work / "dk_imp"
         dk.mkdir(exist_ok=True)
         if h.has_go:

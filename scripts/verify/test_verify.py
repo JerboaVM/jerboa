@@ -14,7 +14,13 @@ VERIFY_DIR = Path(__file__).resolve().parent
 if str(VERIFY_DIR) not in sys.path:
     sys.path.insert(0, str(VERIFY_DIR))
 
-from harness import COMPOSE_REQUIRED_KEYS, ENV_REQUIRED_VARS, Harness, TOML_REQUIRED_KEYS  # noqa: E402
+from harness import (  # noqa: E402
+    COMPOSE_REQUIRED_KEYS,
+    ENV_REQUIRED_VARS,
+    Harness,
+    TOML_REQUIRED_KEYS,
+    parse_spark_capabilities_snapshots,
+)
 
 
 class TestVerifyHarness(unittest.TestCase):
@@ -104,6 +110,12 @@ class TestVerifyHarness(unittest.TestCase):
                 self.assertEqual(summary_full["gates"]["toml_keys"]["missing"], [])
             finally:
                 h.cleanup()
+
+    def test_parse_spark_capabilities_snapshots(self):
+        self.assertTrue(parse_spark_capabilities_snapshots('{"snapshots": true, "gic": "v3"}'))
+        self.assertFalse(parse_spark_capabilities_snapshots('{"snapshots": true, "gic": "v2"}'))
+        self.assertFalse(parse_spark_capabilities_snapshots('{"snapshots": false}'))
+        self.assertTrue(parse_spark_capabilities_snapshots('not-json'))
 
 
 if __name__ == "__main__":

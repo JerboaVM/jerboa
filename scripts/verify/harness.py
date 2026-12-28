@@ -216,6 +216,21 @@ class MockRegistryServer:
         self.server.server_close()
 
 
+def parse_spark_capabilities_snapshots(raw: str) -> bool:
+    """Return False when `spark --capabilities` reports GICv2 or snapshots disabled."""
+    try:
+        data = json.loads(raw)
+    except (ValueError, TypeError):
+        return True
+    if not isinstance(data, dict):
+        return True
+    if str(data.get("gic", "")).lower() == "v2":
+        return False
+    if data.get("snapshots") is False:
+        return False
+    return True
+
+
 class Harness:
     def __init__(
         self,
@@ -316,6 +331,24 @@ class Harness:
         self._used_ports: set[int] = set()
         self.has_go = bool(shutil.which("go", path=self.env.get("PATH")))
         self.probe_image_ready = False
+        self.snapshots_supported = self._probe_snapshots_supported()
+
+    def _probe_snapshots_supported(self) -> bool:
+        if not Path(self.spark).is_file():
+            return True
+        try:
+            proc = subprocess.run(
+                [self.spark, "--capabilities"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+        except OSError:
+            return True
+        if proc.returncode != 0:
+            return True
+        return parse_spark_capabilities_snapshots(proc.stdout)
 
     def daemon_extra_args(self) -> list[str]:
         args = ["--burrow", self.burrow, "--spark-bin", self.spark]
