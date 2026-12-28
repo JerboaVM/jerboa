@@ -69,13 +69,18 @@ func TestBuildStagesCopyFromStreamsOnlyTheStageOutput(t *testing.T) {
 		require.NotContains(t, content, "secret", name)
 	}
 
-	// The copy is private to the build and removed with it.
+	// The copy is private to the build and removed with it, and carries
+	// explicit 0755 permissions so Windows NTFS (which lacks an execute bit)
+	// cannot downgrade a compiled stage binary to 0666.
 	var kept string
+	var keptMode os.FileMode
 	for _, f := range files {
 		if f.GuestPath == "bin/helper" {
 			kept = f.HostPath
+			keptMode = f.Mode
 		}
 	}
+	require.Equal(t, os.FileMode(0o755), keptMode)
 	require.False(t, within(kept, project), "the copy is outside the project: %s", kept)
 	info, err := os.Stat(filepath.Dir(kept))
 	require.NoError(t, err)
