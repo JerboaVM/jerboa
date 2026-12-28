@@ -91,11 +91,14 @@ with tempfile.TemporaryDirectory(prefix='jerboa-install-test-') as tmp:
     digest=hashlib.sha256(b'binary').hexdigest()
     # Spark, the kernel and burrow are pinned in the script: the mocked
     # downloads serve other bytes, pinned here in their place.
-    for name in ['SPARK','KERNEL','BURROW']:
-        pinned=next(line for line in script.splitlines() if line.startswith(name+'_SHA256='))
-        script=script.replace(pinned,name+'_SHA256='+digest)
+    for arch in ['X86_64', 'AARCH64']:
+        for name in ['SPARK', 'KERNEL', 'BURROW']:
+            var=f'{name}_SHA256_{arch}'
+            pinned=next(line for line in script.splitlines() if line.startswith(var+'='))
+            script=script.replace(pinned,var+'='+digest)
     runner=root/'install.sh'; runner.write_text(script)
-    manifest={'channel':'stable','generated':'2026-10-20T10:00:00Z','components':{key:{'version':'v0.51.2','platforms':{'linux-amd64':{'sha256':digest,'size':len(b'binary')}}} for key in ['cli','daemon']}}
+    platforms={p:{'sha256':digest,'size':len(b'binary')} for p in ['linux-amd64','linux-arm64']}
+    manifest={'channel':'stable','generated':'2026-10-20T10:00:00Z','components':{key:{'version':'v0.51.2','platforms':dict(platforms)} for key in ['cli','daemon']}}
     (root/'manifest').write_text(json.dumps(manifest))
     env={**os.environ,'PATH':str(bin)+os.pathsep+os.environ['PATH'],'FIXTURE':str(root),'SUDO_USER':'tester'}
     for key in ['RELEASE_BASE','JERBOA_PORT']: env.pop(key,None)
@@ -109,7 +112,7 @@ with tempfile.TemporaryDirectory(prefix='jerboa-install-test-') as tmp:
         return result
     run('--help')
     for args in [('--version',),('--version','bad/path'),('--wat',),('--version=',)]: run(*args,ok=False)
-    run(ok=False,ARCH='aarch64')
+    run(ok=False,ARCH='riscv64')
     run(ok=False,JERBOA_PORT='99999')
     # Spark needs KVM: without it the installer stops before changing anything.
     (root/'calls').write_text('')
@@ -201,6 +204,27 @@ with tempfile.TemporaryDirectory(prefix='jerboa-install-test-') as tmp:
         calls=(root/'calls').read_text()
         assert any(line.split()[-3].endswith('/jerboa-linux-amd64') for line in calls.splitlines() if line.startswith('curl'))
         assert (root/'usr/local/bin/jerboa').read_bytes()==b'binary'
+    # Linux arm64 (aarch64 / arm64) downloads the linux-arm64 CLI/daemon and
+    # the aarch64 pinned Spark, kernel and burrow assets.
+    for arm_arch in ['aarch64', 'arm64']:
+        (root/'calls').write_text('')
+        run(ARCH=arm_arch)
+        calls=(root/'calls').read_text()
+        for url in ['/JerboaVM/Spark/releases/download/v0.3.3/spark-aarch64-unknown-linux-musl.tar.gz',
+                    '/releases/download/v0.2.4/jerboa-kernel-0.2.4-aarch64.boot',
+                    '/releases/download/v0.2.4/burrow-0.2.4-linux-aarch64',
+                    '/cli/v0.51.2/jerboa-linux-arm64.zst',
+                    '/daemon/v0.51.2/jerboad-linux-arm64.zst']:
+            assert url in calls,(arm_arch,url)
+        assert 'x86_64' not in calls and 'linux-amd64' not in calls,(arm_arch,calls)
+    result=run(ok=False,ARCH='aarch64',CORRUPT_PINNED='1')
+    assert 'spark checksum verification failed' in result.stderr,result.stderr
+    # A historical manifest without linux-arm64 fails cleanly on arm64 hosts.
+    amd64_only={'channel':'stable','generated':'2026-09-01T10:00:00Z','components':{key:{'version':'v0.51.1','platforms':{'linux-amd64':{'sha256':digest,'size':len(b'binary')}}} for key in ['cli','daemon']}}
+    (root/'release-manifest').write_text(json.dumps(amd64_only))
+    result=run('--version','0.51.1',ok=False,ARCH='aarch64')
+    assert 'has no cli v0.51.1 binary for linux-arm64' in result.stderr,result.stderr
+    (root/'release-manifest').unlink()
     # Versions other than the current stable one are checked against the
     # signed manifest published with that release.
     run('--version','0.51.1',ok=False,NO_RELEASE_MANIFEST='1')

@@ -124,9 +124,9 @@ jerboa status
 
 From a checkout, `sudo scripts/install.sh` is the same script. It takes
 `--version latest|X.Y.Z` (default `latest`) and needs Debian or Ubuntu with
-systemd on x86_64, and `/dev/kvm`: without it the installer stops before
-changing anything, because Spark runs guests on KVM only. A pinned version
-is passed after `-s --` when the script is piped:
+systemd on x86_64 or arm64, and `/dev/kvm`: without it the installer stops
+before changing anything, because Spark runs guests on KVM only. A pinned
+version is passed after `-s --` when the script is piped:
 
 ```bash
 curl -fsSL https://jerboa.dev/install.sh | sudo bash -s -- --version 0.1.0
