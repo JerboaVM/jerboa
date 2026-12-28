@@ -43,8 +43,7 @@ ones the latest release ships.
 
 | Platform | Hypervisor | How it is installed | Status |
 |---|---|---|---|
-| Linux x86_64 (Debian/Ubuntu) | KVM | `install.sh`: a systemd service running as an unprivileged user | stable |
-| Linux ARM64 | KVM | daemon built from source (releases publish only the CLI for it) | not packaged |
+| Linux x86_64 and ARM64 (Debian/Ubuntu) | KVM | `install.sh`: a systemd service running as an unprivileged user | stable |
 | macOS 26+ on Apple Silicon | Hypervisor.framework | Jerboa Desktop (DMG) | preview |
 | Windows 10 1809+/11/Server 2022+, x86_64 | Windows Hypervisor Platform | Jerboa Desktop (installer) | preview |
 

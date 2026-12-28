@@ -125,9 +125,10 @@ Usage: sudo bash install.sh [--version VERSION]
   --keep-data        With --uninstall, keep the data and settings.
   -h, --help         Show this help without changing the system.
 
-Requires Debian/Ubuntu with systemd and KVM (/dev/kvm) on x86_64 Linux, or
-macOS 26+ Apple Silicon. On macOS run without sudo; Homebrew supplies jq and
-minisign if missing, and sudo is requested for package installation.
+Requires Debian/Ubuntu with systemd and KVM (/dev/kvm) on Linux (x86_64 or
+arm64), or macOS 26+ Apple Silicon. On macOS run without sudo; Homebrew
+supplies jq and minisign if missing, and sudo is requested for package
+installation.
 HELP
 }
 

@@ -23,7 +23,7 @@ Jerboa's own microVM monitor, on each platform's hypervisor:
 
 | Host | Hypervisor | How the daemon runs | Status |
 |---|---|---|---|
-| Linux x86_64 or ARM64 | KVM | `jerboad` as a systemd service of an unprivileged user (installer), or by hand | stable (x86_64 installer) |
+| Linux x86_64 or ARM64 | KVM | `jerboad` as a systemd service of an unprivileged user (installer), or by hand | stable |
 | macOS 26+ on Apple Silicon | Hypervisor.framework | a launchd job of your user, started by Jerboa Desktop or `jerboa daemon start` | preview |
 | Windows x86_64 | Windows Hypervisor Platform | `jerboad.exe` as a process of your user, started by the CLI or Jerboa Desktop | preview |
 
