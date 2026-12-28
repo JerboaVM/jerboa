@@ -425,14 +425,14 @@ def run_network_methods(h: Harness) -> None:
     def _peering_off_and_sec() -> str:
         dhome = h.work / "d_poff"
         dhome.mkdir(exist_ok=True)
-        sock = h.tmp / "dpoff.sock"
+        sock = h.sock_dir / "dpoff.sock"
         sec = h.work / "no_egress.json"
         sec.write_text('{"public_egress":false}\n', encoding="utf-8")
         denv = dict(h.env, HOME=str(dhome), JERBOA_HOST=f"unix://{sock}")
         if h.is_win:
             denv["USERPROFILE"] = str(dhome)
         p = subprocess.Popen(
-            [h.jerboad, "--host", f"unix://{sock}", "--native-peering", "off", "--spark-security", str(sec), *h.daemon_extra_args()],
+            [h.jerboad, "--host", f"unix://{sock}", "--runtime-dir", str(h.sock_dir / "poffrun"), "--native-peering", "off", "--spark-security", str(sec), *h.daemon_extra_args()],
             env=denv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
         try:
@@ -440,11 +440,15 @@ def run_network_methods(h: Harness) -> None:
                 if sock.exists() and h.run([h.jerboa, "status"], env=denv)[0] == 0:
                     break
                 time.sleep(0.15)
-            assert h.run([h.jerboa, "build", str(h.probe_dir), "--name", "poff-probe"], env=denv)[0] == 0
-            assert h.run([h.jerboa, "network", "create", "pnet", "--subnet", "10.83.0.0/24"], env=denv)[0] == 0
+            rc_b, ob, eb = h.run([h.jerboa, "build", str(h.probe_dir), "--name", "poff-probe"], env=denv)
+            assert rc_b == 0, f"poff-probe build failed: {ob} {eb}"
+            rc_n, on, en = h.run([h.jerboa, "network", "create", "pnet", "--subnet", "10.83.0.0/24"], env=denv)
+            assert rc_n == 0, f"pnet create failed: {on} {en}"
             port = h.next_port()
-            assert h.run([h.jerboa, "run", "-d", "--name", "pbe", "--network", "pnet", "--ip", "10.83.0.10", "-e", "NODE_ID=poff-be", "poff-probe:latest"], env=denv)[0] == 0
-            assert h.run([h.jerboa, "run", "-d", "--name", "pfe", "--network", "pnet", "--ip", "10.83.0.11", "-p", f"{port}:8080", "poff-probe:latest"], env=denv)[0] == 0
+            rc_be, obe, ebe = h.run([h.jerboa, "run", "-d", "--name", "pbe", "--network", "pnet", "--ip", "10.83.0.10", "-e", "NODE_ID=poff-be", "poff-probe:latest"], env=denv)
+            assert rc_be == 0, f"pbe run failed: {obe} {ebe}"
+            rc_fe, ofe, efe = h.run([h.jerboa, "run", "-d", "--name", "pfe", "--network", "pnet", "--ip", "10.83.0.11", "-p", f"{port}:8080", "poff-probe:latest"], env=denv)
+            assert rc_fe == 0, f"pfe run failed: {ofe} {efe}"
             h.http_wait(f"http://127.0.0.1:{port}/health")
             q = urllib.parse.quote("http://pbe:8080/")
             st, b = h.http_wait(f"http://127.0.0.1:{port}/fetch?url={q}")

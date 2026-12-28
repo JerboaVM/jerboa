@@ -63,9 +63,36 @@ class TestVerifyHarness(unittest.TestCase):
                         self.assertEqual(h.work.parent.resolve(), custom.resolve())
                     self.assertTrue(h.home.is_dir())
                     self.assertTrue(h.tmp.is_dir())
+                    self.assertTrue(h.sock_dir.is_dir())
+                    if not h.is_win:
+                        self.assertLess(len(str(h.sock_dir)), 40)
                     self.assertEqual(h.env["HOME"], str(h.home))
+                    sock_dir = h.sock_dir
                 finally:
                     h.cleanup()
+                if not h.is_win:
+                    self.assertFalse(sock_dir.exists())
+
+                # If Harness.__init__ fails after creating work/sock_dir, neither leaks.
+                created = []
+                real_mkdtemp = tempfile.mkdtemp
+
+                def tracking_mkdtemp(*args, **kwargs):
+                    p = real_mkdtemp(*args, **kwargs)
+                    created.append(Path(p))
+                    return p
+
+                from unittest import mock
+
+                with (
+                    mock.patch("harness.tempfile.mkdtemp", side_effect=tracking_mkdtemp),
+                    mock.patch("harness.MockRegistryServer", side_effect=RuntimeError("bind failed")),
+                ):
+                    with self.assertRaisesRegex(RuntimeError, "bind failed"):
+                        Harness(bin_dir=tmp / "bin", out_dir=tmp / "out", platform_label="unit-test")
+                self.assertTrue(created)
+                for leaked in created:
+                    self.assertFalse(leaked.exists(), f"temp dir leaked on __init__ failure: {leaked}")
             finally:
                 if prev is None:
                     os.environ.pop("JERBOA_VERIFY_TMPDIR", None)

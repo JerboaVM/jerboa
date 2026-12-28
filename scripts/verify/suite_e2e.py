@@ -925,9 +925,10 @@ def run_faults_and_security(h: Harness) -> None:
             raise SkipNA("SIGKILL POSIX no aplica en Windows")
         dhome = h.work / "d_k9"
         dhome.mkdir(exist_ok=True)
-        sock = h.tmp / "dk9.sock"
+        sock = h.sock_dir / "dk9.sock"
+        k9run = h.sock_dir / "k9run"
         denv = dict(h.env, HOME=str(dhome), JERBOA_HOST=f"unix://{sock}")
-        dp = subprocess.Popen([h.jerboad, "--host", f"unix://{sock}", *h.daemon_extra_args()], env=denv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        dp = subprocess.Popen([h.jerboad, "--host", f"unix://{sock}", "--runtime-dir", str(k9run), *h.daemon_extra_args()], env=denv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             for _ in range(40):
                 if sock.exists() and h.run([h.jerboa, "status"], env=denv)[0] == 0:
@@ -949,7 +950,7 @@ def run_faults_and_security(h: Harness) -> None:
             if sock.exists():
                 sock.unlink()
             # Restart daemon and verify clean state
-            dp2 = subprocess.Popen([h.jerboad, "--host", f"unix://{sock}", *h.daemon_extra_args()], env=denv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            dp2 = subprocess.Popen([h.jerboad, "--host", f"unix://{sock}", "--runtime-dir", str(k9run), *h.daemon_extra_args()], env=denv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             try:
                 for _ in range(40):
                     if sock.exists() and h.run([h.jerboa, "status"], env=denv)[0] == 0:

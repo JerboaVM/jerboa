@@ -71,7 +71,7 @@ def run_jerboad_tests(h: Harness) -> None:
     def _file_text_daemon() -> str:
         dhome = h.work / "d_file"
         dhome.mkdir(exist_ok=True)
-        sock = h.tmp / "df.sock"
+        sock = h.sock_dir / "df.sock"
         dlog = h.work / "d_file.log"
         denv = dict(h.env, HOME=str(dhome), JERBOA_HOST=f"unix://{sock}")
         if h.is_win:
@@ -80,6 +80,7 @@ def run_jerboad_tests(h: Harness) -> None:
             p = subprocess.Popen(
                 [
                     h.jerboad, "--host", f"unix://{sock}",
+                    "--runtime-dir", str(h.sock_dir / "frun"),
                     "--vm-store", "file", "--log-format", "text",
                     "--memory-reclaim=false", "--native-peering", "off",
                     *h.daemon_extra_args(),
@@ -130,6 +131,7 @@ def run_jerboad_tests(h: Harness) -> None:
             [
                 h.jerboad,
                 "--host", f"tcp://127.0.0.1:{tcp_p}",
+                "--runtime-dir", str(h.sock_dir / "trun1"),
                 "--auth-token-file", str(tok_f),
                 "--observability-token-file", str(obs_f),
                 "--ui-addr", f"127.0.0.1:{ui_p}",
@@ -165,7 +167,7 @@ def run_jerboad_tests(h: Harness) -> None:
         ui_p2 = h.next_port()
         env_obs = dict(denv, JERBOA_OBSERVABILITY_TOKEN=obs)
         p2 = subprocess.Popen(
-            [h.jerboad, "--host", f"tcp://127.0.0.1:{tcp_p2}", "--insecure", "--ui-addr", f"127.0.0.1:{ui_p2}", *h.daemon_extra_args()],
+            [h.jerboad, "--host", f"tcp://127.0.0.1:{tcp_p2}", "--runtime-dir", str(h.sock_dir / "trun2"), "--insecure", "--ui-addr", f"127.0.0.1:{ui_p2}", *h.daemon_extra_args()],
             env=env_obs, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
         try:
@@ -199,7 +201,7 @@ def run_jerboad_tests(h: Harness) -> None:
         ("TCP sin token ni --insecure", ["--host", "tcp://127.0.0.1:19981"], None),
         ("--auth-token-file inexistente", ["--host", "tcp://127.0.0.1:19982", "--auth-token-file", str(h.work / "nope")], None),
         ("JERBOA_AUTH_TOKEN <32 chars", ["--host", "tcp://127.0.0.1:19983"], {"JERBOA_AUTH_TOKEN": "short"}),
-        ("--ui-addr sin token obs", ["--host", f"unix://{h.tmp}/g_ui.sock", "--ui-addr", "127.0.0.1:19984"], None),
+        ("--ui-addr sin token obs", ["--host", f"unix://{h.sock_dir}/g_ui.sock", "--ui-addr", "127.0.0.1:19984"], None),
     ]:
         def _g(ga=gargs, ee=extra_env) -> str:
             e = dict(h.env, **(ee or {}))
@@ -219,13 +221,14 @@ def run_jerboad_limits_and_readopt(h: Harness) -> None:
     def _log_and_snap_limits() -> str:
         dhome = h.work / "d_lim"
         dhome.mkdir(exist_ok=True)
-        sock = h.tmp / "dlim.sock"
+        sock = h.sock_dir / "dlim.sock"
         denv = dict(h.env, HOME=str(dhome), JERBOA_HOST=f"unix://{sock}")
         if h.is_win:
             denv["USERPROFILE"] = str(dhome)
         p = subprocess.Popen(
             [
                 h.jerboad, "--host", f"unix://{sock}",
+                "--runtime-dir", str(h.sock_dir / "limrun"),
                 "--vm-log-max-bytes", "4096",
                 "--snapshot-max-count", "1",
                 "--snapshot-max-bytes", "34359738368",
@@ -235,10 +238,13 @@ def run_jerboad_limits_and_readopt(h: Harness) -> None:
         )
         try:
             _wait_sock(sock, h.jerboa, denv, h)
-            assert h.run([h.jerboa, "build", str(h.probe_dir), "--name", "lim-probe"], env=denv)[0] == 0
-            assert h.run([h.jerboa, "network", "create", "snet", "--subnet", "10.89.0.0/24"], env=denv)[0] == 0
+            rc_b, ob, eb = h.run([h.jerboa, "build", str(h.probe_dir), "--name", "lim-probe"], env=denv)
+            assert rc_b == 0, f"lim-probe build failed: {ob} {eb}"
+            rc_n, on, en = h.run([h.jerboa, "network", "create", "snet", "--subnet", "10.89.0.0/24"], env=denv)
+            assert rc_n == 0, f"snet create failed: {on} {en}"
             port = h.next_port()
-            assert h.run([h.jerboa, "run", "-d", "--name", "vm-lim", "--network", "snet", "-e", "SPAM_LOGS=1", "-p", f"{port}:8080", "lim-probe:latest"], env=denv)[0] == 0
+            rc_r, or_, er_ = h.run([h.jerboa, "run", "-d", "--name", "vm-lim", "--network", "snet", "-e", "SPAM_LOGS=1", "-p", f"{port}:8080", "lim-probe:latest"], env=denv)
+            assert rc_r == 0, f"vm-lim run failed: {or_} {er_}"
             h.http_wait(f"http://127.0.0.1:{port}/health")
             time.sleep(0.3)
             logs = h.run([h.jerboa, "logs", "vm-lim", "--raw"], env=denv)[1]
@@ -271,10 +277,10 @@ def run_jerboad_limits_and_readopt(h: Harness) -> None:
         if h.is_win:
             raise SkipNA("En Windows las VMs terminan con el daemon (no re-adopción)")
         rhome = h.work / "d_rt"
-        rrun = h.tmp / "rtrun"
+        rrun = h.sock_dir / "rtrun"
         rhome.mkdir(exist_ok=True)
         rrun.mkdir(exist_ok=True)
-        rsock = h.tmp / "drt.sock"
+        rsock = h.sock_dir / "drt.sock"
         renv = dict(h.env, HOME=str(rhome), JERBOA_HOST=f"unix://{rsock}")
         p1 = subprocess.Popen([h.jerboad, "--host", f"unix://{rsock}", "--runtime-dir", str(rrun), *h.daemon_extra_args()], env=renv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         p2 = None
