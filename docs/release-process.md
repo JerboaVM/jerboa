@@ -79,18 +79,46 @@ enforces it is outside the pull request's reach:
 
 The E2E job of `validate.yml` runs on the self-hosted KVM runner with the
 Spark, Rust kernel and `burrow` that `spark.lock` and `rust-kernel.lock` pin
-(`scripts/spark.sh`, `scripts/rust-kernel.sh`, digests checked). Windows has
-its own end-to-end suite on the Windows Hypervisor Platform, `windows-e2e.yml`,
-on a self-hosted WHP runner behind the `whp` environment: it runs on pushes to
-main, nightly and on dispatch, never for a pull request, and a candidate does
-not run it. As on the KVM runner, those lines are the workflow's own; what
-enforces them is the job-started hook `scripts/release/whp-runner-guard.ps1`
-installed on the machine (see its header), which lets in only the listed
-workflows (this repository's `windows-e2e.yml` and Spark's `hardware.yml`)
-when both the ref and the workflow file are `refs/heads/main`. The Windows
-E2E job fails when the installed copy differs from its checkout's. The
-organisation runner group of the machine should also be limited to those
-workflows at `refs/heads/main`. Native Mac validation remains manual (see
+(`scripts/spark.sh`, `scripts/rust-kernel.sh`, digests checked).
+
+Windows and Linux ARM64 each have dedicated self-hosted runners for full 100%
+verification (`scripts/verify/full-suite.py --profile full`), both on `main`
+and as required release-candidate verification jobs in `release.yml` (after
+`assemble`):
+
+- **Windows WHP (`[self-hosted, Windows, X64, whp]`):** runs `windows-e2e.yml`
+  (main pushes, nightly, dispatch) and `release.yml` (`verify-candidate-windows`)
+  behind the `whp` environment, never for pull requests. What enforces this on
+  the machine is the job-started hook `scripts/release/whp-runner-guard.ps1`
+  installed at `C:\actions-hooks\jerboa-whp-runner-guard.ps1` (see its header),
+  which lets in only `windows-e2e.yml`, `release.yml`, and Spark's
+  `hardware.yml` when both the ref and workflow file are `refs/heads/main`.
+  Reinstall it from `main` whenever `whp-runner-guard.ps1` changes: both
+  `windows-e2e.yml` and `verify-candidate-windows` fail if the installed copy
+  differs from the checkout's (and `verify-candidate-windows` fails closed if
+  `ACTIONS_RUNNER_HOOK_JOB_STARTED` is unset).
+- **Linux ARM64 KVM (`[self-hosted, Linux, ARM64, kvm-arm64]`):** runs
+  `linux-arm64-e2e.yml` (main pushes, nightly, dispatch) and `release.yml`
+  (`verify-candidate-linux-arm64`) behind the `kvm` environment, never for pull
+  requests. The distinct `kvm-arm64` label ensures x86_64 `[self-hosted, linux,
+  kvm]` jobs never land on ARM64. What enforces runner access is the fail-closed
+  job-started hook `scripts/release/kvm-runner-guard-arm64.py` and its launcher
+  `scripts/release/kvm-runner-guard-arm64.sh`, installed as `root:root 0755` at
+  `/usr/local/libexec/jerboa-arm64-kvm-runner-guard{,.sh}` and referenced by
+  `ACTIONS_RUNNER_HOOK_JOB_STARTED` in the runner's `.env` (see the script's
+  header). It lets in only `linux-arm64-e2e.yml` and `release.yml` at
+  `refs/heads/main`; both workflows run
+  `kvm-runner-guard-arm64.py check-installed` and fail closed if the hook is
+  unset or differs from the checkout's. On ARM64 GICv2 hosts (such as Raspberry
+  Pi 4/5), Spark intentionally refuses VM snapshots (`"gic": "v2"` in
+  `spark --capabilities`), so `scripts/verify/` validates the documented GICv2
+  refusal rather than snapshot create/restore.
+
+`verify-candidate-linux` (`ubuntu-24.04` x86_64 KVM),
+`verify-candidate-linux-arm64`, and `verify-candidate-windows` all run in
+`release.yml` without `continue-on-error`; because `candidate.py authorize`
+requires the `release.yml` run's conclusion to be `success`, a failure on any
+of the three blocks promotion. Native Mac HVF validation remains manual (see
 [Prepare a candidate](#prepare-a-candidate), step 7).
 
 ### Upgrade tests

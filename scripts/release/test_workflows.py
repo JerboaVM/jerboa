@@ -851,11 +851,22 @@ class WorkflowContracts(unittest.TestCase):
      self.assertNotIn('group: linux-arm64-kvm-runner',body)
      self.assertNotIn('group: windows-whp-runner',body)
   # Promotion depends on all verify-candidate-* jobs because none sets
-  # continue-on-error and candidate.py refuses any release.yml run whose
-  # overall conclusion is not 'success'.
-  candidate_py=(ROOT/'scripts/release/candidate.py').read_text()
-  self.assertIn("result['path'] != '.github/workflows/release.yml'",candidate_py)
-  self.assertIn("result['conclusion'] != 'success'",candidate_py)
+  # continue-on-error and candidate.authorize() refuses any release.yml run
+  # whose overall conclusion is not 'success' (e.g. failure or cancelled).
+  spec=importlib.util.spec_from_file_location('candidate_gate',ROOT/'scripts/release/candidate.py')
+  cand=importlib.util.module_from_spec(spec);spec.loader.exec_module(cand)
+  for bad_conclusion in ('failure','cancelled'):
+   with self.subTest(conclusion=bad_conclusion):
+    orig_api=cand.api
+    orig_env=dict(os.environ)
+    try:
+     cand.api=lambda _p,c=bad_conclusion:{'path':'.github/workflows/release.yml','event':'workflow_dispatch','conclusion':c,'head_branch':'main','head_sha':'a'*40}
+     os.environ.update({'CANDIDATE_RUN':'12345','GITHUB_REPOSITORY':'JerboaVM/jerboa','MACOS_EVIDENCE':'https://example.com/report'})
+     with self.assertRaisesRegex(ValueError,'requires a successful candidate'):
+      cand.authorize()
+    finally:
+     cand.api=orig_api
+     os.environ.clear();os.environ.update(orig_env)
   arm64_e2e=(ROOT/'.github/workflows/linux-arm64-e2e.yml').read_text()
   self.assertIn('--profile full',arm64_e2e)
   self.assertIn("JERBOA_VERIFY_NO_DOCKER: '1'",arm64_e2e)
