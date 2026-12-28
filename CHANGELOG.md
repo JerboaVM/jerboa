@@ -44,11 +44,12 @@ this 0.1.0 release and must reinstall.
   host build/Docker subprocesses hide console windows on Windows as well.
   Pinned Spark `0.3.3` (`spark.lock`) also suppresses console allocation for
   its broker, supervisor, and user-mode networking child processes on Windows.
-- **TCP receive window right edge never retracts in the Rust kernel.**
-  Pinned `jerboa-kernel` `0.2.3` (`rust-kernel.lock`) ensures scaled receive
-  window rounding down to 128-byte units never pulls `rcv_adv` backwards, so
-  in-flight trailing bytes already promised to the peer are accepted without
-  trimming or retransmission.
+- **TCP receive window right edge and ARM64 page-table barriers in the Rust kernel.**
+  Pinned `jerboa-kernel` `0.2.4` (`rust-kernel.lock`), which ensures scaled
+  receive window rounding down to 128-byte units never pulls `rcv_adv`
+  backwards and adds ARMv8 `dsb ishst`/`isb` page-table barriers fixing an
+  intermittent early-boot Level-3 translation fault on Cortex-A72 (Raspberry
+  Pi ARM64 KVM).
 - **Multi-stage `[[stages.copy_from]]` executable permissions on Windows.**
   Compiled stage binaries copied via `[[stages.copy_from]]` now carry explicit
   `0755` POSIX permissions through the build context tar, daemon extraction,
