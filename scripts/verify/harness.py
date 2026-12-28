@@ -284,68 +284,73 @@ class Harness:
         self.work = Path(tempfile.mkdtemp(prefix="jbfull-", dir=base_tmp))
         self.home = self.work / "h"
         self.tmp = self.work / "t"
-        self.home.mkdir()
-        self.tmp.mkdir()
-        # Keep Unix domain sockets and --runtime-dir under a short /tmp path
-        # so deep $RUNNER_TEMP paths (e.g. self-hosted ARM64 runners) never
-        # exceed the 104/108-byte AF_UNIX sun_path limit, while disk-heavy
-        # builds and 2 GiB volumes stay in self.work / self.tmp.
-        if not self.is_win:
-            self.sock_dir = Path(tempfile.mkdtemp(prefix="jbs-", dir="/private/tmp" if self.is_mac else "/tmp"))
-        else:
-            self.sock_dir = self.tmp
-        self.sock = str(self.sock_dir / "d.sock")
-        self.host = f"unix://{self.sock}"
+        self.sock_dir = self.tmp
+        try:
+            self.home.mkdir()
+            self.tmp.mkdir()
+            # Keep Unix domain sockets and --runtime-dir under a short /tmp path
+            # so deep $RUNNER_TEMP paths (e.g. self-hosted ARM64 runners) never
+            # exceed the 104/108-byte AF_UNIX sun_path limit, while disk-heavy
+            # builds and 2 GiB volumes stay in self.work / self.tmp.
+            if not self.is_win:
+                self.sock_dir = Path(tempfile.mkdtemp(prefix="jbs-", dir="/private/tmp" if self.is_mac else "/tmp"))
+            self.sock = str(self.sock_dir / "d.sock")
+            self.host = f"unix://{self.sock}"
 
-        # Preserve host Go/Rust/pnpm caches when running under isolated HOME
-        self.env = dict(os.environ)
-        if not self.is_win:
-            real_home = Path.home()
-            self.env.setdefault("GOPATH", str(real_home / "go"))
-            if self.is_mac:
-                self.env.setdefault("GOCACHE", str(real_home / "Library/Caches/go-build"))
-                extra_paths = [
-                    str(real_home / "Library/pnpm/bin"),
-                    str(real_home / ".cargo/bin"),
-                    "/opt/homebrew/opt/libpq/bin",
-                    "/opt/homebrew/opt/mysql-client/bin",
-                    "/opt/homebrew/bin",
-                ]
+            # Preserve host Go/Rust/pnpm caches when running under isolated HOME
+            self.env = dict(os.environ)
+            if not self.is_win:
+                real_home = Path.home()
+                self.env.setdefault("GOPATH", str(real_home / "go"))
+                if self.is_mac:
+                    self.env.setdefault("GOCACHE", str(real_home / "Library/Caches/go-build"))
+                    extra_paths = [
+                        str(real_home / "Library/pnpm/bin"),
+                        str(real_home / ".cargo/bin"),
+                        "/opt/homebrew/opt/libpq/bin",
+                        "/opt/homebrew/opt/mysql-client/bin",
+                        "/opt/homebrew/bin",
+                    ]
+                else:
+                    self.env.setdefault("GOCACHE", str(real_home / ".cache/go-build"))
+                    extra_paths = [str(real_home / ".cargo/bin")]
+                self.env.setdefault("GOMODCACHE", str(real_home / "go/pkg/mod"))
+                self.env.setdefault("GOTOOLCHAIN", "auto")
+                self.env.setdefault("RUSTUP_HOME", str(real_home / ".rustup"))
+                self.env.setdefault("CARGO_HOME", str(real_home / ".cargo"))
+                self.env["PATH"] = os.pathsep.join([str(self.bin_dir)] + extra_paths + [self.env.get("PATH", "")])
             else:
-                self.env.setdefault("GOCACHE", str(real_home / ".cache/go-build"))
-                extra_paths = [str(real_home / ".cargo/bin")]
-            self.env.setdefault("GOMODCACHE", str(real_home / "go/pkg/mod"))
-            self.env.setdefault("GOTOOLCHAIN", "auto")
-            self.env.setdefault("RUSTUP_HOME", str(real_home / ".rustup"))
-            self.env.setdefault("CARGO_HOME", str(real_home / ".cargo"))
-            self.env["PATH"] = os.pathsep.join([str(self.bin_dir)] + extra_paths + [self.env.get("PATH", "")])
-        else:
-            self.env["PATH"] = f"{self.bin_dir}{os.pathsep}{self.env.get('PATH', '')}"
+                self.env["PATH"] = f"{self.bin_dir}{os.pathsep}{self.env.get('PATH', '')}"
 
-        self.env["HOME"] = str(self.home)
-        if self.is_win:
-            self.env["USERPROFILE"] = str(self.home)
-        self.env["TMPDIR"] = str(self.tmp)
-        self.env["JERBOA_HOST"] = self.host
+            self.env["HOME"] = str(self.home)
+            if self.is_win:
+                self.env["USERPROFILE"] = str(self.home)
+            self.env["TMPDIR"] = str(self.tmp)
+            self.env["JERBOA_HOST"] = self.host
 
-        self.rows: list[Row] = []
-        self.discovered_cmds: dict[str, set[str]] = {}
-        self.discovered_daemon_flags: set[str] = set()
-        self.covered_cmds: set[str] = set()
-        self.covered_cmd_flags: set[tuple[str, str]] = set()
-        self.covered_daemon_flags: set[str] = set()
-        self.covered_toml: set[str] = set()
-        self.covered_compose: set[str] = set()
-        self.covered_env: set[str] = set()
+            self.rows: list[Row] = []
+            self.discovered_cmds: dict[str, set[str]] = {}
+            self.discovered_daemon_flags: set[str] = set()
+            self.covered_cmds: set[str] = set()
+            self.covered_cmd_flags: set[tuple[str, str]] = set()
+            self.covered_daemon_flags: set[str] = set()
+            self.covered_toml: set[str] = set()
+            self.covered_compose: set[str] = set()
+            self.covered_env: set[str] = set()
 
-        self.daemon_proc: subprocess.Popen | None = None
-        self.daemon_log = self.work / "jerboad.log"
-        self.log_fp = None
-        self.mock_reg = MockRegistryServer()
-        self._used_ports: set[int] = set()
-        self.has_go = bool(shutil.which("go", path=self.env.get("PATH")))
-        self.probe_image_ready = False
-        self.snapshots_supported = self._probe_snapshots_supported()
+            self.daemon_proc: subprocess.Popen | None = None
+            self.daemon_log = self.work / "jerboad.log"
+            self.log_fp = None
+            self.mock_reg = MockRegistryServer()
+            self._used_ports: set[int] = set()
+            self.has_go = bool(shutil.which("go", path=self.env.get("PATH")))
+            self.probe_image_ready = False
+            self.snapshots_supported = self._probe_snapshots_supported()
+        except BaseException:
+            if self.sock_dir != self.tmp and self.sock_dir.exists():
+                shutil.rmtree(self.sock_dir, ignore_errors=True)
+            shutil.rmtree(self.work, ignore_errors=True)
+            raise
 
     def _probe_snapshots_supported(self) -> bool:
         if not Path(self.spark).is_file():
