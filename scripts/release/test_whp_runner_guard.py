@@ -40,6 +40,7 @@ class WhpGuardTests(unittest.TestCase):
         for event in ['push', 'schedule', 'workflow_dispatch']:
             with self.subTest(event=event):
                 self.assert_allowed(self.job(event=event))
+        self.assert_allowed(self.job(REPO, 'release.yml', 'workflow_dispatch'))
         self.assert_allowed(self.job('JerboaVM/Spark', 'hardware.yml', 'workflow_dispatch'))
 
     def test_pull_requests_never_run(self):

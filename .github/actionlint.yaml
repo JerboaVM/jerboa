@@ -1,6 +1,7 @@
 self-hosted-runner:
   labels:
     - kvm
+    - kvm-arm64
     - whp
 
     - macos-26

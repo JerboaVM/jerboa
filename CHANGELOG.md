@@ -33,8 +33,9 @@ this 0.1.0 release and must reinstall.
 - **Two-tier exhaustive verification suite (`scripts/verify/`).**
   Added modular CLI, `unikernel.toml`, `compose.yaml`, networking, shared
   folders, and E2E verification (`--profile quick` for offline PR gates and
-  `--profile full` with 100% coverage gates for nightly, Windows WHP, and
-  release candidates).
+  `--profile full` with 100% coverage gates for nightly, Linux ARM64 KVM,
+  Windows WHP, and all 3 release-candidate runners: Linux x86_64 KVM,
+  Linux ARM64 KVM, and Windows WHP).
 
 ### Fixed
 

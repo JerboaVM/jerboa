@@ -133,11 +133,17 @@ class WorkflowBindsArtifacts(unittest.TestCase):
                 self.assertLess(job.index('artifact-digest.py verify'),min(uses))
                 # Downloads are copied into the checkout only after the check.
                 self.assertLess(job.index('artifact-digest.py verify'),job.index('artifact-digest.py copy'))
+        for name in ['verify-candidate-linux','verify-candidate-linux-arm64','verify-candidate-windows']:
+            with self.subTest(job=name):
+                job=j[name]
+                self.assertIn('artifact-digest.py verify',job)
+                self.assertIn('needs.assemble.outputs.release_candidate_sha256',job)
+                self.assertLess(job.index('artifact-digest.py verify'),job.index('full-suite.py'))
 
     def test_producers_export_the_digest_of_what_they_upload(self):
         text=(ROOT/'.github/workflows/release.yml').read_text()
         j=jobs(text)
-        for name in ['inputs','build-release','build-macos','windows','windows-sign']:
+        for name in ['inputs','build-release','build-macos','windows','windows-sign','assemble']:
             with self.subTest(job=name):
                 self.assertIn('artifact-digest.py record',j[name])
                 self.assertRegex(j[name],r'\n    outputs:\n(      .*\n)*      \w+: \$\{\{ steps\.digest\.outputs\.')

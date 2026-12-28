@@ -14,7 +14,13 @@ VERIFY_DIR = Path(__file__).resolve().parent
 if str(VERIFY_DIR) not in sys.path:
     sys.path.insert(0, str(VERIFY_DIR))
 
-from harness import COMPOSE_REQUIRED_KEYS, ENV_REQUIRED_VARS, Harness, TOML_REQUIRED_KEYS  # noqa: E402
+from harness import (  # noqa: E402
+    COMPOSE_REQUIRED_KEYS,
+    ENV_REQUIRED_VARS,
+    Harness,
+    TOML_REQUIRED_KEYS,
+    parse_spark_capabilities_snapshots,
+)
 
 
 class TestVerifyHarness(unittest.TestCase):
@@ -104,6 +110,111 @@ class TestVerifyHarness(unittest.TestCase):
                 self.assertEqual(summary_full["gates"]["toml_keys"]["missing"], [])
             finally:
                 h.cleanup()
+
+    def test_parse_spark_capabilities_snapshots(self):
+        # Captured real `spark --capabilities` output from Spark 0.3.x on ARM64.
+        real_arm64_gicv3 = (
+            '{"api_version":"1.0","arch":"aarch64","backend":"hvf","boot_protocols":["elf"],'
+            '"contract":1,"gic":"v3","isolation":"seatbelt","max_drives":8,"max_shared_folders":8,'
+            '"max_vcpus":8,"memory_mib":[64,8192],"memory_reclaim":true,'
+            '"network_backends":["slirp","unix-stream"],"peer_control":false,'
+            '"profiles":["v1","legacy"],"program_exit_code":true,"public_egress":true,'
+            '"shared_folders":true,"slirp_mtu_max":9000,"vmm_build_id":"spark-0.3.3-macos-aarch64"}'
+        )
+        real_arm64_gicv2 = real_arm64_gicv3.replace('"gic":"v3"', '"gic":"v2"').replace('"backend":"hvf"', '"backend":"kvm"')
+        real_x86_64 = '{"api_version":"1.0","arch":"x86_64","backend":"kvm","max_vcpus":8,"shared_folders":true}'
+        self.assertTrue(parse_spark_capabilities_snapshots(real_arm64_gicv3))
+        self.assertFalse(parse_spark_capabilities_snapshots(real_arm64_gicv2))
+        self.assertTrue(parse_spark_capabilities_snapshots(real_x86_64))
+        # Only aarch64 + gic=v2 relaxes snapshot create/restore; generic
+        # snapshots:false or non-ARM64 gic:v2 must NOT weaken the gate.
+        self.assertTrue(parse_spark_capabilities_snapshots('{"arch":"x86_64","gic":"v2"}'))
+        self.assertTrue(parse_spark_capabilities_snapshots('{"arch":"aarch64","gic":"v3","snapshots":false}'))
+        self.assertTrue(parse_spark_capabilities_snapshots('not-json'))
+
+    def test_gicv2_snapshot_refusal_assertion(self):
+        from suite_cli import _run_lifecycle_snapshots, assert_gicv2_snapshot_refusal, run_import_and_install_sh
+
+        assert_gicv2_snapshot_refusal(1, "", "error: this host gives VMs a GICv2 interrupt controller")
+        # Unexpected success or unrelated error must fail the assertion.
+        with self.assertRaises(AssertionError):
+            assert_gicv2_snapshot_refusal(0, "ok", "")
+        with self.assertRaises(AssertionError):
+            assert_gicv2_snapshot_refusal(1, "", "error: connection refused")
+
+        # Exercise _run_lifecycle_snapshots on both GICv3 (supported) and GICv2 (refusal) paths.
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            h = Harness(bin_dir=tmp / "bin", out_dir=tmp / "out", platform_label="unit-test")
+            try:
+                calls = []
+
+                def fake_run_gicv3(cmd, **_kw):
+                    calls.append(cmd[1:])
+                    return (0, "ok", "")
+
+                h.snapshots_supported = True
+                h.run = fake_run_gicv3
+                h.http_wait = lambda _url: (200, "ok")
+                _run_lifecycle_snapshots(h, 8080)
+                self.assertIn(["snapshot", "create", "vm-lif", "slif"], calls)
+                self.assertIn(["snapshot", "restore", "vm-lif", "slif", "--discard-volume-changes"], calls)
+
+                calls.clear()
+
+                def fake_run_gicv2(cmd, **_kw):
+                    calls.append(cmd[1:])
+                    if cmd[1:3] == ["snapshot", "create"]:
+                        return (1, "", "this host gives VMs a GICv2 interrupt controller")
+                    if cmd[1:3] in (["snapshot", "inspect"], ["snapshot", "restore"]):
+                        return (1, "", "snapshot not found")
+                    return (0, "ok", "")
+
+                h.snapshots_supported = False
+                h.run = fake_run_gicv2
+                _run_lifecycle_snapshots(h, 8080)
+                self.assertIn(["snapshot", "create", "vm-lif", "slif"], calls)
+                self.assertIn(["snapshot", "ls"], calls)
+
+                # Exercise JERBOA_VERIFY_NO_DOCKER=1 in run_import_and_install_sh:
+                # docker must never be called, while all 16 import flags are passed.
+                imp_calls = []
+
+                def fake_run_no_docker(cmd, **_kw):
+                    imp_calls.append(cmd)
+                    self.assertNotEqual(cmd[0], "docker", "docker must not be invoked when JERBOA_VERIFY_NO_DOCKER=1")
+                    return (1, "", "image not found")
+
+                h.run = fake_run_no_docker
+                prev = os.environ.get("JERBOA_VERIFY_NO_DOCKER")
+                os.environ["JERBOA_VERIFY_NO_DOCKER"] = "1"
+                try:
+                    run_import_and_install_sh(h)
+                finally:
+                    if prev is None:
+                        os.environ.pop("JERBOA_VERIFY_NO_DOCKER", None)
+                    else:
+                        os.environ["JERBOA_VERIFY_NO_DOCKER"] = prev
+                self.assertTrue(any(c[1:2] == ["import"] and "--import-secret-env" in c for c in imp_calls))
+                self.assertTrue(any(r.status == "BLOQUEADO" and "JERBOA_VERIFY_NO_DOCKER=1" in r.summary for r in h.rows))
+            finally:
+                h.cleanup()
+
+    def test_probe_snapshots_handles_timeout_without_crashing(self):
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            bin_dir = tmp / "bin"
+            bin_dir.mkdir()
+            fake_spark = bin_dir / ("spark.exe" if os.name == "nt" else "spark")
+            fake_spark.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            with mock.patch("harness.subprocess.run", side_effect=subprocess.TimeoutExpired(["spark"], 10)):
+                h = Harness(bin_dir=bin_dir, out_dir=tmp / "out", platform_label="unit-test")
+                try:
+                    self.assertTrue(h.snapshots_supported)
+                finally:
+                    h.cleanup()
 
 
 if __name__ == "__main__":

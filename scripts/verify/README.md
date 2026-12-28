@@ -30,8 +30,9 @@ Ejecuta sin descargas del registro externo ni bases de datos: crawler recursivo 
 ### Nivel 2 — Gate completo 100% (`--profile full`)
 Ejecuta las 103 comprobaciones y los **6 Coverage Gates al 100%**, fallando si falta un solo comando, flag, clave o variable. Integrado en:
 - `.github/workflows/nightly.yml` (`verify-full-linux`, Linux x86_64 KVM).
+- `.github/workflows/linux-arm64-e2e.yml` (`verify-arm64`, Linux ARM64 KVM en Raspberry Pi; respeta `JERBOA_VERIFY_NO_DOCKER=1` y detecta GICv2 vía `spark --capabilities` verificando el rechazo documentado de snapshots en GICv2 en lugar de crear/restaurar snapshots).
 - `.github/workflows/windows-e2e.yml` (`e2e-tests` en Windows 11 WHP cuando `inputs.run` está vacío).
-- `.github/workflows/release.yml` (`verify-candidate-linux` sobre el candidato ensamblado).
+- `.github/workflows/release.yml`: **los 3 runners en paralelo bloquean cualquier promoción** sobre los binarios ensamblados del candidato (`verify-candidate-linux` x86_64 KVM, `verify-candidate-linux-arm64` ARM64 KVM y `verify-candidate-windows` Windows WHP).
 
 ### Ejecución local
 
@@ -47,5 +48,6 @@ python3 scripts/verify/full-suite.py \
 
 - **Puertos efímeros libres:** `Harness.next_port()` asigna puertos libres del kernel (`127.0.0.1:0`) para evitar colisiones entre jobs concurrentes.
 - **Disco en Linux:** en Linux selecciona `JERBOA_VERIFY_TMPDIR` → `RUNNER_TEMP` → `/var/tmp` para evitar agotar un `/tmp` en `tmpfs` de 2 GiB al crear el volumen de MySQL.
+- **Filas `BLOQUEADO` / `NO APLICA` esperadas por plataforma:** `full-suite.py` exige `FALLA == 0` y 6/6 Coverage Gates al 100%; las filas `BLOQUEADO` aceptadas corresponden a dependencias opcionales ausentes en el runner (p. ej. `JERBOA_VERIFY_NO_DOCKER=1` en la Raspberry Pi para no tocar Docker, o toolchains opcionales `rust`/`node` si no están instalados), y `NO APLICA` a checks exclusivos de otra plataforma (`CREATE_NO_WINDOW` en Linux/macOS, `install.sh` en Windows).
 - **Tests unitarios del harness:** `python3 -m unittest discover -s scripts/verify -p "test_*.py"` (ejecutado en cada PR por `.github/workflows/validate.yml`).
 - Nunca toca `~/.jerboa` real ni realiza operaciones contra producción.

@@ -464,6 +464,8 @@ jobs:
     name: Assemble verified candidate
     environment: release
     runs-on: ubuntu-latest
+    outputs:
+      release_candidate_sha256: ${{ steps.digest.outputs.release_candidate_sha256 }}
     needs:
     - inputs
     - validate
@@ -562,6 +564,9 @@ jobs:
       env:
         JERBOA_MINISIGN_SEED: ${{ secrets.JERBOA_MINISIGN_SEED }}
         KEY_ID: ${{ vars.JERBOA_MINISIGN_KEYID }}
+    - name: Record candidate artifact digest
+      id: digest
+      run: python3 scripts/release/artifact-digest.py record release_candidate_sha256 candidate
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: release-candidate
@@ -592,6 +597,10 @@ jobs:
       with:
         name: release-candidate
         path: ${{ runner.temp }}/artifacts/release-candidate
+    - name: Verify downloaded candidate artifact digest
+      env:
+        CANDIDATE_SHA256: ${{ needs.assemble.outputs.release_candidate_sha256 }}
+      run: python3 scripts/release/artifact-digest.py verify "$CANDIDATE_SHA256" "$RUNNER_TEMP/artifacts/release-candidate"
     - name: KVM for the runner user
       run: |
         test -e /dev/kvm || { echo "/dev/kvm not found"; exit 1; }
@@ -631,3 +640,228 @@ jobs:
           ${{ runner.temp }}/verify-rc-out/summary.json
         if-no-files-found: ignore
         retention-days: 30
+  # Gates promotion on Linux ARM64 KVM (Raspberry Pi self-hosted runner):
+  # tests the actual assembled linux-arm64 candidate binaries + pinned
+  # ARM64 Spark, burrow and kernel with all 6 100% coverage gates.
+  verify-candidate-linux-arm64:
+    name: Verify assembled candidate (100% coverage gates, Linux ARM64 KVM)
+    environment: kvm
+    concurrency:
+      group: release-verify-arm64-${{ inputs.version }}
+      cancel-in-progress: false
+    runs-on:
+    - self-hosted
+    - Linux
+    - ARM64
+    - kvm-arm64
+    needs:
+    - inputs
+    - assemble
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - name: The installed runner guard is this revision's
+      run: python3 scripts/release/kvm-runner-guard-arm64.py check-installed
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version: 1.27.5
+        cache: false
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: release-candidate
+        path: ${{ runner.temp }}/artifacts/release-candidate
+    - name: Verify downloaded candidate artifact digest
+      env:
+        CANDIDATE_SHA256: ${{ needs.assemble.outputs.release_candidate_sha256 }}
+      run: python3 scripts/release/artifact-digest.py verify "$CANDIDATE_SHA256" "$RUNNER_TEMP/artifacts/release-candidate"
+    - name: Check KVM
+      run: |
+        test -e /dev/kvm || { echo "/dev/kvm not found"; exit 1; }
+        test -r /dev/kvm && test -w /dev/kvm || { echo "runner user cannot access /dev/kvm"; exit 1; }
+    - name: Extract assembled Linux ARM64 candidate binaries and run 100% verification suite
+      env:
+        RELEASE_VERSION: ${{ needs.inputs.outputs.version }}
+        JERBOA_VERIFY_TMPDIR: ${{ runner.temp }}
+        JERBOA_VERIFY_NO_DOCKER: '1'
+      run: |
+        set -euo pipefail
+        CAND="$RUNNER_TEMP/artifacts/release-candidate"
+        VBIN="$RUNNER_TEMP/verify-rc-arm64-bin"
+        mkdir -p "$VBIN" "$RUNNER_TEMP/spark-arm64-extract"
+        cp "$CAND/payload/cli/${RELEASE_VERSION}/jerboa-linux-arm64" "$VBIN/jerboa"
+        cp "$CAND/payload/daemon/${RELEASE_VERSION}/jerboad-linux-arm64" "$VBIN/jerboad"
+        cp "$CAND"/payload/burrow/v*/burrow-*-linux-aarch64 "$VBIN/burrow"
+        cp "$CAND"/payload/kernel/v*/jerboa-kernel-*-aarch64.boot "$VBIN/jkernel"
+        tar -xzf "$CAND"/payload/spark/v*/spark-aarch64-unknown-linux-musl.tar.gz -C "$RUNNER_TEMP/spark-arm64-extract"
+        SPARK_EXTRACTED=$(find "$RUNNER_TEMP/spark-arm64-extract" -maxdepth 3 -type f -name spark | head -n1)
+        test -n "$SPARK_EXTRACTED"
+        cp "$SPARK_EXTRACTED" "$VBIN/spark"
+        chmod +x "$VBIN/jerboa" "$VBIN/jerboad" "$VBIN/burrow" "$VBIN/spark"
+        python3 scripts/verify/full-suite.py \
+          --profile full \
+          --bin-dir "$VBIN" \
+          --out-dir "$RUNNER_TEMP/verify-rc-arm64-out" \
+          --install-sh "$CAND/install.sh" \
+          --platform-label "Linux ARM64 KVM (RC ${RELEASE_VERSION})"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: always()
+      with:
+        name: verify-rc-linux-arm64
+        path: |
+          ${{ runner.temp }}/verify-rc-arm64-out/MATRIX.md
+          ${{ runner.temp }}/verify-rc-arm64-out/summary.json
+        if-no-files-found: ignore
+        retention-days: 30
+    - name: End what the tests left running
+      if: always()
+      run: |
+        python3 - <<'CLEAN'
+        import os, signal
+        roots = tuple(os.path.realpath(p) + os.sep for p in (os.environ['RUNNER_TEMP'], os.environ['GITHUB_WORKSPACE']) if p)
+        me = os.getpid()
+        for entry in os.listdir('/proc'):
+            if not entry.isdigit():
+                continue
+            pid = int(entry)
+            if pid == me:
+                continue
+            try:
+                exe = os.path.realpath(f'/proc/{pid}/exe')
+            except OSError:
+                continue
+            if exe.startswith(roots):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+        CLEAN
+  # Gates promotion on Windows x86_64 WHP: tests the actual assembled
+  # windows-amd64 candidate binaries + pinned Windows Spark, burrow and kernel
+  # with all 6 100% coverage gates and zero console-window checks.
+  verify-candidate-windows:
+    name: Verify assembled candidate (100% coverage gates, Windows WHP)
+    environment: whp
+    concurrency:
+      group: release-verify-windows-${{ inputs.version }}
+      cancel-in-progress: false
+    runs-on:
+    - self-hosted
+    - Windows
+    - X64
+    - whp
+    needs:
+    - inputs
+    - assemble
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - name: The installed runner guard is this revision's
+      shell: pwsh
+      run: |
+        $hook = $env:ACTIONS_RUNNER_HOOK_JOB_STARTED
+        if (-not $hook) {
+          "::error::ACTIONS_RUNNER_HOOK_JOB_STARTED is not set; install scripts/release/whp-runner-guard.ps1 as its header says and re-run this job"
+          exit 1
+        }
+        function TextHash([string]$path) {
+          $text = [IO.File]::ReadAllText($path) -replace "`r`n", "`n"
+          $bytes = [Text.UTF8Encoding]::new($false).GetBytes($text)
+          [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
+        }
+        $installed = TextHash $hook
+        $current = TextHash scripts/release/whp-runner-guard.ps1
+        if ($installed -ne $current) {
+          "::error::the WHP runner guard installed at $hook (text SHA-256 $installed) is not scripts/release/whp-runner-guard.ps1 of this revision ($current); reinstall it from main as its header says and re-run this job"
+          exit 1
+        }
+    - name: Keep the job's files in its temporary directory
+      shell: pwsh
+      run: |
+        $root = Join-Path $env:RUNNER_TEMP 'rc-verify'
+        $tmp = Join-Path $root 'tmp'
+        New-Item -ItemType Directory -Force $tmp | Out-Null
+        @(
+          "TEMP=$tmp", "TMP=$tmp",
+          "GOCACHE=$(Join-Path $root 'gocache')",
+          "GOMODCACHE=$(Join-Path $root 'gomod')",
+          "GOPATH=$(Join-Path $root 'gopath')"
+        ) | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version: 1.27.5
+        cache: false
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: '3.12'
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: release-candidate
+        path: ${{ runner.temp }}/artifacts/release-candidate
+    - name: Verify downloaded candidate artifact digest
+      shell: pwsh
+      env:
+        CANDIDATE_SHA256: ${{ needs.assemble.outputs.release_candidate_sha256 }}
+      run: |
+        python scripts\release\artifact-digest.py verify $env:CANDIDATE_SHA256 (Join-Path $env:RUNNER_TEMP 'artifacts\release-candidate')
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    - name: The Windows Hypervisor Platform is on
+      shell: pwsh
+      run: |
+        $state = (Get-CimInstance -ClassName Win32_OptionalFeature -Filter "Name='HypervisorPlatform'").InstallState
+        if ($state -ne 1) { throw "the Windows Hypervisor Platform is not on (InstallState $state)" }
+    - name: Extract assembled Windows candidate binaries and run 100% verification suite
+      shell: pwsh
+      env:
+        RELEASE_VERSION: ${{ needs.inputs.outputs.version }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $cand = Join-Path $env:RUNNER_TEMP 'artifacts\release-candidate'
+        $root = Join-Path $env:RUNNER_TEMP 'rc-verify'
+        $vbin = Join-Path $root 'bin'
+        $vout = Join-Path $root 'out'
+        $sparkExtract = Join-Path $root 'spark-extract'
+        New-Item -ItemType Directory -Force $vbin, $vout, $sparkExtract | Out-Null
+        Copy-Item (Join-Path $cand "payload\cli\$($env:RELEASE_VERSION)\jerboa-windows-amd64.exe") (Join-Path $vbin 'jerboa.exe')
+        Copy-Item (Join-Path $cand "payload\daemon\$($env:RELEASE_VERSION)\jerboad-windows-amd64.exe") (Join-Path $vbin 'jerboad.exe')
+        $burrow = Get-ChildItem -Path (Join-Path $cand 'payload\burrow') -Recurse -Filter 'burrow-*-windows-x86_64.exe' | Select-Object -First 1
+        if (-not $burrow) { throw 'burrow windows binary not found in release-candidate' }
+        Copy-Item $burrow.FullName (Join-Path $vbin 'burrow.exe')
+        $kernel = Get-ChildItem -Path (Join-Path $cand 'payload\kernel') -Recurse -Filter 'jerboa-kernel-*-x86_64.boot' | Select-Object -First 1
+        if (-not $kernel) { throw 'x86_64 kernel not found in release-candidate' }
+        Copy-Item $kernel.FullName (Join-Path $vbin 'jkernel')
+        $sparkTar = Get-ChildItem -Path (Join-Path $cand 'payload\spark') -Recurse -Filter 'spark-x86_64-pc-windows-msvc.tar.gz' | Select-Object -First 1
+        if (-not $sparkTar) { throw 'spark windows archive not found in release-candidate' }
+        tar -xzf $sparkTar.FullName -C $sparkExtract
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        $sparkExe = Get-ChildItem -Path $sparkExtract -Recurse -Filter 'spark.exe' | Select-Object -First 1
+        if (-not $sparkExe) { throw 'spark.exe not found in archive' }
+        Copy-Item $sparkExe.FullName (Join-Path $vbin 'spark.exe')
+        $env:JERBOA_VERIFY_TMPDIR = Join-Path $root 'tmp'
+        python scripts\verify\full-suite.py --profile full --bin-dir $vbin --out-dir $vout --platform-label "Windows x86_64 WHP (RC $($env:RELEASE_VERSION))"
+        exit $LASTEXITCODE
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: always()
+      with:
+        name: verify-rc-windows
+        path: |
+          ${{ runner.temp }}/rc-verify/out/MATRIX.md
+          ${{ runner.temp }}/rc-verify/out/summary.json
+        if-no-files-found: ignore
+        retention-days: 30
+    - name: End what the tests left running
+      if: always()
+      shell: pwsh
+      run: |
+        $roots = @($env:RUNNER_TEMP, $env:GITHUB_WORKSPACE) | ForEach-Object { [IO.Path]::GetFullPath($_).TrimEnd('\') + '\' }
+        Get-CimInstance Win32_Process | Where-Object {
+          $p = $_.ExecutablePath
+          $p -and ($roots | Where-Object { $p.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) })
+        } | ForEach-Object {
+          "ending $($_.ProcessId) $($_.ExecutablePath)"
+          Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+        }
+        Remove-Item -Recurse -Force (Join-Path $env:RUNNER_TEMP 'rc-verify') -ErrorAction SilentlyContinue

@@ -39,30 +39,54 @@ class WorkflowContracts(unittest.TestCase):
       self.assertIn(fork,job)
  def test_windows_runner_runs_only_reviewed_code(self):
   # The WHP machine is a self-hosted runner of the organisation, shared with
-  # Spark. Only jobs of the Windows E2E workflow reach it, that workflow runs
-  # on main, on a schedule or when dispatched (never for a pull request,
-  # whatever repository its branch is in), and each of its jobs waits for
-  # approval in the whp environment.
+  # Spark. Only jobs of windows-e2e.yml and release.yml reach it, neither runs
+  # for a pull request (whatever repository its branch is in), and each of its
+  # jobs waits for approval in the whp environment and ends leftover processes.
   workflows=ROOT/'.github/workflows'
   users=[]
   for path in sorted(workflows.glob('*.yml')):
    text=path.read_text()
+   triggers=text.split('\njobs:\n',1)[0]
    for job in re.split(r'\n  (?=[\w-]+:\n)',text.split('\njobs:\n',1)[1]):
     if re.search(r'\n    - whp\n|, whp\]',job):
      users.append(path.name)
      self.assertIn('environment: whp\n',job)
-  self.assertEqual(set(users),{'windows-e2e.yml'})
+     self.assertIn("- name: End what the tests left running\n      if: always()\n",job)
+     self.assertIn('scripts/release/whp-runner-guard.ps1',job)
+     for trigger in ['pull_request','workflow_call','workflow_run','issue_comment']:
+      self.assertNotIn(trigger,triggers,path.name)
+  self.assertEqual(set(users),{'windows-e2e.yml','release.yml'})
   text=(workflows/'windows-e2e.yml').read_text()
   triggers=text.split('\njobs:\n',1)[0]
-  for trigger in ['pull_request','workflow_call','workflow_run','issue_comment']:
-   self.assertNotIn(trigger,triggers)
   self.assertIn("'on':\n  push:\n    branches:\n    - main\n  schedule:\n",triggers)
   self.assertIn('cancel-in-progress: false',triggers)
   # The dispatch input reaches the script through the environment only.
   self.assertEqual(text.count('${{ inputs.'),1)
   self.assertIn('        RUN: ${{ inputs.run }}\n',text)
-  # What a cancelled job left running is ended whatever happened before.
-  self.assertIn("- name: End what the tests left running\n      if: always()\n",text)
+ def test_arm64_kvm_runner_runs_only_reviewed_code(self):
+  # The Linux ARM64 KVM runner (Raspberry Pi) runs only reviewed main code
+  # (linux-arm64-e2e.yml and release.yml), never pull requests, waits for
+  # approval in the kvm environment, verifies its guard hook, avoids Docker,
+  # and ends leftover processes on exit.
+  workflows=ROOT/'.github/workflows'
+  users=[]
+  for path in sorted(workflows.glob('*.yml')):
+   text=path.read_text()
+   triggers=text.split('\njobs:\n',1)[0]
+   for job in re.split(r'\n  (?=[\w-]+:\n)',text.split('\njobs:\n',1)[1]):
+    if re.search(r'\n    - kvm-arm64\n|, kvm-arm64\]',job):
+     users.append(path.name)
+     self.assertIn('environment: kvm\n',job)
+     self.assertIn('scripts/release/kvm-runner-guard-arm64.py check-installed',job)
+     self.assertIn("JERBOA_VERIFY_NO_DOCKER: '1'",job)
+     self.assertIn("- name: End what the tests left running\n      if: always()\n",job)
+     for trigger in ['pull_request','workflow_call','workflow_run','issue_comment']:
+      self.assertNotIn(trigger,triggers,path.name)
+  self.assertEqual(set(users),{'linux-arm64-e2e.yml','release.yml'})
+  text=(workflows/'linux-arm64-e2e.yml').read_text()
+  triggers=text.split('\njobs:\n',1)[0]
+  self.assertIn("'on':\n  push:\n    branches:\n    - main\n  schedule:\n",triggers)
+  self.assertIn('cancel-in-progress: false',triggers)
  def test_scope_handles_docs_and_the_kernel_pin(self):
   spec=importlib.util.spec_from_file_location('scope',Path(__file__).with_name('ci-select.py'))
   scope=importlib.util.module_from_spec(spec);spec.loader.exec_module(scope)
@@ -794,16 +818,60 @@ class WorkflowContracts(unittest.TestCase):
    finally:
     mod.tarfile=orig_hasattr
  def test_verify_ci_jobs(self):
-  # Pin the two-tier verification suite wiring across release, nightly and PR CI.
+  # Pin the two-tier verification suite wiring across all 3 RC runners,
+  # nightly, ARM64 E2E, Windows E2E, and PR CI.
   release=(ROOT/'.github/workflows/release.yml').read_text()
-  verify_rc=release.split('\n  verify-candidate-linux:\n',1)[1]
-  self.assertIn('runs-on: ubuntu-24.04',verify_rc)
-  self.assertIn('- inputs\n    - assemble',verify_rc)
-  self.assertIn('cache: false',verify_rc)
-  self.assertNotIn('secrets.',verify_rc)
-  self.assertIn('path: ${{ runner.temp }}/artifacts/release-candidate',verify_rc)
-  self.assertIn('scripts/verify/full-suite.py',verify_rc)
-  self.assertIn('--profile full',verify_rc)
+  verify_rc_linux=release.split('\n  verify-candidate-linux:\n',1)[1].split('\n  verify-candidate-linux-arm64:\n',1)[0]
+  verify_rc_arm64=release.split('\n  verify-candidate-linux-arm64:\n',1)[1].split('\n  verify-candidate-windows:\n',1)[0]
+  verify_rc_win=release.split('\n  verify-candidate-windows:\n',1)[1]
+  other_workflows='\n'.join(
+   p.read_text() for p in sorted((ROOT/'.github/workflows').glob('*.yml')) if p.name!='release.yml'
+  )
+  for name,body,runner,conc in [
+   ('verify-candidate-linux',verify_rc_linux,'runs-on: ubuntu-24.04',None),
+   ('verify-candidate-linux-arm64',verify_rc_arm64,'- kvm-arm64','release-verify-arm64-${{ inputs.version }}'),
+   ('verify-candidate-windows',verify_rc_win,'- whp','release-verify-windows-${{ inputs.version }}'),
+  ]:
+   with self.subTest(job=name):
+    self.assertIn(runner,body)
+    needs_block=re.search(r'(?m)^    needs:\n((?:    - \S+\n)+)',body).group(1)
+    self.assertEqual(needs_block,'    - inputs\n    - assemble\n')
+    job_header=body.split('    steps:\n',1)[0]
+    self.assertNotRegex(job_header,r'(?m)^    continue-on-error:')
+    self.assertNotRegex(job_header,r'(?m)^    if:')
+    self.assertIn('cache: false',body)
+    self.assertNotIn('secrets.',body)
+    self.assertIn('path: ${{ runner.temp }}/artifacts/release-candidate',body)
+    self.assertIn('full-suite.py',body)
+    self.assertIn('--profile full',body)
+    if conc:
+     self.assertIn(f'group: {conc}',body)
+     self.assertIn('cancel-in-progress: false',body)
+     # Release verify concurrency groups must not collide with nightly/main
+     # E2E workflows, or a main push could cancel a queued release candidate.
+     self.assertNotIn(conc,other_workflows)
+     self.assertNotIn('group: linux-arm64-kvm-runner',body)
+     self.assertNotIn('group: windows-whp-runner',body)
+  # Promotion depends on all verify-candidate-* jobs because none sets
+  # continue-on-error and candidate.authorize() refuses any release.yml run
+  # whose overall conclusion is not 'success' (e.g. failure or cancelled).
+  spec=importlib.util.spec_from_file_location('candidate_gate',ROOT/'scripts/release/candidate.py')
+  cand=importlib.util.module_from_spec(spec);spec.loader.exec_module(cand)
+  for bad_conclusion in ('failure','cancelled'):
+   with self.subTest(conclusion=bad_conclusion):
+    orig_api=cand.api
+    orig_env=dict(os.environ)
+    try:
+     cand.api=lambda _p,c=bad_conclusion:{'path':'.github/workflows/release.yml','event':'workflow_dispatch','conclusion':c,'head_branch':'main','head_sha':'a'*40}
+     os.environ.update({'CANDIDATE_RUN':'12345','GITHUB_REPOSITORY':'JerboaVM/jerboa','MACOS_EVIDENCE':'https://example.com/report'})
+     with self.assertRaisesRegex(ValueError,'requires a successful candidate'):
+      cand.authorize()
+    finally:
+     cand.api=orig_api
+     os.environ.clear();os.environ.update(orig_env)
+  arm64_e2e=(ROOT/'.github/workflows/linux-arm64-e2e.yml').read_text()
+  self.assertIn('--profile full',arm64_e2e)
+  self.assertIn("JERBOA_VERIFY_NO_DOCKER: '1'",arm64_e2e)
   nightly=(ROOT/'.github/workflows/nightly.yml').read_text()
   verify_nightly=nightly.split('\n  verify-full-linux:\n',1)[1].split('\n  report:\n',1)[0]
   self.assertIn('runs-on: ubuntu-24.04',verify_nightly)
