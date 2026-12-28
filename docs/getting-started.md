@@ -270,7 +270,7 @@ A machine set up with the installer already runs the daemon as a service (see
 #### Running the daemon by hand
 
 A daemon built from source, or one on a distribution the installer does not
-support (ARM64 included), needs the runtime the release pins: Spark, the Rust
+support, needs the runtime the release pins: Spark, the Rust
 kernel and `burrow`. From the checkout, fetch them for this host; each is
 refused unless its SHA-256 is the one in `spark.lock` or `rust-kernel.lock`:
 
