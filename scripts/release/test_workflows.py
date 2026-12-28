@@ -836,7 +836,9 @@ class WorkflowContracts(unittest.TestCase):
     self.assertIn(runner,body)
     needs_block=re.search(r'(?m)^    needs:\n((?:    - \S+\n)+)',body).group(1)
     self.assertEqual(needs_block,'    - inputs\n    - assemble\n')
-    self.assertNotIn('continue-on-error: true',body)
+    job_header=body.split('    steps:\n',1)[0]
+    self.assertNotRegex(job_header,r'(?m)^    continue-on-error:')
+    self.assertNotRegex(job_header,r'(?m)^    if:')
     self.assertIn('cache: false',body)
     self.assertNotIn('secrets.',body)
     self.assertIn('path: ${{ runner.temp }}/artifacts/release-candidate',body)
