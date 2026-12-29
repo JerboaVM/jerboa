@@ -5,19 +5,19 @@ Validation evidence for the images-only `v0.1.0` release. The
 notes that `0.1.1`–`0.1.5` installations must reinstall rather than
 auto-updating.
 
-Candidate: [52403656416](https://github.com/JerboaVM/jerboa/actions/runs/52403656416).
+Candidate: [52561326439](https://github.com/JerboaVM/jerboa/actions/runs/52561326439).
 
-- Engine: `2112e41fe091e17027783b6c6ce18a7451fcf510`
+- Engine: `aa436f1151561ae146ff3dc37ce30aee99495ef2`
 - Desktop: `b5ebcb0b67fe59b51c340467b86d0b579e0a4778`
 - Spark: `v0.3.3` (`a1ab9613aad4de88438668c0f911585d697cbbe9`)
-- Rust kernel and `burrow`: `v0.2.4` (`8a252a9e0b02c27be3ae7234200be4e3a6ae2d73`)
+- Rust kernel and `burrow`: `v0.2.5` (`503a5f62b1ca8ad886b0ccb26f5eeeeb3fe3c26b`)
 - Product: `v0.1.0`
 
 ## Verification suite coverage (`scripts/verify/full-suite.py`)
 
 All four platforms ran `scripts/verify/full-suite.py --profile full` (103
 checks, 6 coverage gates) against the assembled binaries of candidate
-`52403656416`. Passing runs exercise:
+`52561326439`. Passing runs exercise:
 
 - Full CLI surface (`85/85` commands, `214/214` `(cmd, flag)` pairs), removed
   `pkg`/`ops` errors, `jerboad` flags (`25/25`) including SQLite/file stores,
@@ -50,21 +50,11 @@ state.
 
 App: `jerboa-desktop-0.1.0-macos-arm64.zip`.
 
-SHA-256: `f2050995fb8d39767b9a056867994352889bf5b7c4a300597974140b1b5d3be5`. It
+SHA-256: `99c03d6b006f1c07120af5a5fbd7fadca9dd539cd9bf29a2f76433ab976fc722`. It
 matches `native_macos_app.sha256` in the candidate's signed inventory.
 
 - [Machine-readable result](native-macos.json)
 - [Test output](native-macos.log)
-
-Note on `start_vs_restore_exactly_one_incarnation` in `native-macos.log`: the
-test intentionally races `VM.Start` against `Snapshot.Restore` on the stopped
-VM ID. By design (`scripts/test-jerboa-snapshots.py`), `VM.Start` on a stopped
-VM performs a normal boot with a replacement VM ID; in this run `VM.Start` won
-the race and returned the replacement ID (`d5ed9bf80636`), so the losing
-`Snapshot.Restore` against the superseded ID (`61faabf072a9`) failed cleanly
-with `vm "61faabf072a9" not found` while leaving exactly one running
-incarnation. No daemon or Go code changed between candidates `52347491263` and
-`52403656416`.
 
 Additional end-to-end verification on the assembled candidate binaries on macOS
 ARM64 HVF ran `scripts/verify/full-suite.py --profile full`:
@@ -113,8 +103,8 @@ Hypervisor Platform (WHP):
 
 - **`verify-candidate-windows` (Windows x86_64 WHP):** **97 PASS · 0 FAIL · 3
   BLOCKED · 3 N/A**, 6/6 coverage gates at 100% on the assembled `jerboa.exe`,
-  `jerboad.exe`, `spark.exe` (`0.3.3`), `burrow.exe` (`0.2.4`), and `jkernel`
-  (`0.2.4`) binaries (including row 97 `CREATE_NO_WINDOW` with zero spawned
+  `jerboad.exe`, `spark.exe` (`0.3.3`), `burrow.exe` (`0.2.5`), and `jkernel`
+  (`0.2.5`) binaries (including row 97 `CREATE_NO_WINDOW` with zero spawned
   console windows, multi-stage `[[stages.copy_from]]` preserving POSIX `0755`,
   official images, WHP snapshots, virtio-9p shared folders, and `compose`).
   - **BLOCKED (3):** row 66 (`jerboa import` live Docker build — Docker daemon
@@ -125,7 +115,7 @@ Hypervisor Platform (WHP):
     daemon restart; on Windows VMs stop with the daemon), row 67 (`install.sh`
     POSIX installer), row 92 (POSIX `SIGKILL` mid-build recovery).
 
-## Not exercised on candidate `52403656416`
+## Not exercised on candidate `52561326439`
 
 - Platform-specific BLOCKED and N/A rows listed above (each BLOCKED check
   passed on at least one other platform on this same candidate: live Docker
@@ -133,7 +123,7 @@ Hypervisor Platform (WHP):
   Node.js + `pnpm` passed on macOS ARM64 HVF).
 - Interactive macOS and Windows Desktop GUI click-through, and silent
   install/uninstall of `jerboa-desktop-setup-0.1.0.exe` (exercised on prior
-  candidate `51443744367`; `52403656416` verified packaged app signatures and
+  candidate `51443744367`; `52561326439` verified packaged app signatures and
   bundled binaries via `native-macos.sh` and `Package and sign Windows
   candidate`).
 - Live migration from `0.1.5` (installations on `0.1.1`–`0.1.5` reinstall
