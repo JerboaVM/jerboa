@@ -56,6 +56,16 @@ matches `native_macos_app.sha256` in the candidate's signed inventory.
 - [Machine-readable result](native-macos.json)
 - [Test output](native-macos.log)
 
+Note on `start_vs_restore_exactly_one_incarnation` in `native-macos.log`: the
+test intentionally races `VM.Start` against `Snapshot.Restore` on the stopped
+VM ID. By design (`scripts/test-jerboa-snapshots.py`), `VM.Start` on a stopped
+VM performs a normal boot with a replacement VM ID; in this run `VM.Start` won
+the race and returned the replacement ID (`d5ed9bf80636`), so the losing
+`Snapshot.Restore` against the superseded ID (`61faabf072a9`) failed cleanly
+with `vm "61faabf072a9" not found` while leaving exactly one running
+incarnation. No daemon or Go code changed between candidates `52347491263` and
+`52403656416`.
+
 Additional end-to-end verification on the assembled candidate binaries on macOS
 ARM64 HVF ran `scripts/verify/full-suite.py --profile full`:
 - **101 PASS · 0 FAIL · 1 BLOCKED · 1 N/A**, all 6/6 coverage gates at 100%
