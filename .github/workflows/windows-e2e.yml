@@ -1,9 +1,10 @@
 # The end-to-end suite on Windows, on the Windows Hypervisor Platform. The
 # machine is one self-hosted runner of the JerboaVM organisation (labels
 # self-hosted, Windows, X64, whp), shared with Spark's hardware workflow. It
-# runs only code that is already on main, or that a maintainer dispatches,
-# and every job waits for approval in the whp environment: a pull request,
-# from a fork or not, never reaches it.
+# runs only code that is already on main: the whp-main environment takes no
+# other branch, and neither does the runner's own guard. A pull request, from
+# a fork or not, never reaches it. No run waits for approval: one that nobody
+# approved held every later one behind it.
 name: Windows E2E
 'on':
   push:
@@ -27,7 +28,7 @@ concurrency:
 jobs:
   e2e-tests:
     name: E2E Tests (Windows, WHP)
-    environment: whp
+    environment: whp-main
     runs-on:
     - self-hosted
     - Windows

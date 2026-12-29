@@ -1,7 +1,9 @@
 # Full 100% verification suite on Linux ARM64 KVM (Raspberry Pi self-hosted
 # runner, labels self-hosted, Linux, ARM64, kvm-arm64). Runs only reviewed code on
-# main (push to main, nightly schedule, or maintainer dispatch) and waits for
-# approval in the kvm environment: pull requests never reach it.
+# main (push to main, nightly schedule, or maintainer dispatch): the kvm-main
+# environment takes no other branch, and neither does the runner's own guard.
+# No run waits for approval: one that nobody approved held every later one
+# behind it.
 name: Linux ARM64 E2E
 'on':
   push:
@@ -18,7 +20,7 @@ concurrency:
 jobs:
   verify-arm64:
     name: Full verification suite (100% coverage gates, Linux ARM64 KVM)
-    environment: kvm
+    environment: kvm-main
     runs-on:
     - self-hosted
     - Linux
