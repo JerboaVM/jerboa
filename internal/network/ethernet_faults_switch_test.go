@@ -355,7 +355,8 @@ func TestEthernetFaults_VMMGoneOnWriteClosesThePort(t *testing.T) {
 		_, err := e.Write(guestFrame(60, nil))
 		return errors.Is(err, net.ErrClosed)
 	}, 10*time.Second, time.Millisecond)
-	require.True(t, conn.closed.Load())
+	// The port refuses writes a moment before it closes the VMM's connection.
+	require.Eventually(t, conn.closed.Load, 10*time.Second, time.Millisecond)
 }
 
 func TestFrameCounter_CountsPayloadHoweverTheStreamIsChunked(t *testing.T) {
