@@ -47,17 +47,17 @@ LIBEXEC=/usr/local/libexec/jerboa
 # keeps these lines equal to the lock files.
 SPARK_URL_X86_64=https://github.com/JerboaVM/Spark/releases/download/v0.3.3/spark-x86_64-unknown-linux-musl.tar.gz
 SPARK_SHA256_X86_64=c076b7d59a146b833a86e142f62502b0677e380d2faf4dba133ba410db8b328d
-KERNEL_URL_X86_64=https://github.com/JerboaVM/jerboa-kernel/releases/download/v0.2.4/jerboa-kernel-0.2.4-x86_64.boot
-KERNEL_SHA256_X86_64=9b75e50f22628318c7d32077366c0e511910b3e9b79cd8c7023fc104af91576a
-BURROW_URL_X86_64=https://github.com/JerboaVM/jerboa-kernel/releases/download/v0.2.4/burrow-0.2.4-linux-x86_64
-BURROW_SHA256_X86_64=c5fee694d57ffc0f578b4d3b6f537ea9a9c7a9557687ac9809c05230a5a9505c
+KERNEL_URL_X86_64=https://github.com/JerboaVM/jerboa-kernel/releases/download/v0.2.5/jerboa-kernel-0.2.5-x86_64.boot
+KERNEL_SHA256_X86_64=7a0faea1d732ad940658d5199a0b2d306efb29d4b1f8e510cd1038214079063d
+BURROW_URL_X86_64=https://github.com/JerboaVM/jerboa-kernel/releases/download/v0.2.5/burrow-0.2.5-linux-x86_64
+BURROW_SHA256_X86_64=5e471597b4a4d79c1102e3adad6bbf230ccf96f534202c8c48a2a8a89ba46509
 
 SPARK_URL_AARCH64=https://github.com/JerboaVM/Spark/releases/download/v0.3.3/spark-aarch64-unknown-linux-musl.tar.gz
 SPARK_SHA256_AARCH64=0b14c4ed501fdfe614d406ce3e805eccede24655e02e860848fa8bd40b457e8e
-KERNEL_URL_AARCH64=https://github.com/JerboaVM/jerboa-kernel/releases/download/v0.2.4/jerboa-kernel-0.2.4-aarch64.boot
-KERNEL_SHA256_AARCH64=c75303673fe6b260b7ca80ba8a88cb24880cda3f72731041c46ad5883a1e2fff
-BURROW_URL_AARCH64=https://github.com/JerboaVM/jerboa-kernel/releases/download/v0.2.4/burrow-0.2.4-linux-aarch64
-BURROW_SHA256_AARCH64=d7dd75b783254b3c8e51ea3bdec3c312aebbea2e98f57c7196114fb49a6070dc
+KERNEL_URL_AARCH64=https://github.com/JerboaVM/jerboa-kernel/releases/download/v0.2.5/jerboa-kernel-0.2.5-aarch64.boot
+KERNEL_SHA256_AARCH64=724792e783097714aafed89a5821c840ec782a83e14724c8b8909db7bb407200
+BURROW_URL_AARCH64=https://github.com/JerboaVM/jerboa-kernel/releases/download/v0.2.5/burrow-0.2.5-linux-aarch64
+BURROW_SHA256_AARCH64=cacf9870ced551f5f19e2c58cc170a479e37b4a0911377d71649e02befeaa331
 # jerboa's license and notice and the license texts of the Go modules linked
 # into jerboa and jerboad, published beside each release since 2026-12 and
 # checked against its signed inventory.

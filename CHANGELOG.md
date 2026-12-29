@@ -21,7 +21,7 @@ this 0.1.0 release and must reinstall.
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-12-28
+## [0.1.0] - 2026-12-29
 
 ### Added
 
@@ -49,20 +49,26 @@ this 0.1.0 release and must reinstall.
   `3.12`), Ruby (`jerboa/ruby:3.4`, `3.3`), PHP (`jerboa/php:8.4`, `8.3`),
   and MongoDB Community Server (`jerboa/mongodb:9.0`, `8.3`, SSPL-1.0 with
   upstream license notices preserved).
-- **Spark hypervisor (0.3.3) and Rust kernel + `burrow` (0.2.4) (#533, #543, #547).**
+- **Spark hypervisor (0.3.3) and Rust kernel + `burrow` (0.2.5) (#533, #543, #547).**
   Every VM on Linux (KVM, x86_64 and ARM64), macOS Apple Silicon
   (Hypervisor.framework), and Windows (WHP) runs Jerboa's Rust kernel on
-  Spark. `burrow 0.2.4` includes POSIX PAX/USTAR `export` and
+  Spark. `burrow 0.2.5` includes POSIX PAX/USTAR `export` and
   `mkfs --from-tar` (preserving per-file ownership, modes, symlinks and hard
-  links identically across all platforms). The 0.2.4 Rust kernel adds dynamic
+  links identically across all platforms). The 0.2.5 Rust kernel adds dynamic
   per-thread/per-process CPU clock IDs and `/sys/devices/system/cpu/*`,
   `/proc/cpuinfo`, `/proc/stat`, and `/proc/meminfo` topology files (required
   by MongoDB 8.x/9.x and tcmalloc), ensures scaled TCP receive-window rounding
-  down to 128-byte units never pulls `rcv_adv` backwards, and adds ARMv8
+  down to 128-byte units never pulls `rcv_adv` backwards, adds ARMv8
   `dsb ishst`/`isb` page-table barriers fixing an intermittent early-boot
-  Level-3 translation fault on Cortex-A72 (Raspberry Pi ARM64 KVM). Spark
-  `0.3.3` suppresses console allocation for its broker, supervisor, and
-  user-mode networking child processes on Windows.
+  Level-3 translation fault on Cortex-A72 (Raspberry Pi ARM64 KVM), makes
+  `O_SYNC`/`O_DSYNC`/`O_DIRECT` writes durable, implements or honestly refuses
+  previously silent syscalls and socket/memory options (`pwrite`/`pwritev`
+  with `O_APPEND`, `SO_SNDTIMEO`/`SO_RCVTIMEO`/`TCP_USER_TIMEOUT`,
+  `MADV_WIPEONFORK`/`MADV_DONTFORK`, `fallocate`, `setrlimit`/`RLIMIT_NOFILE`,
+  `inotify`, `recvmsg`/`sendmsg` ancillary data, `flock` on shared folders),
+  fixes lost signals on `fork` unblock, and masks legacy x86 PIC interrupts
+  during early boot. Spark `0.3.3` suppresses console allocation for its
+  broker, supervisor, and user-mode networking child processes on Windows.
 - **Node.js package manager selection, Python `pip3` fallback, and Rust automatic cross-linker (#536, #537).**
   `jerboa build` supports `npm`, `pnpm`, `yarn` (Classic and Berry), and `bun`
   for `lang = "node"` via `--package-manager`, `[build] package_manager`,

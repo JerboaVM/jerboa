@@ -193,8 +193,8 @@ with tempfile.TemporaryDirectory(prefix='jerboa-install-test-') as tmp:
     packages=[line.split() for line in calls.splitlines() if line.startswith('apt-get ') and ' install ' in line]
     assert packages and not any(name.startswith(('qemu','nftables','iptables')) for p in packages for name in p),packages
     for url in ['/JerboaVM/Spark/releases/download/v0.3.3/spark-x86_64-unknown-linux-musl.tar.gz',
-                '/releases/download/v0.2.4/jerboa-kernel-0.2.4-x86_64.boot',
-                '/releases/download/v0.2.4/burrow-0.2.4-linux-x86_64']:
+                '/releases/download/v0.2.5/jerboa-kernel-0.2.5-x86_64.boot',
+                '/releases/download/v0.2.5/burrow-0.2.5-linux-x86_64']:
         assert url in calls,url
     assert '/cli/v0.51.2/jerboa-linux-amd64.zst' in calls and '/daemon/v0.51.2/jerboad-linux-amd64.zst' in calls
     assert not any(line.split()[-3].endswith('-linux-amd64') for line in calls.splitlines() if line.startswith('curl'))
@@ -211,8 +211,8 @@ with tempfile.TemporaryDirectory(prefix='jerboa-install-test-') as tmp:
         run(ARCH=arm_arch)
         calls=(root/'calls').read_text()
         for url in ['/JerboaVM/Spark/releases/download/v0.3.3/spark-aarch64-unknown-linux-musl.tar.gz',
-                    '/releases/download/v0.2.4/jerboa-kernel-0.2.4-aarch64.boot',
-                    '/releases/download/v0.2.4/burrow-0.2.4-linux-aarch64',
+                    '/releases/download/v0.2.5/jerboa-kernel-0.2.5-aarch64.boot',
+                    '/releases/download/v0.2.5/burrow-0.2.5-linux-aarch64',
                     '/cli/v0.51.2/jerboa-linux-arm64.zst',
                     '/daemon/v0.51.2/jerboad-linux-arm64.zst']:
             assert url in calls,(arm_arch,url)
