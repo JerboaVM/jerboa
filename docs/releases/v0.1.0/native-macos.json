@@ -1,9 +1,9 @@
 {
-  "candidate_run": "52403656416",
-  "app_sha256": "f2050995fb8d39767b9a056867994352889bf5b7c4a300597974140b1b5d3be5",
+  "candidate_run": "52561326439",
+  "app_sha256": "99c03d6b006f1c07120af5a5fbd7fadca9dd539cd9bf29a2f76433ab976fc722",
   "version": "v0.1.0",
   "result": "pass",
-  "tested_at": "2026-12-29T00:13:39.622523+00:00",
+  "tested_at": "2026-12-29T19:41:23.841300+00:00",
   "checks": [
     "app-signature",
     "binary-versions",
