@@ -30,7 +30,7 @@ Jerboa's own microVM monitor, on each platform's hypervisor:
 - `jerboa` talks to `jerboad` over a Unix socket (or, with the Linux
   installer, loopback TCP with a token).
 - A release ships the runtime it was tested with: Spark 0.3.3 (`spark.lock`),
-  and the Rust kernel and `burrow` 0.2.4 (`rust-kernel.lock`). The installer
+  and the Rust kernel and `burrow` 0.2.5 (`rust-kernel.lock`). The installer
   and the desktop apps put them beside `jerboad`.
 - Images run the Rust kernel, the only kernel Jerboa builds and boots. There is
   no x86 emulation: an image runs on a host of its own architecture.

@@ -1,7 +1,7 @@
 # Jerboa v0.1.0
 
 Validation evidence for the images-only `v0.1.0` release. The
-[changelog entry](../../../CHANGELOG.md#010---2026-12-28) lists the changes and
+[changelog entry](../../../CHANGELOG.md#010---2026-12-29) lists the changes and
 notes that `0.1.1`–`0.1.5` installations must reinstall rather than
 auto-updating.
 

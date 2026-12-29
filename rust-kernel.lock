@@ -7,13 +7,13 @@
 # run the CI. A release names the kernel and burrow it ships in its signed
 # manifest, from this file.
 repo=JerboaVM/jerboa-kernel
-version=0.2.4
-commit=8a252a9e0b02c27be3ae7234200be4e3a6ae2d73
-asset burrow-0.2.4-darwin-aarch64 7964f3749372309e8c905ce3d44fccd5bb3cd11710d95dabd858a945b16d35c4
-asset burrow-0.2.4-linux-aarch64 d7dd75b783254b3c8e51ea3bdec3c312aebbea2e98f57c7196114fb49a6070dc
-asset burrow-0.2.4-linux-x86_64 c5fee694d57ffc0f578b4d3b6f537ea9a9c7a9557687ac9809c05230a5a9505c
-asset burrow-0.2.4-windows-x86_64.exe 864dd98fa6183f856eaed8e150c246006e214da3948ed5da91c0b2974fd46d91
-asset jerboa-kernel-0.2.4-aarch64.boot c75303673fe6b260b7ca80ba8a88cb24880cda3f72731041c46ad5883a1e2fff
-asset jerboa-kernel-0.2.4-programs-aarch64.tar.gz 412311c818adbd1e1373a60d5a617472ab520831f46b17714955cc72891f0cc5
-asset jerboa-kernel-0.2.4-programs-x86_64.tar.gz 9681eff12ee446d4b6e083a488576b4b675e436c2a60aa0ec1f43320828c4483
-asset jerboa-kernel-0.2.4-x86_64.boot 9b75e50f22628318c7d32077366c0e511910b3e9b79cd8c7023fc104af91576a
+version=0.2.5
+commit=503a5f62b1ca8ad886b0ccb26f5eeeeb3fe3c26b
+asset burrow-0.2.5-darwin-aarch64 54208aaff0645f799d3f75522bc524e0f91d7d7c825f03a8de85b0fc7cc73739
+asset burrow-0.2.5-linux-aarch64 cacf9870ced551f5f19e2c58cc170a479e37b4a0911377d71649e02befeaa331
+asset burrow-0.2.5-linux-x86_64 5e471597b4a4d79c1102e3adad6bbf230ccf96f534202c8c48a2a8a89ba46509
+asset burrow-0.2.5-windows-x86_64.exe 78a59f29aafd313f850db8d76710322d30eb5c891a58ef7e0f12619d4b898045
+asset jerboa-kernel-0.2.5-aarch64.boot 724792e783097714aafed89a5821c840ec782a83e14724c8b8909db7bb407200
+asset jerboa-kernel-0.2.5-programs-aarch64.tar.gz a8f59f222ca13fad3866e7c4630dd323bd2218907cadc2022b0c3ebc75d893bd
+asset jerboa-kernel-0.2.5-programs-x86_64.tar.gz 5f97af41bb6e3929bc7165d22c6453af0b47b01fc5eaa46057659e5fa7de039e
+asset jerboa-kernel-0.2.5-x86_64.boot 7a0faea1d732ad940658d5199a0b2d306efb29d4b1f8e510cd1038214079063d
