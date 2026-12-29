@@ -71,6 +71,10 @@ enforces it is outside the pull request's reach:
   contributors" for fork pull request workflows.
 - **Environment `kvm`:** required reviewer (the owner), so same-repository pull
   request jobs wait for a review of the revision they run.
+- **Environments `kvm-main` and `whp-main`:** no reviewer, and only the branch
+  `main` may deploy to them. The runs of `main` on the Linux ARM64 and Windows
+  runners use them, so they start by themselves; a run left waiting for an
+  approval holds every later one. Release candidates keep `kvm` and `whp`.
 - **Runner:** dedicated to this repository, not shared with other repositories;
   preferably ephemeral (`--ephemeral`, re-registered per job). While it is
   persistent, a job can leave state for the next one, which is why release
@@ -87,8 +91,9 @@ and as required release-candidate verification jobs in `release.yml` (after
 `assemble`):
 
 - **Windows WHP (`[self-hosted, Windows, X64, whp]`):** runs `windows-e2e.yml`
-  (main pushes, nightly, dispatch) and `release.yml` (`verify-candidate-windows`)
-  behind the `whp` environment, never for pull requests. What enforces this on
+  (main pushes, nightly, dispatch) in the `whp-main` environment and
+  `release.yml` (`verify-candidate-windows`) behind the `whp` one, never for pull
+  requests. What enforces this on
   the machine is the job-started hook `scripts/release/whp-runner-guard.ps1`
   installed at `C:\actions-hooks\jerboa-whp-runner-guard.ps1` (see its header),
   which lets in only `windows-e2e.yml`, `release.yml`, and Spark's
@@ -98,9 +103,9 @@ and as required release-candidate verification jobs in `release.yml` (after
   differs from the checkout's (and `verify-candidate-windows` fails closed if
   `ACTIONS_RUNNER_HOOK_JOB_STARTED` is unset).
 - **Linux ARM64 KVM (`[self-hosted, Linux, ARM64, kvm-arm64]`):** runs
-  `linux-arm64-e2e.yml` (main pushes, nightly, dispatch) and `release.yml`
-  (`verify-candidate-linux-arm64`) behind the `kvm` environment, never for pull
-  requests. The distinct `kvm-arm64` label ensures x86_64 `[self-hosted, linux,
+  `linux-arm64-e2e.yml` (main pushes, nightly, dispatch) in the `kvm-main`
+  environment and `release.yml` (`verify-candidate-linux-arm64`) behind the `kvm`
+  one, never for pull requests. The distinct `kvm-arm64` label ensures x86_64 `[self-hosted, linux,
   kvm]` jobs never land on ARM64. What enforces runner access is the fail-closed
   job-started hook `scripts/release/kvm-runner-guard-arm64.py` and its launcher
   `scripts/release/kvm-runner-guard-arm64.sh`, installed as `root:root 0755` at

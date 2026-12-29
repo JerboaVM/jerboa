@@ -41,7 +41,8 @@ class WorkflowContracts(unittest.TestCase):
   # The WHP machine is a self-hosted runner of the organisation, shared with
   # Spark. Only jobs of windows-e2e.yml and release.yml reach it, neither runs
   # for a pull request (whatever repository its branch is in), and each of its
-  # jobs waits for approval in the whp environment and ends leftover processes.
+  # jobs ends leftover processes. A release candidate waits for approval in the
+  # whp environment; main's own runs do not, in whp-main, which takes only main.
   workflows=ROOT/'.github/workflows'
   users=[]
   for path in sorted(workflows.glob('*.yml')):
@@ -50,7 +51,7 @@ class WorkflowContracts(unittest.TestCase):
    for job in re.split(r'\n  (?=[\w-]+:\n)',text.split('\njobs:\n',1)[1]):
     if re.search(r'\n    - whp\n|, whp\]',job):
      users.append(path.name)
-     self.assertIn('environment: whp\n',job)
+     self.assertIn('environment: %s\n'%('whp-main' if path.name=='windows-e2e.yml' else 'whp'),job)
      self.assertIn("- name: End what the tests left running\n      if: always()\n",job)
      self.assertIn('scripts/release/whp-runner-guard.ps1',job)
      for trigger in ['pull_request','workflow_call','workflow_run','issue_comment']:
@@ -65,9 +66,10 @@ class WorkflowContracts(unittest.TestCase):
   self.assertIn('        RUN: ${{ inputs.run }}\n',text)
  def test_arm64_kvm_runner_runs_only_reviewed_code(self):
   # The Linux ARM64 KVM runner (Raspberry Pi) runs only reviewed main code
-  # (linux-arm64-e2e.yml and release.yml), never pull requests, waits for
-  # approval in the kvm environment, verifies its guard hook, avoids Docker,
-  # and ends leftover processes on exit.
+  # (linux-arm64-e2e.yml and release.yml), never pull requests, verifies
+  # its guard hook, avoids Docker, and ends leftover processes on exit. A
+  # release candidate waits for approval in the kvm environment; main's own
+  # runs do not, in kvm-main, which takes only main.
   workflows=ROOT/'.github/workflows'
   users=[]
   for path in sorted(workflows.glob('*.yml')):
@@ -76,7 +78,7 @@ class WorkflowContracts(unittest.TestCase):
    for job in re.split(r'\n  (?=[\w-]+:\n)',text.split('\njobs:\n',1)[1]):
     if re.search(r'\n    - kvm-arm64\n|, kvm-arm64\]',job):
      users.append(path.name)
-     self.assertIn('environment: kvm\n',job)
+     self.assertIn('environment: %s\n'%('kvm-main' if path.name=='linux-arm64-e2e.yml' else 'kvm'),job)
      self.assertIn('scripts/release/kvm-runner-guard-arm64.py check-installed',job)
      self.assertIn("JERBOA_VERIFY_NO_DOCKER: '1'",job)
      self.assertIn("- name: End what the tests left running\n      if: always()\n",job)
@@ -87,6 +89,12 @@ class WorkflowContracts(unittest.TestCase):
   triggers=text.split('\njobs:\n',1)[0]
   self.assertIn("'on':\n  push:\n    branches:\n    - main\n  schedule:\n",triggers)
   self.assertIn('cancel-in-progress: false',triggers)
+ def test_only_mains_own_runs_go_without_approval(self):
+  # whp-main and kvm-main have no reviewer: nothing else may name them.
+  users={path.name:re.findall(r'\b(?:whp|kvm)-main\b',path.read_text().split('\njobs:\n',1)[1])
+   for path in (ROOT/'.github/workflows').glob('*.yml')}
+  self.assertEqual({k:v for k,v in users.items() if v},
+   {'windows-e2e.yml':['whp-main'],'linux-arm64-e2e.yml':['kvm-main']})
  def test_scope_handles_docs_and_the_kernel_pin(self):
   spec=importlib.util.spec_from_file_location('scope',Path(__file__).with_name('ci-select.py'))
   scope=importlib.util.module_from_spec(spec);spec.loader.exec_module(scope)
