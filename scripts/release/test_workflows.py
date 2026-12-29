@@ -886,6 +886,8 @@ class WorkflowContracts(unittest.TestCase):
      os.environ.clear();os.environ.update(orig_env)
   arm64_e2e=(ROOT/'.github/workflows/linux-arm64-e2e.yml').read_text()
   self.assertIn('--profile full',arm64_e2e)
+  # That runner has no gh: with REQUIRE_PROVENANCE the job fails before any test.
+  self.assertNotIn('REQUIRE_PROVENANCE',arm64_e2e)
   self.assertIn("JERBOA_VERIFY_NO_DOCKER: '1'",arm64_e2e)
   nightly=(ROOT/'.github/workflows/nightly.yml').read_text()
   verify_nightly=nightly.split('\n  verify-full-linux:\n',1)[1].split('\n  report:\n',1)[0]
