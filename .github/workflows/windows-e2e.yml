@@ -68,9 +68,9 @@ jobs:
     # toolchain's caches, the tests' homes (each daemon has its own, never
     # the runner user's ~/.jerboa) and what the guests leave. The runner
     # empties it when the job ends; the last step ends what could keep files
-    # open there. Go does not ask git for the revision to stamp: git refuses the
-    # checkout here (exit status 128) once the checkout step is over, and
-    # releases are built without the stamp too.
+    # open there. Go does not ask git for the revision to stamp: on this runner
+    # git ended with exit status 128 (probably the owner of the checkout's
+    # folder), and releases are built without the stamp too.
     - name: Keep the job's files in its temporary directory
       shell: pwsh
       run: |
