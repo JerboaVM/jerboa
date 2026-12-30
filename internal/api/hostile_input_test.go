@@ -306,6 +306,7 @@ func FuzzResponseDecode(f *testing.F) {
 		`{"jsonrpc":"2.0","id":1,"error":{"code":-32004,"message":"not found"}}`,
 		`{"error":{"code":-32601,"message":"method not found"}}`,
 		`{"error":{}}`, `{"error":null}`, `{"result":null}`, `[]`, `null`, `{`, ``, `{"id":"x"}`,
+		`{"error":{"code":-32602}}`, `{"error":{"code":-32602,"message":"bad name"}}`,
 		`{"error":{"code":1e99}}`, "\x00", `{"result":{"framed":true}}`,
 	} {
 		f.Add([]byte(s))
@@ -325,7 +326,8 @@ func FuzzResponseDecode(f *testing.F) {
 		if !strings.HasPrefix(msg, resp.Error.Message) {
 			t.Fatalf("error %+v rendered as %q, which hides its message", resp.Error, msg)
 		}
-		app := resp.Error.Code <= -32000 && resp.Error.Code >= -32099
+		// Invalid params is the daemon's word to the user too.
+		app := resp.Error.Code <= -32000 && resp.Error.Code >= -32099 || resp.Error.Code == -32602
 		if app != (msg == resp.Error.Message) {
 			t.Fatalf("code %d rendered as %q", resp.Error.Code, msg)
 		}

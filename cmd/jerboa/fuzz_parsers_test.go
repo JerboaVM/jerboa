@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/volume"
@@ -147,6 +148,12 @@ func FuzzBuildEnvFile(f *testing.F) {
 	} {
 		f.Add(seed, "A=flag")
 	}
+	// Errors that name the variable and not the file, and a flag without "=".
+	f.Add("A=1\nB=2\n", "=")
+	f.Add("A=1\n", "0=x")
+	f.Add("A=\xff\n", "B=flag")
+	f.Add("A B=1\nC=\xff\n", "D=flag")
+	f.Add("A=1\n", "A")
 	f.Fuzz(func(t *testing.T, content, flag string) {
 		path := filepath.Join(t.TempDir(), "env")
 		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
@@ -154,8 +161,17 @@ func FuzzBuildEnvFile(f *testing.F) {
 		}
 		env, err := buildEnv([]string{flag}, path)
 		if err != nil {
-			// The only way to fail on a readable file is a line too long.
-			if !strings.Contains(err.Error(), path) {
+			// What is wrong with a line of the file names the file. Two
+			// errors name the variable alone: the one the -e flag gets
+			// without the file too, and that of a value that is not UTF-8.
+			_, flagErr := buildEnv([]string{flag}, "")
+			ofFlag := flagErr != nil && err.Error() == flagErr.Error()
+			ofValue := false
+			for line := range strings.Lines(content) {
+				key, value, _ := strings.Cut(strings.TrimSpace(line), "=")
+				ofValue = ofValue || !utf8.ValidString(value) && err.Error() == "environment variable "+key+": its value is not valid UTF-8"
+			}
+			if !ofFlag && !ofValue && !strings.Contains(err.Error(), path) {
 				t.Fatalf("the error does not name the file: %v", err)
 			}
 			return
@@ -171,8 +187,12 @@ func FuzzBuildEnvFile(f *testing.F) {
 				t.Fatalf("blank or comment line passed through: %q", entry)
 			}
 		}
-		// A flag wins over the file for the same variable.
-		flagKey, _, _ := strings.Cut(flag, "=")
+		// A flag wins over the file for the same variable. One without "="
+		// takes its value from this process, and says nothing when unset.
+		flagKey, _, hasValue := strings.Cut(flag, "=")
+		if !hasValue {
+			return
+		}
 		for _, entry := range env {
 			if key, _, _ := strings.Cut(entry, "="); key == flagKey && entry != flag {
 				t.Fatalf("the file's %q beat the flag %q", entry, flag)
