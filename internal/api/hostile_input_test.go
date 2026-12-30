@@ -306,6 +306,7 @@ func FuzzResponseDecode(f *testing.F) {
 		`{"jsonrpc":"2.0","id":1,"error":{"code":-32004,"message":"not found"}}`,
 		`{"error":{"code":-32601,"message":"method not found"}}`,
 		`{"error":{}}`, `{"error":null}`, `{"result":null}`, `[]`, `null`, `{`, ``, `{"id":"x"}`,
+		`{"error":{"code":-32602}}`, `{"error":{"code":-32602,"message":"bad name"}}`,
 		`{"error":{"code":1e99}}`, "\x00", `{"result":{"framed":true}}`,
 	} {
 		f.Add([]byte(s))

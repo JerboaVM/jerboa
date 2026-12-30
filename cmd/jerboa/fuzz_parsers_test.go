@@ -148,6 +148,12 @@ func FuzzBuildEnvFile(f *testing.F) {
 	} {
 		f.Add(seed, "A=flag")
 	}
+	// Errors that name the variable and not the file, and a flag without "=".
+	f.Add("A=1\nB=2\n", "=")
+	f.Add("A=1\n", "0=x")
+	f.Add("A=\xff\n", "B=flag")
+	f.Add("A B=1\nC=\xff\n", "D=flag")
+	f.Add("A=1\n", "A")
 	f.Fuzz(func(t *testing.T, content, flag string) {
 		path := filepath.Join(t.TempDir(), "env")
 		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
@@ -156,10 +162,12 @@ func FuzzBuildEnvFile(f *testing.F) {
 		env, err := buildEnv([]string{flag}, path)
 		if err != nil {
 			// What is wrong with a line of the file names the file. Two
-			// errors name the variable alone: a -e flag that is refused
-			// without the file too, and a value that is not UTF-8.
+			// errors name the variable alone: the one the -e flag gets
+			// without the file too, and that of a value that is not UTF-8.
 			_, flagErr := buildEnv([]string{flag}, "")
-			if flagErr == nil && utf8.ValidString(content) && !strings.Contains(err.Error(), path) {
+			ofFlag := flagErr != nil && err.Error() == flagErr.Error()
+			ofValue := !utf8.ValidString(content) && strings.HasSuffix(err.Error(), ": its value is not valid UTF-8")
+			if !ofFlag && !ofValue && !strings.Contains(err.Error(), path) {
 				t.Fatalf("the error does not name the file: %v", err)
 			}
 			return

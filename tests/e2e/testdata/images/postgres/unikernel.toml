@@ -1,7 +1,7 @@
 # From AitorConS/jerboa-images images/postgres/unikernel.toml at 6a4e55d
 # (feat/image-config-env), with @VERSION@ set: the image the end-to-end
-# suite initializes from POSTGRES_*. Keep in step with that file,
-# but for what the image inherits (see the end).
+# suite initializes from POSTGRES_*. It leaves out [init] and
+# [templates] on purpose (see the end); keep the rest in step with that file.
 
 # PostgreSQL, built from the upstream source in Jerboa's first-party package
 # index, with a data directory initdb made when the package was built

@@ -1,7 +1,7 @@
 # From AitorConS/jerboa-images images/mysql/unikernel.toml at 6a4e55d
 # (feat/image-config-env), with @VERSION@ set: the image the end-to-end
-# suite initializes from MYSQL_*. Keep in step with that file,
-# but for what the image inherits (see the end).
+# suite initializes from MYSQL_*. It leaves out [init] and
+# [templates] on purpose (see the end); keep the rest in step with that file.
 
 # MySQL, Oracle's generic Linux build from Jerboa's first-party package
 # index, with a data directory initialized when the package was built
