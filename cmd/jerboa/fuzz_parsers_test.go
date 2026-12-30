@@ -166,7 +166,11 @@ func FuzzBuildEnvFile(f *testing.F) {
 			// without the file too, and that of a value that is not UTF-8.
 			_, flagErr := buildEnv([]string{flag}, "")
 			ofFlag := flagErr != nil && err.Error() == flagErr.Error()
-			ofValue := !utf8.ValidString(content) && strings.HasSuffix(err.Error(), ": its value is not valid UTF-8")
+			ofValue := false
+			for line := range strings.Lines(content) {
+				key, value, _ := strings.Cut(strings.TrimSpace(line), "=")
+				ofValue = ofValue || !utf8.ValidString(value) && err.Error() == "environment variable "+key+": its value is not valid UTF-8"
+			}
 			if !ofFlag && !ofValue && !strings.Contains(err.Error(), path) {
 				t.Fatalf("the error does not name the file: %v", err)
 			}
