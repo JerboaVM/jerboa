@@ -5,6 +5,7 @@ package e2e
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -19,19 +20,16 @@ import (
 // older Spark given with JERBOA_E2E_SPARK does not.
 func requireSharedFolders(t *testing.T) {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("the daemon shares host folders only with clients whose user it can tell, which it cannot on Windows (TestSharedFoldersRefused checks the refusal)")
-	}
 	if !suiteSparkCaps(t).SharedFolders {
 		t.Skipf("%s does not announce shared_folders (Spark before 0.3.0 has none): use the Spark that spark.lock pins", suite.spark)
 	}
 }
 
 // TestSharedFoldersRefused asks for a live host folder where it cannot be
-// had (a Spark without shared folders, or Windows): the run is refused
+// had (a Spark without shared folders): the run is refused
 // before anything is created, and the error points at :copy.
 func TestSharedFoldersRefused(t *testing.T) {
-	if runtime.GOOS != "windows" && suiteSparkCaps(t).SharedFolders {
+	if suiteSparkCaps(t).SharedFolders {
 		t.Skipf("%s shares host folders: TestSharedFolders runs instead", suite.spark)
 	}
 	e := newEnv(t)
@@ -124,6 +122,21 @@ func TestSharedFolders(t *testing.T) {
 		require.NotContains(t, up.Names, "sentinel.txt", "the guest lists the host's parent of the folder")
 		require.False(t, g.cat("/mnt/a/../sentinel.txt").OK)
 		require.False(t, g.cat("/mnt/a/../../sentinel.txt").OK)
+
+		if runtime.GOOS == "windows" {
+			// A symbolic link needs a privilege the runner's user may not
+			// have; a junction is the link that needs none.
+			out, err := exec.Command("cmd", "/c", "mklink", "/J", filepath.Join(rw, "dir-out"), root).CombinedOutput()
+			require.NoErrorf(t, err, "mklink /J: %s", out)
+			r := g.cat("/mnt/a/dir-out/sentinel.txt")
+			require.False(t, r.OK, "a junction was followed out of the folder")
+			require.NotContains(t, r.Data, "host secret")
+			require.False(t, g.put("/mnt/a/dir-out/new.txt", "outside").OK, "a write went through a junction")
+			require.NoFileExists(t, filepath.Join(root, "new.txt"))
+			// Spark makes no links in a folder of a Windows host.
+			require.False(t, g.symlink("../sentinel.txt", "/mnt/a/guest-rel").OK)
+			return
+		}
 
 		// Links the host made that lead out of the folder.
 		require.NoError(t, os.Symlink(sentinel, filepath.Join(rw, "abs-out")))

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/volume"
@@ -154,8 +155,11 @@ func FuzzBuildEnvFile(f *testing.F) {
 		}
 		env, err := buildEnv([]string{flag}, path)
 		if err != nil {
-			// The only way to fail on a readable file is a line too long.
-			if !strings.Contains(err.Error(), path) {
+			// What is wrong with a line of the file names the file. Two
+			// errors name the variable alone: a -e flag that is refused
+			// without the file too, and a value that is not UTF-8.
+			_, flagErr := buildEnv([]string{flag}, "")
+			if flagErr == nil && utf8.ValidString(content) && !strings.Contains(err.Error(), path) {
 				t.Fatalf("the error does not name the file: %v", err)
 			}
 			return
@@ -171,8 +175,12 @@ func FuzzBuildEnvFile(f *testing.F) {
 				t.Fatalf("blank or comment line passed through: %q", entry)
 			}
 		}
-		// A flag wins over the file for the same variable.
-		flagKey, _, _ := strings.Cut(flag, "=")
+		// A flag wins over the file for the same variable. One without "="
+		// takes its value from this process, and says nothing when unset.
+		flagKey, _, hasValue := strings.Cut(flag, "=")
+		if !hasValue {
+			return
+		}
 		for _, entry := range env {
 			if key, _, _ := strings.Cut(entry, "="); key == flagKey && entry != flag {
 				t.Fatalf("the file's %q beat the flag %q", entry, flag)

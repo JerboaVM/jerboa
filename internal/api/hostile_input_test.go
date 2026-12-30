@@ -325,7 +325,8 @@ func FuzzResponseDecode(f *testing.F) {
 		if !strings.HasPrefix(msg, resp.Error.Message) {
 			t.Fatalf("error %+v rendered as %q, which hides its message", resp.Error, msg)
 		}
-		app := resp.Error.Code <= -32000 && resp.Error.Code >= -32099
+		// Invalid params is the daemon's word to the user too.
+		app := resp.Error.Code <= -32000 && resp.Error.Code >= -32099 || resp.Error.Code == -32602
 		if app != (msg == resp.Error.Message) {
 			t.Fatalf("code %d rendered as %q", resp.Error.Code, msg)
 		}
